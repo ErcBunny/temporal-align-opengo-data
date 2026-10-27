@@ -34,7 +34,8 @@ def segment_text(label, s, x):
     """An Xsens sensor's own correction (aligned on its own) for its cells' note."""
     rates = ', '.join(f'{r:.0f}' if np.isfinite(r) else '–' for r in s['rates'])
     offsets = ', '.join(f'{d:.1f}' for d in s['offsets'])
-    return (f'Xsens {label} aligned on its own (|ω| vs its OMC segment): offset {offsets} ms, rate {rates} ppm, '
+    return (f'Xsens {label} aligned on its own (|ω| vs its OMC segment): offset {offsets} ms at the fitted '
+            f'excitation centre, rate {rates} ppm, '
             f'{len(s["breakpoints"])} breakpoints; NCC {s["ncc"][0]:.3f} → {s["ncc"][1]:.3f}, margin {s["margin"]:.2f}'
             + (f'; {100 * x["lost"][label]:.1f}% frames dropped' if x['lost'].get(label) else ''))
 
@@ -59,7 +60,7 @@ def correction_cells(s, inactive):
     ncc = lambda a, b: [f'{a:.3f}', f'{b:.3f}', f'{(b - a) / abs(a):.1%}']
     (n0, n1), (r0, r1) = s['ncc'], s['rms']
     return [str(len(s['breakpoints'])), [''] + [f'{x:.1f}' for x in breakpoint_steps(s)],
-            [f'{d:.1f}' if on else tip(f'{d:.1f}*', inactive) for d, on in zip(s['offsets'], s['active'])],
+            indexpage.offset_cells(s, inactive),
             [f'{r:.0f}' if np.isfinite(r) else tip('—', inactive) for r in s['rates']],
             *ncc(n0, n1), f'{s["margin"]:.2f}', f'{r0:.3f}', f'{r1:.3f}', f'{1 - r1 / r0:.1%}']
 

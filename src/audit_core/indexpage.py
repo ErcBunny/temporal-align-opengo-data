@@ -21,6 +21,52 @@ MARGIN_COLUMNS = ['NCC margin']
 RMS_COLUMNS = ['RMS before', 'RMS after', 'RMS ↓']
 
 
+class OffsetCell(str):
+    """An offset displayed at the segment midpoint, with its fitted-anchor view kept for the toggle."""
+
+    def __new__(cls, fit, midpoint):
+        cell = super().__new__(cls, midpoint)
+        cell.fit = fit
+        return cell
+
+
+def offset_cell(offset, rate, centre, midpoint, active=True, inactive=''):
+    """One offset (ms), at fitted ``centre`` and segment ``midpoint`` (s on the same clock).
+
+    Missing rates hold the offset, as in corrected_times(); the asterisk and any inactive note survive
+    both views. Only the reporting anchor changes, never the correction or the fit's uncertainty.
+    """
+    rate = rate if rate is not None and np.isfinite(rate) else 0.0
+
+    def view(d, t, label):
+        tip = f'Offset at {t:.3f} s ({label})' + (f'. {inactive}' if not active and inactive else '')
+        return (f'<span class="offset-value" data-tip="{html.escape(tip, quote=True)}">'
+                f'{d:.1f}{"" if active else "*"}</span>')
+
+    return OffsetCell(view(offset, centre, 'fitted anchor: excitation centre'),
+                      view(offset + rate * 1e-3 * (midpoint - centre), midpoint, 'segment midpoint'))
+
+
+def offset_cells(s, inactive=''):
+    """Offsets at both anchors; explicit midpoints need no segs or fps, otherwise use the pair's grid."""
+    midpoints = s.get('midpoints')
+    if midpoints is None:
+        midpoints = [(a + b - 1) / (2 * s['fps']) for a, b in s['segs']]
+    lengths = {key: len(s[key]) for key in ('offsets', 'rates', 'centres', 'active')}
+    if 'segs' in s:
+        lengths['segs'] = len(s['segs'])
+    lengths['midpoints'] = len(midpoints)
+    if len(set(lengths.values())) != 1:
+        raise ValueError(f'Offset segment arrays must have matching lengths: {lengths}')
+    return [offset_cell(d, r, c, m, on, inactive)
+            for m, d, r, c, on in zip(midpoints, s['offsets'], s['rates'], s['centres'], s['active'])]
+
+
+def cell_view(cell, anchor):
+    """Cell HTML at an anchor (ordinary cells have only one view)."""
+    return cell.fit if isinstance(cell, OffsetCell) and anchor == 'fit' else str(cell)
+
+
 def index_columns():
     """(group header, columns); the per-take cells follow the same order (index_cells)."""
     return ([('', ['Take', 'Trial'])]
@@ -84,15 +130,11 @@ document.querySelectorAll('.notes summary').forEach(function (s) {
 # Click a column header to sort by it (again to reverse); numbers sort numerically, blanks last; a
 # column with a value per segment by the take's minimum (ascending) or maximum (descending).
 INDEX_SORT_JS = '''
-document.querySelectorAll('th[data-col]').forEach(function (th) {
-  var col = +th.dataset.col;
-  th.addEventListener('click', function () {
-    var table = document.querySelector('table'), dir = th.dataset.dir === 'asc' ? -1 : 1;
+function sortIndex(th, dir) {
+    var col = +th.dataset.col;
+    var table = document.querySelector('table');
     document.querySelectorAll('th[data-col]').forEach(function (h) { delete h.dataset.dir; });
     th.dataset.dir = dir > 0 ? 'asc' : 'desc';
-    // a take's rows (its tbody) move together, sorted by its first row, which has every column; a
-    // segment column's cell there holds the values of all segments: ascending sorts by their minimum,
-    // descending by their maximum (text by its first value)
     var key = function (tb) {
       var td = tb.rows[0].children[col];
       if (td.dataset.key === undefined) { var t = td.textContent.trim(); return t === '' ? null : t; }
@@ -108,9 +150,48 @@ document.querySelectorAll('th[data-col]').forEach(function (th) {
       var nx = parseFloat(x), ny = parseFloat(y);
       return dir * (!isNaN(nx) && !isNaN(ny) ? nx - ny : x.localeCompare(y));
     }).forEach(function (tb) { table.appendChild(tb); });
+}
+document.querySelectorAll('th[data-col]').forEach(function (th) {
+  th.addEventListener('click', function () {
+    // a take's rows (its tbody) move together, sorted by its first row, which has every column; a
+    // segment column's cell there holds the values of all segments: ascending sorts by their minimum,
+    // descending by their maximum (text by its first value)
+    sortIndex(th, th.dataset.dir === 'asc' ? -1 : 1);
   });
 });
 '''
+
+INDEX_ANCHOR_JS = '''
+// The initial view is already the midpoint: cache it once, without duplicating its HTML in the file.
+document.querySelectorAll('[data-offset-fit]').forEach(function (cell) {
+  cell.dataset.offsetMidpoint = cell.innerHTML;
+});
+document.querySelectorAll('input[name="offset-anchor"]').forEach(function (input) {
+  input.addEventListener('change', function () {
+    if (!input.checked) return;
+    var fit = input.value === 'fit';
+    document.querySelectorAll('[data-offset-fit]').forEach(function (cell) {
+      cell.innerHTML = fit ? cell.dataset.offsetFit : cell.dataset.offsetMidpoint;
+    });
+    document.querySelectorAll('td[data-key-fit]').forEach(function (cell) {
+      cell.dataset.key = fit ? cell.dataset.keyFit : cell.dataset.keyMidpoint;
+    });
+    document.querySelectorAll('[data-offset-view]').forEach(function (view) {
+      view.hidden = view.dataset.offsetView !== input.value;
+      if (!view.hidden) view.closest('th').dataset.tip = view.dataset.tip || '';
+    });
+    var sorted = document.querySelector('th[data-dir]');
+    if (sorted) sortIndex(sorted, sorted.dataset.dir === 'asc' ? 1 : -1);
+    document.getElementById('tip').style.display = 'none';
+  });
+});
+'''
+
+INDEX_ANCHOR_CONTROL = (
+    '<fieldset class="offset-anchor"><legend>Segment offset anchor</legend>'
+    '<label><input type="radio" name="offset-anchor" value="midpoint" checked> Segment midpoint</label>'
+    '<label><input type="radio" name="offset-anchor" value="fit"> Fitted (excitation centre)</label>'
+    '</fieldset>')
 
 
 def index_cells(name, trial, summary):
@@ -126,7 +207,7 @@ def index_cells(name, trial, summary):
 
     def correction(s):
         """Breakpoints, steps, and per segment its offset and rate."""
-        offsets = [f'{d:.1f}' + ('' if on else '*') for d, on in zip(s['offsets'], s['active'])]
+        offsets = offset_cells(s)
         rates = [f'{r:.0f}' if np.isfinite(r) else '' for r in s['rates']]
         steps = [''] + [f'{x:.1f}' for x in breakpoint_steps(s)]
         return [str(len(s['breakpoints'])), steps, offsets, rates]
@@ -145,7 +226,7 @@ def index_cells(name, trial, summary):
     return cells
 
 
-INDEX_JS = INDEX_SORT_JS + INDEX_TIP_JS + INDEX_NOTES_JS
+INDEX_JS = INDEX_SORT_JS + INDEX_TIP_JS + INDEX_NOTES_JS + INDEX_ANCHOR_JS
 INDEX_CSS = (
     'body{font-family:sans-serif;font-size:13px;margin:12px 16px;color:' + INK + '}'
     'h3{margin:4px 0 6px}h3 .sub{font-size:12px;font-weight:normal;color:' + GRAY + '}'
@@ -156,6 +237,10 @@ INDEX_CSS = (
     '.notes details[open]>summary .tri::before{content:"\\25BE"}'
     '.notes ul{margin:0 0 3px;padding-left:36px;color:#4A5875}'
     '.notes li{margin:0}'
+    '.offset-anchor{display:flex;gap:18px;align-items:center;width:fit-content;margin:8px 0;padding:5px 10px;'
+    'border:1px solid #DDE3EE;border-radius:4px}.offset-anchor legend{color:#4A5875;padding:0 4px}'
+    '.offset-anchor label{cursor:pointer}.offset-anchor input{accent-color:#4A5875;vertical-align:middle}'
+    '.offset-value{cursor:help;border-bottom:1px dotted}'
     '.m{font-family:"Times New Roman",Times,serif;font-size:14.5px;white-space:nowrap}'
     'a.aux{font-size:11px;margin-left:4px;color:#4A5875}'
     # The table scrolls inside its own box (both ways), so the notes above stay in place; the header rows
@@ -276,35 +361,58 @@ def write_index(out_dir, title, notes, columns, table):
     header = ''.join(f'<th data-col="{i}"{" class=gs" if i in starts else ""}>{c}</th>' for i, c in enumerate(names))
     table = [(cells, na or [False] * len(cells)) for cells, na in table]
     hists = ''
+    has_offsets = False
     for i in range(len(names)):
         # a take's segments count as a list of values, the take column by its first line; hatched cells not
-        column = [(c[0] if i == 0 else ', '.join(x for x in c if x)) if isinstance(c, list) else c
-                  for c in (cells[i] for cells, na in table if not na[i])]
-        svg, tip = column_histogram(column)
-        hists += (f'<th class="hist{" gs" if i in starts else ""}"' + (f' data-tip="{tip}"' if tip else '')
-                  + f'>{svg}</th>')
+        entries = [cells[i] for cells, na in table if not na[i]]
+        anchored = any(isinstance(x, OffsetCell) for cells, _ in table
+                       for x in (cells[i] if isinstance(cells[i], list) else [cells[i]]))
+        has_offsets |= anchored
+        views = ''
+        summary_tip = ''
+        for anchor in (('midpoint', 'fit') if anchored else ('midpoint',)):
+            column = [(cell_view(c[0], anchor) if i == 0 else ', '.join(cell_view(x, anchor) for x in c if x))
+                      if isinstance(c, list) else cell_view(c, anchor) for c in entries]
+            svg, tip = column_histogram(column)
+            if anchor == 'midpoint':
+                summary_tip = tip
+            attrs = f' data-offset-view="{anchor}"' if anchored else ''
+            views += (f'<span{attrs}{" hidden" if anchor == "fit" else ""}'
+                      + (f' data-tip="{html.escape(tip, quote=True)}"' if tip else '') + f'>{svg}</span>')
+        tip_attr = f' data-tip="{html.escape(summary_tip, quote=True)}"' if summary_tip else ''
+        hists += f'<th class="hist{" gs" if i in starts else ""}"{tip_attr}>{views}</th>'
 
-    def td(i, content, span=1, key=None, na=False):
+    def td(i, content, span=1, key=None, na=False, keys=None):
         classes = ' '.join(c for c, on in (('pin', i == 0), ('gs', i in starts), ('na', na)) if on)
+        attrs = '' if key is None else f' data-key="{html.escape(key, quote=True)}"'
+        if keys:
+            attrs += ''.join(f' data-key-{anchor}="{html.escape(value, quote=True)}"' for anchor, value in keys.items())
+        if isinstance(content, OffsetCell):
+            content = f'<span data-offset-fit="{html.escape(content.fit, quote=True)}">{content}</span>'
         return (f'<td{f" class={json.dumps(classes)}" if classes else ""}{f" rowspan={span}" if span > 1 else ""}'
-                f'{"" if key is None else f" data-key={json.dumps(key)}"}>{content}</td>')
+                f'{attrs}>{content}</td>')
 
     # a segment column sorts by all its values (INDEX_SORT_JS takes their min or max)
-    values = lambda c: '|'.join(re.sub(r'<[^>]+>', '', x) for x in c if x)
+    values = lambda c, anchor: '|'.join(re.sub(r'<[^>]+>', '', cell_view(x, anchor)) for x in c if x)
     bodies = []
     for cells, na in table:
         n = max(len(c) for c in cells if isinstance(c, list))
         rows = [[] for _ in range(n)]
         for i, c in enumerate(cells):
             if not isinstance(c, list):
-                rows[0].append(td(i, c, n, na=na[i]))
+                keys = ({anchor: values([c], anchor) for anchor in ('fit', 'midpoint')}
+                        if isinstance(c, OffsetCell) else None)
+                rows[0].append(td(i, c, n, keys['midpoint'] if keys else None, na[i], keys))
                 continue
             # a pair with fewer segments than the take has rows: its last one is merged down to the end
             for k, x in enumerate(c):
-                rows[k].append(td(i, x, n - k if k == len(c) - 1 else 1, values(c) if k == 0 else None, na[i]))
+                keys = ({anchor: values(c, anchor) for anchor in ('fit', 'midpoint')}
+                        if k == 0 and any(isinstance(v, OffsetCell) for v in c) else None)
+                rows[k].append(td(i, x, n - k if k == len(c) - 1 else 1,
+                                  values(c, 'midpoint') if k == 0 else None, na[i], keys))
         bodies.append('<tbody>' + ''.join(f'<tr>{"".join(r)}</tr>' for r in rows) + '</tbody>')
     (out_dir / 'index.html').write_text(
         f'<!doctype html><meta charset="utf-8">{NO_FAVICON}<title>{title}</title>'
-        f'<style>{INDEX_CSS}{HATCHED_CSS}</style>{notes}'
+        f'<style>{INDEX_CSS}{HATCHED_CSS}</style>{notes}{INDEX_ANCHOR_CONTROL if has_offsets else ""}'
         f'<div class="tablebox"><table><thead><tr>{groups}</tr><tr>{header}</tr><tr>{hists}</tr></thead>'
         f'{"".join(bodies)}</table></div><div id="tip"></div><script>{INDEX_JS}</script>')

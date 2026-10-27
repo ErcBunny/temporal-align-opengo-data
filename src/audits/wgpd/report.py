@@ -147,7 +147,8 @@ def write_index(out_dir, results, skipped, alignment):
         fit = wx and wx['xsens']
         if fit:
             (r0, r1) = fit['rms']
-            cells += (['0', [''], [f'{fit["offset"]:.1f}'], [f'{fit["rate"]:.0f}']] + ncc(*fit['ncc'])
+            offset = indexpage.offset_cell(fit['offset'], fit['rate'], fit['centre'], fit['midpoint'])
+            cells += (['0', [''], [offset], [f'{fit["rate"]:.0f}']] + ncc(*fit['ncc'])
                       + [f'{fit["margin"]:.2f}', f'{r0:.3f}', f'{r1:.3f}', f'{1 - r1 / r0:.1%}'])
         else:
             cells += [''] * len(columns[3][1])

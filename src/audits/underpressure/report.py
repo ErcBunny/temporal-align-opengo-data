@@ -47,7 +47,8 @@ def index_notes(n_takes, skipped, out_dir, alignment):
             'either, a step only by the segments.']),
         indexnotes.offset_rate_section(
             'Xsens', 'insole', 'an insole sample at <i>t</i> (its time as aligned by the authors)',
-            'The rate is a correction of the clock rate the authors’ alignment implies.',
+            'The rate is a correction of the clock rate the authors’ alignment implies. '
+            'The index midpoint uses the insole file’s segment bounds, excluding virtual fitting padding.',
             inactive='holds the offset of the nearest active segment’s line at its centre'),
         indexnotes.ncc_section(
             'over the rows of the file (not the frames the repaired time axis puts back) in the time both cover (sync '

@@ -131,7 +131,8 @@ def build_panels(data):
     takefigure.breakpoint_marks(panels, {name: takefigure.marks_of(res[name]) for name in fitting.pairs()})
     keys = ('segs', 'cut_times', 'breakpoints', 'offsets', 'centres', 'rates', 'rate_widths', 'rate_spans',
             'offset_spans', 'ellipses', 'ncc', 'rms', 'margin', 'active', 'ncc_channels')
-    summary = ({name: {key: res[name][key] for key in keys if key in res[name]} for name in fitting.pairs()}
+    summary = ({name: {key: res[name][key] for key in keys if key in res[name]} | {'fps': fps}
+                for name in fitting.pairs()}
                | {'Newton': res['Newton']['ncc'], 'fps_check': res['fps_check'], 'fps': fps,
                   'n_frames': len(t)})
     return panels, summary

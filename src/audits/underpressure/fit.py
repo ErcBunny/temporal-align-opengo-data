@@ -134,14 +134,17 @@ def segmentation(s, tx, fps):
     seg_index = [k for k, (a, b) in enumerate(corr['segs']) if b + f0 > 0 and a + f0 < n_ins]
     # Every cut lies in the scored frames ``sl``, inside the insole file, so every segment reaches into it:
     # report.write_alignment() pairs the breakpoints with the file's segments on that.
-    assert seg_index == list(range(len(corr['segs']))), (seg_index, corr['segs'], f0, n_ins)
+    if seg_index != list(range(len(corr['segs']))):
+        raise ValueError(f'Every correction segment must overlap the insole file: '
+                         f'{seg_index=}, segments={corr["segs"]}, {f0=}, {n_ins=}')
     segs = [(max(corr['segs'][k][0] + f0, 0), min(corr['segs'][k][1] + f0, n_ins)) for k in seg_index]
     maps = []
     for a, b in segs:
         slope = (tau[b - 1] - tau[a]) / (b - 1 - a) if b - 1 > a else dt
         maps.append((float(tau[a] - slope * a), float(slope)))
     out.update(corr=corr, r0=0, tau=tau, ref_at=at_times(s['xsens_acc'], tx, tau), segs=segs, seg_index=seg_index,
-               maps=maps, ncc_corr=out['ncc']['segmented'] if out['keep'] else out['ncc']['single'],
+               maps=maps, midpoints=[(a + b - 1 - 2 * f0) / (2 * fps) for a, b in segs],
+               ncc_corr=out['ncc']['segmented'] if out['keep'] else out['ncc']['single'],
                rms=(sigproc.rms(ins[sl][data[sl]], omc[sl][data[sl]]), sigproc.rms(ins[use], ref_at[use])),
                margin=fitting.peak_margin(ins, omc, corr, fps, sl=sl, use=data),
                ncc_channels=sigproc.channel_nccs(ins_c, omc_c, tau_u, fps, use0, use),

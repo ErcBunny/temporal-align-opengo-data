@@ -208,11 +208,12 @@ def build_panels(data):
             return None
         fit = lambda f: None if f is None else dict(
             offset=f['offsets'][0], rate=f['rates'][0], rate_span=f['rate_spans'][0], centre=f['centres'][0],
+            midpoint=(sum(f['segs'][0]) - 1) / (2 * FPS),
             ncc=f['ncc'], rms=f['rms'], margin=f['margin'])
         return dict(cover_s=wx['cover_s'], stride_s=wx['stride_s'], max_shift_s=wx['max_shift_s'],
                     xsens=fit(wx['xsens']), released=fit(wx['released']), passes=wx['passes'])
 
-    summary = ({foot: {key: res[foot][key] for key in keys} | {'ends': ends(foot)} for foot in FEET}
+    summary = ({foot: {key: res[foot][key] for key in keys} | {'ends': ends(foot), 'fps': FPS} for foot in FEET}
                | {'Newton': {ref: (res['checks'][ref]['ncc'] if res['checks'][ref] else nan2) for ref in NEWTON_REFS},
                   'walkway': checks, 'walkway_xsens': walkway_xsens(res['checks']['walkway_xsens']),
                   'n_frames': n, 'last_frame_s': float(t[-1]),

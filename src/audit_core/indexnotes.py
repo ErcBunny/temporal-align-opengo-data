@@ -116,7 +116,10 @@ def offset_rate_section(reference, sensor='sensor', sample=None, rate_note='', s
         f"{m('<i>ρ<sub>j</sub></i>')} in ppm); {m('<i>ρ</i>')}: 1 ppm = 0.06 ms per minute (100 ppm = 6 ms/min)", [
             f"{m('<i>d<sub>j</sub></i>')} (Offset): offset of segment <i>j</i> (between breakpoints) in ms, one row "
             f'per segment; positive = the {sensor} is late. {m("<i>t<sub>j</sub></i>")}: the time in s it holds at '
-            f'(its centre, in the alignment file and the take’s page). {m("<i>ρ<sub>j</sub></i>")} (Rate): '
+            f'(the fitted excitation centre, in the alignment file and the take’s page). The index’s '
+            'Segment offset anchor toggle defaults to the segment midpoint; it changes the displayed offsets, '
+            'their sorting and histograms. Hover over an offset for its anchor time on the fitting grid. '
+            f'{m("<i>ρ<sub>j</sub></i>")} (Rate): '
             f'the clock rate of segment <i>j</i> in ppm ({m("10<sup>−6</sup>")} s per s), one row per segment, '
             'the one of maximum NCC of the segment, always used: each segment is fitted on its own (a breakpoint can '
             'hide a small step or come with a change of the rate, so one rate for the take need not fit its '
@@ -127,6 +130,12 @@ def offset_rate_section(reference, sensor='sensor', sample=None, rate_note='', s
             f'{m("<i>t<sub>j</sub></i>")}: {centre} over the segment’s frames, {weight} (where a small shift '
             f'changes the residual most): there a change of the rate leaves the best offset in place when {sensor} '
             f'and {reference} have the same waveform.',
+            'Segment midpoint: '
+            f'{m("<i>c<sub>j</sub></i> = (<i>a<sub>j</sub></i> + <i>b<sub>j</sub></i> − 1) / (2<i>f</i><sub>s</sub>)")}, '
+            'halfway between the segment’s first and last sample times; the offset there is '
+            f'{m("<i>d<sub>j</sub></i> + 10<sup>−3</sup><i>ρ<sub>j</sub></i>(<i>c<sub>j</sub></i> − <i>t<sub>j</sub></i>)")} '
+            '(ms). This is the same fitted line at another anchor: the rate, breakpoint steps, correction, '
+            'alignment file and search page stay the same.',
             f'The search takes the {coarse} first, then the {fine} over the smallest box around the coarse points '
             f'within {max(P.RATE_PLATEAU_TOL, P.ELLIPSE_FIT_DROP):g} of the segment’s best, a coarse step '
             'beyond it.',

@@ -166,7 +166,8 @@ def build_panels(sig, met, cor):
         """The per-pair summary (for the index cells, indexpage.index_cells()) and the numbers of the alignment file."""
         s, sg, m = sig[foot], sig[foot]['seg'], met[foot]
         c = sg['corr']
-        return dict(segs=c['segs'], cut_times=c['cut_times'], breakpoints=sg['breakpoints'], offsets=c['offsets'],
+        return dict(segs=c['segs'], fps=fi, midpoints=sg['midpoints'], cut_times=c['cut_times'],
+                    breakpoints=sg['breakpoints'], offsets=c['offsets'],
                     centres=c['centres'], active=c['active'], rates=c['rates'], rate_widths=c['rate_widths'],
                     rate_spans=c['rate_spans'], offset_spans=c['offset_spans'], ellipses=c['ellipses'],
                     ncc=(sg['ncc']['official'], sg['ncc_corr']), rms=sg['rms'],

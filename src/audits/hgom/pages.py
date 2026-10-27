@@ -515,7 +515,7 @@ def insole_summary(r):
                 rms=[float(v) for v in r['rms']], margin=r['margin'], segments=segments,
                 breakpoints=[(float(ts), float(step)) for (ts, *_), step in
                              zip(r['breakpoints'], fitting.breakpoint_steps(r))],
-                offsets=list(r['offsets_abs_ms']), rates=list(r['rates']), centres=list(r['centres']),
+                offsets=list(r['offsets_abs_ms']), rates=list(r['rates']), centres=list(r['centres']), fps=INSOLE_FPS,
                 cut_times=list(r['cut_times']), active=list(r['active']), segs=[(int(a), int(b)) for a, b in r['segs']],
                 offset_spans=[None if p is None else (p[0] - 1000 * r['lag'], p[1] - 1000 * r['lag'], p[2])
                               for p in r['offset_spans']],
