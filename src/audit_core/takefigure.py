@@ -1,0 +1,155 @@
+"""The building blocks of a take's figure that every audit's build_panels() uses: the panel list, the
+breakpoint-search panels, the correction-search rows, the breakpoint marks and the NCC delta curves.
+
+A panel is a dict (Panels.add()) that figures.render_plotly() draws as one subplot; consecutive panels with
+the same group share group_height rows. ``pairs``: the pairs whose breakpoints are marked on it."""
+
+import numpy as np
+
+from . import figures
+from . import params as P
+from .fitting import breakpoint_gaps, breakpoint_steps
+
+
+class Panels(list):
+    """The panels of a take, top to bottom. ``on_add(p)``, if given, runs on every panel on the time axis
+    as it is added (e.g. marks every subplot of the take shares)."""
+
+    def __init__(self, on_add=None):
+        super().__init__()
+        self.on_add = on_add
+
+    def add(self, group, group_height=1, title=None, ylabel='m/s<sup>2</sup>', ylim=None, pairs=(), col=None,
+            xlabel=None):
+        """A new panel. ``col``: None for one on the shared time axis, 'wide' for one with its own x axis and
+        a colorbar (the correction search). ``title``: a string or (title, subtitle lines...)."""
+        p = dict(group=group, group_height=group_height, title=title, ylabel=ylabel, ylim=ylim, col=col,
+                 xlabel=xlabel, lines=[], points=[], vlines=[], hlines=[], pairs=pairs, note=None, labels=[],
+                 bands=[], heatmap=None, row_title=None)
+        if self.on_add and col is None:
+            self.on_add(p)
+        self.append(p)
+        return p
+
+    def timed(self):
+        """The panels on the time axis (the take's page)."""
+        return [p for p in self if p['col'] is None]
+
+    def wide(self):
+        """The wide panels (the correction-search page)."""
+        return [p for p in self if p['col'] == 'wide']
+
+
+def percentile_ylim(p):
+    """The initial y range follows the 0.1-99.9 percentiles of the panel's curves: single impact spikes run
+    off the top. A flat panel gets a range around its level."""
+    lo, hi = np.nanpercentile(np.concatenate([np.ravel(ln['y']) for ln in p['lines']]), [0.1, 99.9])
+    pad = 0.05 * (hi - lo) if hi > lo else 0.05 * abs(hi) or 1.0
+    p['ylim'] = (lo - pad, hi + pad)
+
+
+def split_tests(p, name, tests, tag=''):
+    """One pair's split tests (fitting.find_breakpoints()) on a breakpoint-search panel: a curve per test,
+    lighter = deeper, and a dot at its best split (filled: accepted)."""
+    depths = set()
+    for depth, tk, gain, tb, gb, ok in tests:
+        color = figures.depth_color(name, depth)
+        p['lines'].append(figures.line(tk, gain, f'{figures.PAIR_LABELS[name]} level {depth}', color,
+                                       group=f'{name}{tag} depth {depth}', showlegend=depth not in depths))
+        p['points'].append(dict(x=tb, y=gb, color=color, filled=ok, group=f'{name}{tag} depth {depth}'))
+        depths.add(depth)
+
+
+def breakpoint_panels(panels, group, height, title, fits, pairs=None):
+    """The breakpoint search of the pairs in ``fits`` ({pair: fit with 'tests' and 'check'}) and right below
+    it, on the same tint, the search once more on the pairs as corrected (check: fitting.residual_breakpoints()):
+    what it still finds, the correction missed. Returns both panels."""
+    pairs = tuple(fits) if pairs is None else pairs
+    p = panels.add(group, height, title=title, ylabel='residual removed', ylim=(-0.03, 1), pairs=pairs)
+    for name, r in fits.items():
+        split_tests(p, name, r['tests'])
+    q = panels.add(group, height, ylabel='residual removed', ylim=(-0.03, 1), pairs=pairs)
+    for name, r in fits.items():
+        split_tests(q, name, r['check']['tests'], ' check')
+    q['note'] = 'still found: ' + ('; '.join(
+        f'{figures.PAIR_LABELS[name]} ' + ', '.join(f'{ts:.2f} s ({step:.0f} ms)' for ts, step in found)
+        for name, found in ((name, r['check']['breakpoints']) for name, r in fits.items()) if found) or 'none')
+    return p, q
+
+
+def segment_row_title(label, corr, j, start_s, end_s, centre_s):
+    """The title of a correction-search row: the pair, the segment and its time span, where its offset holds,
+    its peak ellipse, and whether it is inactive."""
+    e = corr['ellipses'][j]
+    return (f'{label}, segment {j + 1} of {len(corr["segs"])}: {start_s:.1f} to {end_s:.1f} s, offset at '
+            f'{centre_s:.1f} s' + (f'; peak ellipse {e["area"]:.0f} ms x ppm, tilt {e["tilt"]:.2f}' if e else '')
+            + inactive_note(corr, j))
+
+
+def inactive_note(corr, j):
+    """', inactive: ...' for an inactive segment of a correction, else ''."""
+    return '' if corr['active'][j] else ', inactive: no rate, keeps its search shift'
+
+
+def search_rows(panels, rows, row_height, steps=None):
+    """The correction search, a page of its own: a wide row per (correction, segment index, row title) in
+    ``rows``, the segment's NCC over the rate x offset grid. ``steps``: the grids' coarse steps for the
+    title (default figures.coarse_steps_text())."""
+    title = figures.search_subtitles([P.RATE_PLATEAU_TOL] + P.SEARCH_CONTOURS, steps or figures.coarse_steps_text())
+    for k, (corr, j, row_title) in enumerate(rows):
+        p = panels.add('search', row_height * len(rows), title if k == 0 else None,
+                       'offset at the segment centre (ms)', col='wide',
+                       xlabel='rate (ppm)' if k == len(rows) - 1 else None)
+        p['row_title'] = row_title
+        figures.fill_search_row(p, corr, j)
+
+
+def marks_of(corr):
+    """(breakpoints [(time s, step ms)], gaps [(start s, end s)]) of a pair's correction (correct() with
+    'breakpoints' and 'tau'), for breakpoint_marks()."""
+    steps = breakpoint_steps(corr)
+    return [(ts, step) for (ts, *_), step in zip(corr['breakpoints'], steps)], breakpoint_gaps(corr)
+
+
+def breakpoint_marks(panels, marks):
+    """Each breakpoint of ``marks`` ({pair: marks_of()}) as a dashed line in its pair's color on the panels
+    of that pair, its step in the legend and, as a label at the top, on the pair's first own subplot; the
+    stretch its step left without (or with doubled) data shaded. A pair of a panel without marks (not fitted) has
+    none."""
+    labelled = set()
+    for p in panels.timed():
+        for name in p['pairs']:
+            if name not in marks:
+                continue
+            breakpoints, gaps = marks[name]
+            for ts, step in breakpoints:
+                p['vlines'].append(dict(x=ts, color=figures.PAIR_COLORS[name], ls='dash', width=2,
+                                        label=f'{figures.PAIR_LABELS[name]} break {ts:.2f} s · step {step:.1f} ms'))
+            p['bands'] += [(x0, x1, name) for x0, x1 in gaps]
+            if p['pairs'] == (name,) and name not in labelled:
+                labelled.add(name)
+                p['labels'] += [(ts, f'step {step:.1f} ms', name) for ts, step in breakpoints]
+
+
+def ncc_delta_panel(panels, pairs, released='as released'):
+    """The NCC delta panel (``released``: what its light curves are)."""
+    return panels.add('ncc delta', title=('NCC delta: NCC max (after shift) minus NCC at zero lag',
+                                          figures.ncc_delta_subtitle(released)),
+                      ylabel='NCC delta', pairs=tuple(pairs), xlabel='Time [s]')
+
+
+def ncc_delta_curves(p, key, label, released, corrected):
+    """A pair's NCC delta curves (sigproc.sliding_ncc()), as released in the light version of its color and
+    corrected in the color itself: ``released`` / ``corrected`` are (window centres, NCC delta) for one curve
+    or (window centres, NCC delta as released, as used for alignment) for one per view of the curves toggle."""
+    for (c, *delta), name, color in ((released, label, figures.released(key)),
+                                     (corrected, f'{label} corrected', figures.PAIR_COLORS[key])):
+        p['lines'] += (figures.view_lines(c, *delta, name, color, width=1.5) if len(delta) == 2
+                       else [figures.line(c, delta[0], name, color, width=1.5)])
+
+
+def ncc_delta_range(p):
+    """The NCC delta panel's reference line at 1 and a y range that always shows it."""
+    p['hlines'].append(dict(y=1, color=figures.GRAY, ls='solid', width=1.5))
+    top = max(np.nanmax(np.concatenate([ln['y'] for ln in p['lines']])), 1)
+    p['ylim'] = (-0.03, 1.05 * top)

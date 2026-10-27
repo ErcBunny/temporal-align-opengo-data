@@ -1,0 +1,28 @@
+"""The ImbalanSense L/R audit: a left/right (L/R) sync score for OpenGo insole sessions (does a session's right insole
+run at the same time as its left, or is it shifted?), trained on the audited public datasets, applied to ImbalanSense.
+
+Method
+------
+An L/R alignment encoder (encoder: MoCo v3): a time-resolved encoder whose score for a left and a right window is the
+mean per-timestep cosine of their embeddings, high only when both feet are read at the same instant. Trained
+contrastively: per left window, the right window in sync (the positive) against the right window shifted by 30-200 ms
+(the negatives).
+
+- Positives (corpus): the six audited datasets with each foot moved onto its reference clock by its audit correction
+  (audit_ws/<dataset>/<dataset>_alignment.json), both feet then resampled onto one 10 ms grid: in sync by construction
+  (within the corrections' few ms). Takes with a weak or flagged correction are left out.
+- Windows: only where both feet move (activity), so standing or sitting, which carry no timing, are not learned.
+- Negatives: the right foot shifted by 30-200 ms, never within negatives.stride_tolerance_ms of a whole or half stride
+  of the window (there the right foot would lock onto another step and look in sync).
+- Session score: the right foot swept frame by frame (+/-2.2 s), the scores averaged over the session's usable
+  windows. Two heads give P(desync): Platt on the zero-lag score and a logistic head on the sweep within +/-200 ms
+  (zero-lag score, best score, |best shift|, peak sharpness), both fitted on held-out subjects' sessions (synced:
+  shift <= 10 ms; desynced: >= 30 ms, up to 2 s).
+- ImbalanSense: every recording as exported scored, its timing class from the feet's first and last samples, and a
+  correction proposed among as exported, head (both feet started together) and tail (both ended together).
+
+Run as python src/audit_imbalansense.py cfg/audit_imbalansense.yaml. Modules in reading order: settings (the
+config), encoder (the model), corpus (the positive corpus), windows (activity, strides, negatives), train, score (a
+session's sweep and features), calibrate (the heads), data (the ImbalanSense recordings), fit (their audit: scores and
+correction), report, pages.
+"""

@@ -1,0 +1,116 @@
+# ImbalanSense L/R audit, a left/right (L/R) sync score for OpenGo insole sessions:
+#   python src/audit_imbalansense.py cfg/audit_imbalansense.yaml
+# Every key is required; relative paths are relative to the repository root.
+#
+# Positives: the six audited public datasets with each foot moved onto its reference clock by its audit correction
+# (alignment files under audit_ws/), so left and right are in sync by construction. Negatives: the same windows with
+# the right foot shifted by 30-200 ms (never near a whole or half stride). The model is a MoCo v3 L/R alignment
+# encoder (src/audits/imbalansense/encoder.py) trained on these; a session's score sweeps the right foot over
+# +/-200 ms, and two heads (Platt on the zero-lag score, a logistic head on the sweep's features) give P(desync),
+# fitted on held-out subjects; evaluated on held-out public sessions and applied to ImbalanSense.
+
+paths:
+  corpus: data/derived/imbalansense/corpus   # the positive corpus, rewritten by the corpus stage: per dataset one
+                                             # .npz (its runs) and one .csv (their windows); train reads them
+  out: audit_ws/imbalansense                 # the model, calibration, scores and the report
+  imbalansense: data/public/imbalansense   # as the download extracts: raw_recordings/*.txt, metadata.csv,
+                                           # ml_data.csv, extracted_features/, code/
+
+corpus:                      # the audited datasets: their data directory and alignment file
+  datasets:
+    hgom: {data: data/public/hgom/researchdata, alignment: audit_ws/hgom/hgom_alignment.json}
+    humaps: {data: data/public/humaps, alignment: audit_ws/humaps/humaps_alignment.json}
+    kedl: {data: data/public/kedl/Processed_data, alignment: audit_ws/kedl/kedl_alignment.json}
+    prism: {data: data/public/prism, alignment: audit_ws/prism/prism_alignment.json}
+    underpressure: {data: data/public/underpressure,
+                    alignment: audit_ws/underpressure/underpressure_alignment.json}
+    wgpd: {data: data/public/wgpd, alignment: audit_ws/wgpd/wgpd_alignment.json}
+  min_ncc: 0.9               # a take is a positive only if both feet's corrected NCC (insole vs reference) reach this,
+                             # neither foot carries an audit quality flag (but ignore_flags) or is withheld
+  ignore_flags: [small margin]  # periodic gait (treadmill, mat) has a small NCC peak margin: a stride off fits almost
+                             # as well. Every audit starts from the authors' placement, tens of ms off, far less
+                             # than a stride, so the flag does not make the correction doubtful (WGPD withholds its
+                             # small-margin feet anyway)
+  max_gap_frames: 5          # gaps up to this many 10 ms frames (dropped samples) are bridged; longer ones split a run
+  min_run_s: 6               # contiguous runs (both feet with data) shorter than this are dropped
+  jobs: null                 # worker processes; null = number of physical cores
+
+data:
+  grid_ms: 10                # the common grid
+  channels: [total_force, acc_x, acc_y, acc_z, cop_x, cop_y]   # per foot: N, g, g, g, -0.5..0.5, -0.5..0.5
+  window_samples: 768        # the window (7.68 s)
+  min_window: 256            # the shortest window a session is scored on
+  split: {val: 0.15, test: 0.15}   # by subject within each dataset
+  seed: 0
+
+activity:                    # a window is usable only if both feet move: per foot the force's standard deviation over
+  min_force_std_n: 50        # the window and its loading onsets in it (the force rising through the middle of the
+  min_onsets: 3              # run's 5-95% range)
+
+negatives:
+  n_per_item: 8              # shifted right windows per left window
+  main_range_ms: [50, 200]   # the shift's magnitude: the main tier ...
+  hard_range_ms: [30, 50]    # ... and the hard tier at the desync threshold
+  hard_fraction: 0.15
+  stride_tolerance_ms: 40    # a shift within this of a whole or half stride (the window's, from the force
+                             # autocorrelation) is drawn again: there the right foot would lock onto another step
+
+augment:                     # value-domain augmentation (never touches timing)
+  enable: true
+  amp_scale: [0.7, 1.3]
+  gauss_noise_std: 0.05
+  channel_dropout_p: 0.2
+  mag_warp_sigma: 0.2
+  mag_warp_knots: 6
+  axis_jitter_std: 0.03
+
+model:                       # MoCo v3, a time-resolved CNN backbone
+  backbone: cnn
+  hidden: 192
+  depth: 5
+  proj_dim: 128
+  pred_dim: 128
+  momentum: 0.99
+  temperature: 0.2
+
+train:
+  epochs: 60
+  windows_per_epoch: 40000   # random (session, window) draws per epoch, sessions weighted by their usable length
+  batch_size: 256
+  lr: 1.0e-3
+  weight_decay: 1.0e-4
+  warmup_epochs: 5
+  num_workers: 8
+  amp: true
+  log_every: 50
+  early_stop: {enable: true, min_delta: 0.003, patience: 12, min_epochs: 20}
+
+session:                     # how a session is scored
+  span_ms: 200               # P(desync) reads the sweep within +/- this (the sweep itself is wider:
+                             # calibrate.wide_span())
+  n_windows: 9               # windows spread over the session (only usable ones scored)
+  synced_max_ms: 10          # a session shifted by at most this is synced ...
+  desync_min_ms: 30          # ... by at least this desynced; between: the grey zone (reported, not fitted)
+
+evaluation:                  # held-out public sessions: the test subjects' runs cut into sessions like ImbalanSense's
+  session_s: 20
+  max_sessions_per_dataset: 400   # per split (val, test), a random draw where a dataset has more
+  shifts_ms: [0, 5, 10, 15, 20, 25, 30, 40, 50, 80, 120, 160, 200]   # each applied with both signs (0 once)
+  large_shifts_ms: [250, 300, 400, 500, 700, 1000, 1500, 2000]   # beyond the sweep (both signs; desynced), a shift
+                             # within negatives.stride_tolerance_ms of a whole or half stride of the session left out:
+                             # the heads see what an offset outside the sweep looks like (ImbalanSense's are up to s)
+  imbalansense_inject_ms: [0, 10, 20, 30, 50, 100, 200]
+
+imbalansense:                # the correction proposed per recording (fit.correction())
+  refine_ms: 50              # each candidate (as exported, head: +start_off, tail: +end_off) moved to its curve's
+                             # local maximum within +/- this
+
+display:                     # audit_core's pages (as the audits')
+  curves: released
+
+figure:
+  min_width_px: 982
+  title_px: 35
+  row_height_px: 220
+  colorbar_space_px: 90
+  validate: false

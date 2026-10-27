@@ -1,0 +1,178 @@
+# Grouvel 2023 (human gait and other movements) clocks: python src/audit_hgom.py cfg/audit_hgom.yaml
+# Every key is required; relative paths are relative to the repository root.
+#
+# The script always processes the selected sessions (data.subject) and then serves output.dir if run.serve is
+# set. To only serve pages already in output.dir, without processing them again:
+#   python -m http.server 8000 --bind 127.0.0.1 --directory <output.dir>
+# (open http://127.0.0.1:8000/, Ctrl+C to stop). That server lets browsers cache the pages: after a rerun,
+# reload with Ctrl+Shift+R. The script's own server (run.serve) tells browsers to check for new pages every time.
+# (opencode and other coding agents probe http://127.0.0.1:8000/health to discover a local vLLM
+# server: with the pages served on 8000 that request is a 404 in this server's log, harmless; any
+# free port works)
+
+data:
+  dir: data/public/hgom/researchdata   # as the Yareta download extracts: P01_S01..P10_S01 (each RAW_DATA) and
+                                       # the 3 Supplementary Excel files
+  subject: null      # only this session (e.g. P02_S01); null = all. A partial run keeps the index and config copy
+                     # of the last full run.
+  timezone: Europe/Zurich   # the lab's: the Physilog headers are local time, the insoles' start_time is UTC
+
+output:
+  dir: audit_ws/hgom        # <dir>/<subject>/<session>.html (P02/S01.html), <dir>/index.html, config.yaml
+  alignment_dir: audit_ws/hgom   # <alignment_dir>/hgom_alignment.json: all it takes to build the aligned data
+                                 # (written by full runs)
+
+run:
+  jobs: null         # parallel worker processes; null = number of physical cores
+  serve: null        # after writing, serve output.dir at http://127.0.0.1:<port> until Ctrl+C; null = do not serve
+
+constants:
+  g: 9.81            # m/s^2; the insole and Physilog acc are in g
+
+smoothing:           # both sides of every comparison (methods.match_omc): the acc and gyro vectors low-passed,
+                     # then their magnitudes. The acc: central_differences times a zero-phase Butterworth of
+                     # lowpass_hz and the 3-point kernel [1, 4, 1] / 6; the gyro: once each (the smoothing of an
+                     # OMC acc, from positions, and angular velocity, from orientations)
+  lowpass_hz: 7
+  lowpass_order: 4
+  central_differences: 2
+  clip_margin_s: 0.3         # a stream's clipped samples (an axis at its extreme of the recording) and this much
+                             # either side are left out of every NCC
+
+physilog:            # the .BIN samples are int16; the header's per-sensor calibration is not decoded, so the
+                     # nominal scales of the ranges (+/-16 g, +/-2000 deg/s) are used: |acc| at rest reads
+                     # 0.96-1.08 g depending on the sensor
+  acc_lsb_per_g: 2048
+  gyro_lsb_per_dps: 16.4
+
+methods:
+  match_omc: true            # the smoothing above (false: as recorded)
+  foot_channels: [acc, angvel]  # what an insole is fitted on against its foot Physilog, any of acc (|acc|) and
+                                # angvel (|angular velocity|); several: each standardized, one multichannel NCC
+  foot_point_m: -0.04        # the trials' OMC foot acc point: this far along the heel (HEE) -> toe (TOE, 2nd metatarsal
+                             # head) line from the toe marker (- = toward the heel), fixed to the foot; near the insole
+                             # IMU under the forefoot
+
+plates:                      # the force plates of the trials, assigned to the feet (display)
+  contact_n: 20              # a plate is loaded above this; its force goes to the foot whose markers' centre alone lies
+                             # in its box (none where both or neither do)
+
+omc:                         # the OMC references of the QTM anchors (the smoothing section's low-pass and central
+                             # differences): the frame steps passed through a Hampel filter first (a step deviating
+                             # from the median of the steps within glitch_window_s either side by more than
+                             # glitch_sigmas times their spread is replaced by that median: labelling glitches drop
+                             # out; not for the rod, whose impact is no glitch)
+  glitch_sigmas: 4
+  glitch_window_s: 0.04
+  dropout_margin_s: 0.3      # frames with a marker missing (interpolated) and this much either side are not compared
+
+qtm:                         # the master clock on the QTM clock (the time base): a line through the anchors, the
+                             # recordings whose start on the QTM clock is known (uncropped c3d): the rod impacts (the
+                             # rod markers vs the master) and the Physilogs' clusters in the uncropped trials; each
+                             # placed by the local times (QTM's TIMECAPTURESTART, the master's header start)
+  search_s: 45               # the NCC maximum searched this far either side (the header clock is 5-28 s off QTM's)
+  min_ncc: 0.7               # an anchor is used with at least this NCC ...
+  min_margin: 0.1            # ... and this margin (its peak over the best NCC at least clock.margin_exclude_s away)
+  accepted_anchors:          # anchors used although not clear (by review), as session/recording
+    - P05_S01/Synchronization_01   # the start impact: NCC 0.993, margin 0.092 over another hit of the plate
+  crop_beyond_s: 2.0         # a cropped trial's crop start (where in its uncropped recording its frames begin) is
+                             # searched over its possible range (0 to uncropped minus its frames) and this far either
+                             # side: a peak out of the range is not taken
+  crop_agree_frames: 1       # a crop start is found where the clusters' mean NCC peak is clear (min_ncc, min_margin),
+                             # in its range (or this many frames outside it, then taken at its end: QTM's start
+                             # stamps are a frame off at times), and each cluster's own peak is within this many
+                             # frames of it
+  skip_sessions: []          # sessions without a QTM line, as 'session: why' (shown on its page and the index). A
+                             # session whose anchors lie on one side (P09: its end rod impact is cropped and no trial
+                             # is uncropped) is not skipped: its rate is the median of the sessions with the same
+                             # master, its offset from its anchors
+
+clock:                       # each insole's coarse lag against its foot Physilog, placed by the absolute times:
+                             # the NCC maximum of the whole recordings within +/- (insole_search_s +
+                             # physilog_search_s), the two wall clocks' errors added
+  insole_search_s: 25        # the insoles' wall clock is a few s off true time
+  physilog_search_s: 45      # the Physilog header's clock is tens of s off
+  margin_exclude_s: 0.4      # the coarse peak's margin: its NCC over the best at least this far away
+
+# Each insole on the master Physilog's clock, against its foot Physilog (LF, RF; on the master clock by the sync
+# records): the insole's samples on an even 100 Hz grid of its .go clock (each frame the sample nearest it, within
+# half a frame), the Physilog placed at the coarse lag, then the breakpoint search, the drift merge, the misfit
+# check and the correction (audit_core) around it
+breakpoints:                 # binary segmentation of the per-frame residual, per foot
+  max_shift_s: 0.5           # shift search range, +/- around each segment's center (the parent split's shift); the
+                             # clocks drift ~0.4-0.8 s apart over a session
+  edge_s: 0.1                # also left out at either end beyond max_shift_s (filter edges); NCC and RMS too
+  min_search_s: 2            # no breakpoint search when less than this is left
+  min_shift_ms: 40           # a breakpoint needs the shift to jump by at least this much
+  min_gain: 0.2              # a split must remove this fraction of its segment's residual at the best constant shift
+  min_split_s: 3             # shortest segment on either side of a split
+  min_side_ncc: 0.7          # both sides need this NCC at their best shift (rejects a smaller residual from a
+                             # waveform mismatch rather than a time shift)
+  merge_max_step_ms: 10      # after the correction, a breakpoint whose step is below this ... (the search gives each
+                             # segment a constant shift, so a long recording's steady drift alone can split it)
+  merge_max_ncc_loss: 0.002  # ... and without which the corrected NCC drops by no more than this is merged
+  min_misfit_removed: 0.10   # the breakpoints left after merging are kept only if they remove at least this
+                             # fraction of the misfit 1 - NCC of the pair as one segment (a drift is taken up by
+                             # the rate in either, a step only by the segments). Validated on UnderPressure: false
+                             # candidates remove <= 8.5%, real breakpoints >= 25.9%, injected 40 ms steps >= 10.7%
+
+correction:                  # per segment an offset and a clock rate, each segment fitted on its own, maximizing
+                             # its NCC; both taken at the peak, refined by a parabola through its neighbours
+  # The search grids: every coarse_step over [min, max] first, then every fine_step (coarse_step a whole multiple
+  # of it) over the smallest box around the coarse points within max(rate_plateau_tolerance, ellipse_fit_drop) of
+  # the best, a coarse step beyond it
+  rate_ppm: {min: -2000, max: 2000, coarse_step: 100, fine_step: 5}  # the insole clock against the master's
+  offset_ms: {min: -50, max: 50, coarse_step: 4, fine_step: 0.5}  # around each segment's breakpoint-search shift
+  rate_plateau_tolerance: 0.0003   # plateaus, reported as the uncertainty, per segment: the rates whose best
+                                   # NCC is within this of the segment's best, and the offsets whose best
+                                   # NCC over all rates is
+  ellipse_fit_drop: 0.001    # the peak's ellipse (area, tilt): a quadratic fitted to the cells within this of the
+                             # maximum NCC, its contour rate_plateau_tolerance below its top
+  reference_upsample: 4      # the Physilog is read at sub-frame times on a grid this many times finer (a cubic
+                             # spline through its frames)
+  peak_tie_tolerance: 1.0e-9 # grid points within this of the maximum NCC tie with it (the middle of a flat top)
+  min_excitation: 0.1        # m/s^2; a frame moves when the reference changes this much (RMS) over min_shift_ms
+  activity_window_s: 0.5     # window of that RMS
+  min_active_s: 3            # a segment with less moving time has no rate and keeps its search shift
+  margin_range_s: 1.5        # NCC peak margin: lags searched, +/-
+  margin_exclude_ms: 250     # NCC peak margin: the secondary peak is at least this far from the main one
+
+newton:                      # the Newton check (validation, nothing fitted): the insoles' force sum, each foot by its
+                             # correction, vs the |acc| of a Physilog near the centre of mass on the master clock
+  site: SA                   # that Physilog (SA: sacrum); |a + g| ~ g + a_z where the vertical acc dominates
+  lowpass_hz: 10             # zero-phase low-pass of both sides
+  lowpass_order: 4
+
+quality:                     # flags per pair (alignment file): look before using the correction
+  min_ncc: 0.7               # the corrected NCC below this
+  min_margin: 0.1            # the NCC peak margin below this (another lag fits almost as well)
+  shift_edge_s: 0.1          # an offset within this of breakpoints.max_shift_s (the search may have been cut off)
+
+display:
+  curves: released           # the curves shown first (the toolbar's toggle): released (as recorded) or aligned (as
+                             # the alignment uses them: the smoothing section; the Newton check newton.lowpass_hz)
+  search_ncc_range: 0.02           # correction-search heatmap: color = NCC minus its maximum, clipped at minus this
+  search_contours: [0.0001, 0.0005]  # and contours at the maximum minus these (besides
+                                   # correction.rate_plateau_tolerance)
+  search_ncc_decimals: 3           # decimals of the ticks of each heatmap's colorbar (delta NCC)
+  bin_s: 0.05                # the whole recordings are drawn as their minimum and maximum per bin of this length
+  anchor_view_s: 1.0         # the search page's QTM anchors: their NCC curves within this of the line, either side
+  qtm_search_ncc_range: 0.2  # the search page's QTM line search: its colors from the best mean NCC down this much
+
+figure:                      # the page width follows the browser window, down to min_width_px
+  min_width_px: 982          # a narrower window scrolls sideways instead of squeezing the subplots
+  title_px: 35               # the page title at the top, down to the first subplot's title
+  row_height_px: 220         # one subplot row
+  sync_group_height: 1.5     # the Physilog sync subplot, in rows
+  qtm_group_height: 1.5      # the QTM anchors' residuals, in rows
+  rod_group_height: 2.0      # the sync events (the master vs the rod markers, then the plates), in rows
+  foot_group_height: 4.0     # the foot group (per foot |acc| and |angular velocity|), in rows
+  force_group_height: 1.2    # the insoles' force sum before / after the correction, in rows
+  newton_group_height: 1.2   # the Newton check subplot, in rows
+  breakpoint_group_height: 3.0  # each breakpoint search and, below it, the search after correction, together, in rows
+                                # (a session's search has many levels, each a legend entry)
+  search_row_height: 1.5     # each correction-search row (one segment's grid), in rows
+  crop_row_height: 0.8       # each cropped trial's crop-start search on the search page, in rows
+  colorbar_space_px: 90      # right of each correction-search heatmap, for its colorbar (before the legend)
+  validate: false            # plotly checks every property set (slower; true when changing the figure code: a
+                             # misspelled property then raises instead of being ignored)

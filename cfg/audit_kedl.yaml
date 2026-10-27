@@ -1,0 +1,129 @@
+# KEDL (Wang et al. 2023, Wearable Technologies 4:e11) alignment audit: python src/audit_kedl.py cfg/audit_kedl.yaml
+# Every key is required; relative paths are relative to the repository root.
+#
+# Each insole on the QTM clock (the markers and the treadmill's belts, hardware-synced), fitted on its IMU against the
+# OMC foot, starting from the authors' alignment (BioMechPro's DeltaT.Force); validated by the Newton check and the
+# treadmill. The Xsens suit on the QTM clock too, one correction fitted on its segments' angular speed against the OMC
+# (BioMechPro's DeltaT.Motion the start). To only serve pages already in output.dir:
+#   python -m http.server 8000 --bind 127.0.0.1 --directory <output.dir>
+# (opencode and other coding agents probe http://127.0.0.1:8000/health to discover a local vLLM
+# server: with the pages served on 8000 that request is a 404 in this server's log, harmless; any
+# free port works)
+
+data:
+  dir: data/public/kedl/Processed_data   # as the rars extract: Subj<nn>/{Insole,Qualisys,Xsens}/<trial>.* and
+                                        # Subj<nn>_<trial>.mat, with Raw_data/ next to it (Subj05's insoles)
+  subject: null      # only this subject (e.g. Subj04); null = all
+  trial: null        # only this trial (e.g. walk_36); null = all. A partial run keeps the index of the last full run.
+
+output:
+  dir: audit_ws/kedl          # <dir>/<subject>/<trial>.html, <dir>/index.html, <dir>/config.yaml
+  alignment_dir: audit_ws/kedl   # <alignment_dir>/kedl_alignment.json (full runs)
+
+run:
+  jobs: null         # parallel worker processes; null = number of physical cores
+  serve: null        # after writing, serve output.dir at http://127.0.0.1:<port> until Ctrl+C; null = do not serve
+
+constants:
+  g: 9.81            # m/s^2; the insole acc is in g
+
+omc:                 # the OMC foot references (128 Hz): per differentiation a zero-phase low-pass, then a central
+                     # difference; the frame steps through a Hampel filter first (labelling glitches)
+  lowpass_hz: 7
+  lowpass_order: 4
+  central_differences: 2
+  glitch_sigmas: 4
+  glitch_window_s: 0.04
+  dropout_margin_s: 0.3      # frames with a foot marker missing (interpolated) and this much either side are not
+                             # compared
+  sole_point: 0.6            # the insole IMU's point, on the sole: this fraction of the shoe length (EU size x 2/3 cm)
+                             # from the heel marker (CAL), along CAL -> the metatarsal heads' midpoint, at the floor's
+                             # height where the foot stands flat. Scanned 0.1 to 0.9 (all takes): the corrected NCC
+                             # peaks at 0.6 (0.987; 0.5: 0.982, 0.7: 0.981, 0.1 and 0.9: < 0.96). Points nearer the
+                             # heel lessen the treadmill check's drop in walking but never remove it
+                             # (doc/audit_note/dataset/kedl.md)
+  flat_min_force_n: 200      # the foot stands flat where its belt reads more than this ...
+  flat_max_angvel: 0.5       # ... and its OMC |angular velocity| is below this (rad/s)
+
+methods:
+  match_omc: true            # the insole acc and gyro smoothed like the OMC acc (false: as recorded)
+  foot_channels: [acc, angvel]   # what a foot is fitted on: |acc| and |angular velocity|, each standardized, one
+                                 # multichannel NCC
+  clip_margin_s: 0.3         # a clipped insole acc sample (+/-16 g) and this much either side are not compared
+  coarse_search_s: 5         # a trial without the authors' DeltaT (MVC): each foot (the Xsens suit) starts at its
+                             # subject's median DeltaT.Force (DeltaT.Motion), then the NCC maximum of the whole
+                             # recording within +/- this (QTM started 1.3 s late in Subj04/MVC) before the breakpoint
+                             # search and correction
+
+xsens:                       # the Xsens suit (IMC vs OMC): one correction for the suit on every segment's |angular
+                             # velocity| at once (feet, shanks, thighs, pelvis); each sensor also aligned on its own,
+                             # its placement against the suit's being the suit's internal timeline misalignment (feet
+                             # and shanks agree within ~1 frame; the thigh and pelvis deviations follow their OMC
+                             # references' quality: one clock)
+  dropout_margin_s: 0.05     # a sensor's dropped frames (all-zero quaternion; runs of ~6 frames, up to ~240 per take)
+                             # are bridged and, with this much either side, not compared
+  min_coverage: 0.8          # a segment enters the suit's fit if this fraction of the Xsens frames has its sensor's
+                             # data and its OMC markers trusted (the fit compares the frames where every segment's are;
+                             # running takes lose a cluster for most of the take); the others are only aligned on their
+                             # own
+
+signals:
+  imu_lowpass_hz: 0          # zero-phase low-pass of the displayed insole channels; 0 = off
+  imu_lowpass_order: 4
+  ncc_lowpass_hz: 10         # zero-phase low-pass of both sides of the Newton and treadmill checks and the NCC delta
+  ncc_lowpass_order: 4
+
+ncc_delta:                   # the windowed NCC delta subplot
+  win_s: 10
+  step_s: 1
+  maxlag_s: 1
+
+breakpoints:                 # binary segmentation of the per-frame residual, per pair
+  max_shift_s: 0.5           # shift search range, +/- around each segment's center
+  edge_s: 0.1                # the filter edge, left out beyond max_shift_s at either end
+  min_search_s: 2
+  min_shift_ms: 40
+  min_gain: 0.2
+  min_split_s: 3
+  min_side_ncc: 0.7
+  merge_max_step_ms: 10
+  merge_max_ncc_loss: 0.002
+  min_misfit_removed: 0.10
+
+correction:                  # per segment an offset and a clock rate (corrections of the authors' placement; the
+                             # insoles run ~-130 to -190 ppm against QTM)
+  rate_ppm: {min: -5000, max: 5000, coarse_step: 200, fine_step: 10}
+  offset_ms: {min: -50, max: 50, coarse_step: 4, fine_step: 0.5}
+  rate_plateau_tolerance: 0.0003
+  ellipse_fit_drop: 0.001
+  reference_upsample: 4
+  peak_tie_tolerance: 1.0e-9
+  min_excitation: 0.1
+  activity_window_s: 0.5
+  min_active_s: 3
+  margin_range_s: 1.5
+  margin_exclude_ms: 250
+
+quality:                     # flags per pair (alignment file): look before using the correction
+  min_ncc: 0.7               # the corrected NCC below this
+  min_margin: 0.1            # the NCC peak margin below this (another lag fits almost as well)
+  shift_edge_s: 0.1          # an offset within this of breakpoints.max_shift_s (the search may have been cut off)
+
+display:
+  curves: released
+  search_ncc_range: 0.02
+  search_contours: [0.0001, 0.0005]
+  search_ncc_decimals: 3
+
+figure:
+  min_width_px: 982
+  title_px: 35
+  row_height_px: 220
+  foot_group_height: 4.0     # the feet group (per foot |acc| and |angular velocity|, then | difference |), in rows
+  newton_group_height: 1.2   # the Newton check, in rows
+  treadmill_group_height: 1.8  # the treadmill check (a subplot per foot), in rows
+  xsens_group_height: 6.0    # the Xsens group (a subplot per segment's |angular velocity|), in rows
+  search_row_height: 1.5     # each correction-search row (one segment's grid), in rows
+  breakpoint_group_height: 1.2  # the breakpoint search and, below it, the search after correction, in rows
+  colorbar_space_px: 90
+  validate: false

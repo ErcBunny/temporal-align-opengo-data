@@ -1,0 +1,245 @@
+"""Signal processing shared by the audits: filters, the OMC-style derivatives and their glitch filter,
+the feet's channels, NCC and residual, references at sub-frame times, and the windowed NCC delta."""
+
+import numpy as np
+from scipy.fft import next_fast_len
+from scipy.interpolate import CubicSpline
+from scipy.ndimage import median_filter
+from scipy.signal import butter, fftconvolve, filtfilt
+
+from . import params as P
+
+FEET = ['L_Foot', 'R_Foot']
+# The channels a foot pair can be fitted on (methods.foot_channels): the |acc| and the |angular velocity|.
+FOOT_CHANNEL_NAMES = ('acc', 'angvel')
+FOOT_CHANNEL_SYMBOLS = {'acc': '|acc|', 'angvel': '|ω|'}
+
+
+def lowpass(x, fps, cutoff_hz=None, order=None):
+    """Zero-phase Butterworth low-pass along axis 0 (defaults: NCC_LP_HZ, NCC_LP_ORDER)."""
+    b, a = butter(order or P.NCC_LP_ORDER, (cutoff_hz or P.NCC_LP_HZ) / (fps / 2))
+    return filtfilt(b, a, x, axis=0)
+
+
+def match_omc(x, fps, diffs=None):
+    """Smooth a sensor signal the way the OMC acc is (one OMC_LP_HZ filtfilt and one central difference
+    per differentiation): the filtfilt ``diffs`` times (default OMC_CENTRAL_DIFFS; 1 for an angular
+    velocity), then each central difference's smoothing (response sin(wT)/(wT), ~ the kernel [1, 4, 1] / 6)
+    as often."""
+    y = x
+    for _ in range(diffs or P.OMC_CENTRAL_DIFFS):
+        y = lowpass(y, fps, P.OMC_LP_HZ, P.OMC_LP_ORDER)
+    for _ in range(diffs or P.OMC_CENTRAL_DIFFS):
+        y = np.concatenate([y[:1], (y[:-2] + 4 * y[1:-1] + y[2:]) / 6, y[-1:]])
+    return y
+
+
+def matched(x, fps, diffs=None):
+    """The sensor side of breakpoints, correction, NCC and residual: smoothed like the OMC acc
+    (match_omc()) if MATCH_OMC, else as released."""
+    return match_omc(x, fps, diffs) if P.MATCH_OMC else x
+
+
+def hampel_steps(s, fps):
+    """The frame steps ``s`` (n or (n, channels); rates) with each step deviating from the median of the
+    steps within +/- GLITCH_WINDOW_S by more than GLITCH_SIGMAS times their spread replaced by that median (a
+    Hampel filter): a glitch of the OMC fit (a marker lost or swapped: the fit jumps within a frame or two) is
+    an outlier there, real motion changes over several frames. The spread: 1.4826 x the median absolute
+    deviation from the median within the window, at least its median over the take (standing still, the
+    spread would vanish)."""
+    h = max(2, int(round(P.GLITCH_WINDOW_S * fps)))
+    v = s.reshape(len(s), -1)
+    med = median_filter(v, size=(2 * h + 1, 1), mode='nearest')
+    dev = np.linalg.norm(v - med, axis=1)
+    spread = 1.4826 * median_filter(dev, size=2 * h + 1, mode='nearest')
+    glitch = dev > P.GLITCH_SIGMAS * np.maximum(spread, np.median(spread))
+    return np.where(glitch[:, None], med, v).reshape(s.shape)
+
+
+def deglitched(x, fps):
+    """A position path ``x`` (n or (n, 3)) with its frame steps passed through hampel_steps() and integrated
+    again from x[0]: a jump of the fit leaves no step (the path after it is shifted, which no derivative
+    sees)."""
+    d = hampel_steps(np.diff(x.astype(np.float64), axis=0) * fps, fps) / fps
+    return np.concatenate([x[:1], x[0] + np.cumsum(d, axis=0)])
+
+
+def body_angular_velocity(rot, fps, robust=True):
+    """The body-frame angular velocity (n, 3; rad/s) of the orientations ``rot`` (scipy Rotation, n, body to
+    world): the rotation's frame steps log(R[k]^T R[k+1]) / dt, passed through hampel_steps() unless not
+    ``robust``, averaged onto the frames (the central difference; the end frames take their one step). A gyro
+    measures it turned by its constant mounting, which leaves the magnitude as it is."""
+    s = (rot[:-1].inv() * rot[1:]).as_rotvec() * fps
+    s = hampel_steps(s, fps) if robust else s
+    return np.vstack([s[:1], (s[:-1] + s[1:]) / 2, s[-1:]])
+
+
+def omc_angular_speed(rot, fps, robust=True):
+    """The OMC foot's |angular velocity| (rad/s): body_angular_velocity() (glitches of the fit filtered out
+    unless not ``robust``), its components low-passed like one differentiation of the OMC acc (one OMC_LP_HZ
+    filtfilt)."""
+    return np.linalg.norm(lowpass(body_angular_velocity(rot, fps, robust), fps, P.OMC_LP_HZ, P.OMC_LP_ORDER), axis=1)
+
+
+def omc_derivative(pos, fps, robust=True):
+    """The acc of a position series (n, 3) the way PRISM derived the OMC acc: per differentiation an OMC_LP_HZ
+    zero-phase low-pass, then a central difference (one-sided at the ends); the path deglitched() first unless
+    not ``robust`` (PRISM's released acc: as without)."""
+    x = deglitched(pos, fps) if robust else pos.astype(np.float64)
+    for _ in range(P.OMC_CENTRAL_DIFFS):
+        x = np.gradient(lowpass(x, fps, P.OMC_LP_HZ, P.OMC_LP_ORDER), axis=0) * fps
+    return x
+
+
+def foot_channels(display, aligned, ref):
+    """A foot pair's channels FOOT_CHANNELS stacked (n, channels): the sensor as displayed and as used for
+    alignment, and the reference; each argument maps the names in FOOT_CHANNEL_NAMES to 1-D series. The
+    acc alone stays as it is. Otherwise each channel is standardized on each side (the sensor's by the mean
+    and standard deviation of its version used for alignment) and scaled to the standard deviation of the
+    reference acc: the channels then weigh alike in the NCC and the residual, the residual and
+    correction.min_excitation keep the acc's units, and no constant (gravity in the acc, a gain or an
+    offset) is left in the residual, where no shift could take it up."""
+    if P.FOOT_CHANNELS == ['acc']:
+        return tuple(x['acc'][:, None] for x in (display, aligned, ref))
+    unit = np.nanstd(ref['acc'])
+    z = lambda x, of: (x - np.nanmean(of)) * (unit / np.nanstd(of))
+    return (np.column_stack([z(display[c], aligned[c]) for c in P.FOOT_CHANNELS]),
+            np.column_stack([z(aligned[c], aligned[c]) for c in P.FOOT_CHANNELS]),
+            np.column_stack([z(ref[c], ref[c]) for c in P.FOOT_CHANNELS]))
+
+
+def channel_nccs(aligned, ref, tau, fps, use0, use):
+    """Per foot channel in FOOT_CHANNEL_NAMES (fitted or not) its own NCC as released / corrected:
+    ``aligned`` (the sensor as used for alignment) and ``ref`` (the reference on the sensor's frames, no
+    NaN) map the names to 1-D series; ``tau`` the corrected times, ``use0`` / ``use`` the frames counted
+    as released / corrected."""
+    return {c: (ncc0(aligned[c][use0], ref[c][use0]), ncc0(aligned[c][use], at_times(ref[c], tau, fps)[use]))
+            for c in FOOT_CHANNEL_NAMES}
+
+
+def interp(x, xp, fp):
+    """np.interp of fp, 1-D or each column of (n, channels)."""
+    if fp.ndim == 1:
+        return np.interp(x, xp, fp)
+    return np.column_stack([np.interp(x, xp, fp[:, k]) for k in range(fp.shape[1])])
+
+
+def scored(n, fps):
+    """The frames the breakpoint search, NCC and residual are taken over: the take without
+    CP_MAX_SHIFT_S + EDGE_S at either end (shifted and filter edges)."""
+    margin = int(round((P.CP_MAX_SHIFT_S + P.EDGE_S) * fps))
+    return slice(margin, n - margin)
+
+
+def ncc0(a, b):
+    """Zero-lag NCC over the frames where both are defined. For (n, channels) it is multichannel: each
+    channel demeaned, the products summed over the channels, normalized by the total energies."""
+    if a.ndim == 1:
+        a, b = a[:, None], b[:, None]
+    ok = np.isfinite(a).all(axis=1) & np.isfinite(b).all(axis=1)
+    a, b = a[ok] - a[ok].mean(axis=0), b[ok] - b[ok].mean(axis=0)
+    return float((a * b).sum() / np.sqrt((a * a).sum() * (b * b).sum()))
+
+
+def rms(a, b):
+    """RMS of the difference (its norm over the channels) over the frames where both are defined."""
+    d = (a - b).reshape(len(a), -1)
+    d = d[np.isfinite(d).all(axis=1)]
+    return float(np.sqrt((d ** 2).sum(axis=1).mean()))
+
+
+def at_times(x, tau, fps):
+    """x (1-D or (n, channels), on the frame grid) at the times tau (s) by a cubic spline through its
+    frames; NaN beyond the recording. For the smooth references only (resampling a sensor's sharp samples
+    would change them). Linear interpolation would low-pass by an amount that changes with the fraction
+    of a frame, which makes NCC and residual kink at sub-frame times."""
+    t = np.arange(len(x)) / fps
+    inside = (tau >= t[0]) & (tau <= t[-1])
+    out = np.full((len(tau),) + x.shape[1:], np.nan)
+    out[inside] = CubicSpline(t, x, axis=0)(tau[inside])
+    return out
+
+
+def dense_reference(x, fps):
+    """x (1-D or (n, channels), on the frame grid) on a grid REFERENCE_UPSAMPLE times finer, by a cubic
+    spline through its frames, and that grid's times (s): the correction search reads it by linear
+    interpolation, which is then as good as the spline (see at_times())."""
+    t = np.arange(len(x)) / fps
+    fine = np.arange((len(x) - 1) * P.REFERENCE_UPSAMPLE + 1) / (fps * P.REFERENCE_UPSAMPLE)
+    return fine, CubicSpline(t, x, axis=0)(fine)
+
+
+def bridge_gaps(x):
+    """x (1-D or (n, channels)) with its NaN frames filled by linear interpolation (the ends held), for
+    filters that cannot take NaN."""
+    if np.isfinite(x).all():
+        return x
+    y = x.reshape(len(x), -1).copy()
+    i = np.arange(len(y))
+    for k in range(y.shape[1]):
+        ok = np.isfinite(y[:, k])
+        y[:, k] = np.interp(i, i[ok], y[ok, k])
+    return y.reshape(x.shape)
+
+
+def sliding_ncc(a, b, fps):
+    """Over NCC_WIN_S windows every NCC_STEP_S: window center time (s) and NCC delta (NCC max within
+    +/-NCC_MAXLAG_S minus NCC at zero lag).
+
+    ``a`` and ``b`` are 1-D, or (n, channels) for a multichannel NCC: each channel is demeaned, both
+    sides are scaled by their total (all-channel) energy, and the per-channel correlations are summed.
+    That weights each channel by its variance and stays within [-1, 1]; unlike a magnitude it does not
+    rectify zero-mean transients."""
+    a, b = (lowpass(x, fps).reshape(len(x), -1) for x in (a, b))
+    win, step, maxlag = (int(round(x * fps)) for x in (P.NCC_WIN_S, P.NCC_STEP_S, P.NCC_MAXLAG_S))
+    starts = np.arange(0, len(a) - win + 1, step)
+    lags = np.arange(-maxlag, maxlag + 1)
+
+    def windows(x):
+        """All windows of x (windows, win, channels), demeaned and scaled by their total energy."""
+        w = x[starts[:, None] + np.arange(win)]
+        w = w - w.mean(axis=1, keepdims=True)
+        return w / (np.sqrt((w ** 2).sum(axis=2).mean(axis=1))[:, None, None] + 1e-12)
+
+    # all windows' cross-correlations at once, by FFT (zero-padded: no wrap-around); lag l at index l mod nfft
+    nfft = next_fast_len(2 * win - 1)
+    spec = np.fft.rfft(windows(a), nfft, axis=1) * np.conj(np.fft.rfft(windows(b), nfft, axis=1))
+    r = np.fft.irfft(spec, nfft, axis=1).sum(axis=2)[:, lags % nfft] / (win - np.abs(lags))
+    return (starts + win / 2) / fps, r.max(axis=1) - r[:, maxlag]
+
+
+def runs(mask):
+    """(first index, length) of each run of True in a bool array."""
+    d = np.diff(np.concatenate([[0], mask.astype(np.int8), [0]]))
+    return [(int(a), int(b - a)) for a, b in zip(np.flatnonzero(d == 1), np.flatnonzero(d == -1))]
+
+
+def valid_at(valid, times, fps):
+    """``valid`` (per frame at ``fps``) at the nearest frame of each time in ``times`` (s); False beyond the
+    recording and for NaN times."""
+    i = np.rint(np.asarray(times) * fps)
+    inside = (i >= 0) & (i <= len(valid) - 1)
+    out = np.zeros(len(i), bool)
+    out[inside] = valid[i[inside].astype(np.intp)]
+    return out
+
+
+def masked_ncc_curve(x, y, valid, x_valid=None):
+    """The multichannel NCC of ``x`` (n, channels; standardized) against every window y[j:j + n] of ``y`` (m >= n,
+    the same channels on the same grid), j = 0..m - n, over the samples i where both are valid (y[j + i] where
+    ``valid``, x[i] where ``x_valid``; default all of x): per channel the covariance and the variances over those
+    samples, summed over the channels; NaN for a window with fewer than half of x's valid samples compared."""
+    n = len(x)
+    vx = np.ones(n) if x_valid is None else x_valid.astype(float)
+    vy = valid.astype(float)
+    corr = lambda v, k: fftconvolve(v, k[::-1], 'valid')
+    sw = np.maximum(np.rint(corr(vy, vx)), 1)                   # sample counts, without the FFT's round-off
+    cov = varx = vary = 0
+    for c in range(x.shape[1]):
+        xw, yw = np.where(vx > 0, x[:, c], 0.0), np.where(vy > 0, y[:, c], 0.0)
+        sxy, sx, sxx = corr(yw, xw), corr(vy, xw), corr(vy, xw ** 2)
+        sy, syy = corr(yw, vx), corr(yw ** 2, vx)
+        cov = cov + sxy - sx * sy / sw
+        varx = varx + np.maximum(sxx - sx ** 2 / sw, 1e-12)
+        vary = vary + np.maximum(syy - sy ** 2 / sw, 1e-12)
+    return np.where(sw >= vx.sum() / 2, cov / np.sqrt(varx * vary), np.nan)

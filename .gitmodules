@@ -1,0 +1,16 @@
+[submodule "src/public/BioMechPro"]
+	path = src/public/BioMechPro
+	url = https://github.com/ET-BE/BioMechPro.git
+	branch = study/WearableSystemValidation
+[submodule "src/public/UnderPressure"]
+	path = src/public/UnderPressure
+	url = https://github.com/InterDigitalInc/UnderPressure.git
+	branch = main
+[submodule "src/public/GRIP"]
+	path = src/public/GRIP
+	url = https://github.com/RyosukeHori/GRIP.git
+	branch = main
+[submodule "src/public/PRISM"]
+	path = src/public/PRISM
+	url = https://github.com/RyosukeHori/PRISM.git
+	branch = main

@@ -1,0 +1,296 @@
+"""The audit of one WearGait-PD take: each pair's breakpoint search and correction (audit_core.fitting), its metrics
+and checks."""
+
+import numpy as np
+
+from audit_core import fitting, sigproc
+
+from . import settings as S
+from .settings import FEET, FPS, SIDE, WALKWAY, WALKWAY_LABELS
+from .signals import extract, force_series, on_mat, shank_sync, stride_period
+
+
+def lag_nccs(x, y_at, shifts):
+    """ncc0(x, y_at(s)) for each of the ``shifts``: x (frames, channels), y_at(s) (len(s), frames, channels) the
+    reference at the frames shifted by each of s; over the frames where both are defined, per shift. The shifts
+    go in chunks (memory: a long mat take has tens of thousands of frames)."""
+    out = []
+    step = max(1, 2 ** 21 // x.size)
+    for k in range(0, len(shifts), step):
+        y = y_at(shifts[k:k + step])
+        ok = (np.isfinite(y).all(axis=2) & np.isfinite(x).all(axis=1))[..., None]
+        n = ok.sum(axis=1)
+        with np.errstate(invalid='ignore', divide='ignore'):
+            a = np.where(ok, x - np.where(ok, x, 0).sum(axis=1, keepdims=True) / n[:, None], 0)
+            b = np.where(ok, y - np.where(ok, y, 0).sum(axis=1, keepdims=True) / n[:, None], 0)
+            out.append((a * b).sum(axis=(1, 2)) / np.sqrt((a * a).sum(axis=(1, 2)) * (b * b).sum(axis=(1, 2))))
+    return np.concatenate(out)
+
+
+def walkway_fit(sensor, ref, passes, max_shift_s):
+    """The walkway's offset (ms, positive: the walkway is late) and clock rate (ppm) on the clock of ``ref``, the
+    insole forces on some time base. The walkway is one device, one clock: one offset and rate for both feet.
+    The walkway foot pressures (``sensor``, (n, feet), each z-scored) are the sensor side, on the frames
+    ``passes`` (both feet on their passes over the mat: off them the walkway reads 0 whatever the foot does), and
+    ``ref`` ((n, feet), defined throughout the insole recordings) is read at the walkway frames' corrected
+    times; the NCC is multichannel. A coarse max-NCC shift within +/- ``max_shift_s`` (less than half the take's
+    stride: a stride alias lies beyond it), then fitting.correct() without breakpoints over WX_RATES_PPM, and the NCC
+    peak margin. Returns the correction (fitting.correct()) with ncc, margin and max_shift_s, or None with too few
+    frames."""
+    use = passes & np.isfinite(ref).all(axis=1)
+    if use.sum() < S.WX_MIN_COVER_S * FPS:
+        return None
+    z = lambda x: (x - np.nanmean(x[use], axis=0)) / np.nanstd(x[use], axis=0)
+    sen, rf = z(sensor), sigproc.bridge_gaps(z(ref))
+    R = int(round(max_shift_s * FPS))
+    fr = np.flatnonzero(use)
+    fr = fr[(fr >= R) & (fr < len(rf) - R)]
+    if len(fr) < S.WX_MIN_COVER_S * FPS:
+        return None
+    s0 = int(np.nanargmax(lag_nccs(sen[fr], lambda s: rf[fr - s[:, None]], np.arange(-R, R + 1)))) - R
+    corr = fitting.correct(sen, rf, [], [s0 * 1000 / FPS], FPS, rates=S.WX_RATES_PPM, use=use)
+    tau = fitting.corrected_times(len(sen), FPS, corr)
+    rf_at = sigproc.at_times(rf, tau, FPS)
+    ok = use & np.isfinite(rf_at).all(axis=1)
+    corr.update(ncc=(sigproc.ncc0(sen[use], rf[use]), sigproc.ncc0(sen[ok], rf_at[ok])),
+                rms=(sigproc.rms(sen[use], rf[use]), sigproc.rms(sen[ok], rf_at[ok])),
+                margin=fitting.peak_margin(sen, rf, corr, FPS, use=use), sen=sen, ref=rf, use=use,
+                max_shift_s=max_shift_s)
+    return corr
+
+
+def walkway_lags(fit, frames):
+    """The walkway's own lag around a walkway fit (walkway_fit()) pass by pass over ``frames`` (bool per frame),
+    a pass longer than WX_PASS_WINDOW_S cut into windows (a take that is one pass, the mat tasks, still has offsets
+    either side of a step), each at least WX_PASS_MIN_S long: per piece its centre (s), the offset (ms) of maximum
+    NCC within the fit's search range (+/- max_shift_s) around its line there (sub-frame, parabola) and that NCC."""
+    if fit is None:
+        return []
+    sen, rf = fit['sen'], fit['ref']
+    frames = frames & np.isfinite(rf).all(axis=1)
+    tau = fitting.corrected_times(len(sen), FPS, fit)
+    t = np.arange(len(sen)) / FPS
+    fine, dense = sigproc.dense_reference(rf, FPS)
+    R = int(round(fit['max_shift_s'] * FPS))
+    win = int(round(S.WX_PASS_WINDOW_S * FPS))
+    pieces = [(a + i * win, win if i < k // win - 1 else k - i * win) for a, k in sigproc.runs(frames)
+              for i in range(max(k // win, 1))]
+    out = []
+    for a, k in pieces:
+        fr = np.arange(a, a + k)[frames[a:a + k]]
+        if len(fr) < S.WX_PASS_MIN_S * FPS:
+            continue
+        at = lambda s: np.stack([np.interp(tau[fr] - s[:, None] / FPS, fine, dense[:, c], left=np.nan, right=np.nan)
+                                 for c in range(dense.shape[1])], axis=2)
+        r = lag_nccs(sen[fr], at, np.arange(-R, R + 1))
+        if not np.isfinite(r).any():
+            continue
+        p = int(np.nanargmax(r))
+        frac = fitting.parabolic_step(r, p) if 0 < p < 2 * R and np.isfinite(r[p - 1:p + 2]).all() else 0.0
+        line = (t[fr] - tau[fr]).mean() * 1000
+        out.append((float(t[fr].mean()), float(line + (p - R + frac) * 1000 / FPS), float(r[p])))
+    return out
+
+
+def fit_foot(ins, ref, breakpoints, shifts, use0, base, xsens_ok):
+    """One foot's correction (fitting.correct()) for these breakpoints and search shifts, the corrected NCC, the
+    corrected times, the reference at them and the frames counted as corrected (``base``: scored insole data,
+    where the Xsens is error-free at the corrected time)."""
+    corr = fitting.correct(ins, ref, breakpoints, shifts, FPS, use=use0)
+    tau = fitting.corrected_times(len(ins), FPS, corr)
+    ref_at = sigproc.at_times(ref, tau, FPS)
+    use = base & np.isfinite(ref_at).all(axis=1) & sigproc.valid_at(xsens_ok, tau, FPS)
+    return corr, sigproc.ncc0(ins[use], ref_at[use]), tau, ref_at, use
+
+
+def audit(data):
+    """The signals of one take and, per foot, its breakpoint search and correction, the corrected series with
+    the NCC and residual RMS as released / corrected, the NCC peak margin, each channel's own NCC and the
+    breakpoint search once more as corrected; the walkway and Newton checks as released / corrected (each
+    foot's correction applied to its force).
+
+    A frame counts as released (``use0``) where it is scored, insole data and error-free Xsens, and as
+    corrected (``use``) where the Xsens is error-free at its corrected time."""
+    sig = extract(data)
+    n = data['n']
+    t = np.arange(n) / FPS
+    scored = np.zeros(n, bool)
+    scored[sigproc.scored(n, FPS)] = True
+    res = {}
+    for foot in FEET:
+        s = sig[foot]
+        ins, ref = s['fit'], s['fit_ref']
+        use0 = scored & s['data'] & s['xsens_ok']
+        tests, breakpoints, shifts = fitting.find_breakpoints(ins, ref, FPS, use=use0)
+        fit = lambda b, d: fit_foot(ins, ref, b, d, use0, scored & s['data'], s['xsens_ok'])
+        breakpoints, shifts, best = fitting.merge_drift(tests, breakpoints, shifts, fit)
+        breakpoints, shifts, (corr, _, tau, ref_at, use), _ = fitting.misfit_check(tests, breakpoints, shifts, best,
+                                                                                 fit)
+        res[foot] = dict(corr, tests=tests, breakpoints=breakpoints, tau=tau, ref_at=ref_at,
+                         ncc=(sigproc.ncc0(ins[use0], ref[use0]), sigproc.ncc0(ins[use], ref_at[use])),
+                         rms=(sigproc.rms(ins[use0], ref[use0]), sigproc.rms(ins[use], ref_at[use])),
+                         margin=fitting.peak_margin(ins, ref, corr, FPS, use=use0),
+                         ncc_channels=sigproc.channel_nccs(
+                             {c: sigproc.bridge_gaps(s[f'{c}_lp']) for c in sigproc.FOOT_CHANNEL_NAMES},
+                             {c: sigproc.bridge_gaps(s[f'x{c}_lp']) for c in sigproc.FOOT_CHANNEL_NAMES},
+                             tau, FPS, use0, use),
+                         check=fitting.residual_breakpoints(ins, ref_at, use, FPS, lambda v: np.interp(v, t, tau)))
+    force = {}
+    for foot in FEET:
+        raw, lp = force_series(data['feet'][foot])
+        force[foot] = dict(raw=raw, lp=lp, raw_corrected=fitting.warp(raw, FPS, res[foot]),
+                           lp_corrected=fitting.warp(lp, FPS, res[foot]))
+    checks = {}
+    for foot, key in WALKWAY.items():
+        w = data['feet'][foot]['walkway']
+        w = None if w is None else np.nan_to_num(w)
+        if w is None or (w > 0).sum() < S.WALKWAY_MIN_S * FPS:
+            checks[key] = None
+            continue
+        near = on_mat(w) & scored
+        f, wl = force[foot], sigproc.lowpass(w, FPS)
+        keep = near & np.isfinite(f['lp']) & np.isfinite(f['lp_corrected'])
+        checks[key] = dict(ncc=(sigproc.ncc0(f['lp'][keep], wl[keep]), sigproc.ncc0(f['lp_corrected'][keep], wl[keep])),
+                           raw=w, lp=wl, near=near, cover_s=float(near.sum() / FPS))
+    # The walkway on the Xsens clock: one device, one offset and rate for both feet (against the corrected forces;
+    # with a common offset, attribute() also needs it against the forces as released, the insoles' clock), on the
+    # frames where every foot with a walkway check is on its passes. The corrected force is the insole on the Xsens
+    # clock even where the foot's correction is withheld afterwards (decide_status()).
+    # The search range is under half the take's stride (stride_period()), so a stride alias lies beyond it; without
+    # a periodic gait, WX_MAX_SHIFT_S.
+    feet = [foot for foot in FEET if checks[WALKWAY[foot]] is not None]
+    wx = None
+    if feet:
+        stride = stride_period(sig, scored)
+        shift = S.WX_MAX_SHIFT_STRIDE * stride if stride else S.WX_MAX_SHIFT_S
+        both = np.logical_and.reduce([checks[WALKWAY[foot]]['near'] for foot in feet])
+        sensor = np.column_stack([checks[WALKWAY[foot]]['lp'] for foot in feet])
+        fit = walkway_fit(sensor, np.column_stack([force[foot]['lp_corrected'] for foot in feet]), both, shift)
+        released = (walkway_fit(sensor, np.column_stack([force[foot]['lp'] for foot in feet]), both, shift)
+                    if common_mode(res)['offset'] is not None else None)
+        wx = dict(cover_s=float(both.sum() / FPS), feet=feet, xsens=fit, stride_s=stride, max_shift_s=shift,
+                  released=released, passes=walkway_lags(fit, both))
+    checks['walkway_xsens'] = wx
+    weight = data['weight_kg']
+    total = {k: force['L_Foot'][k] + force['R_Foot'][k] for k in ('raw', 'lp', 'raw_corrected', 'lp_corrected')}
+    scale = weight or float(np.nanmedian(total['lp'])) / S.G
+    total = {k: v / scale for k, v in total.items()}
+    u = data['lowerback']
+    if u is not None and np.isfinite(u).sum() >= S.MIN_DATA_S * FPS:
+        ok = np.isfinite(u)
+        ref_lp = np.where(ok, S.G + sigproc.lowpass(sigproc.bridge_gaps(u), FPS), np.nan)
+        keep = scored & ok & np.isfinite(total['lp']) & np.isfinite(total['lp_corrected'])
+        checks['lowerback'] = dict(ncc=(sigproc.ncc0(total['lp'][keep], ref_lp[keep]),
+                                        sigproc.ncc0(total['lp_corrected'][keep], ref_lp[keep])),
+                                   raw=S.G + u, lp=ref_lp)
+    else:
+        checks['lowerback'] = None
+    res['force'] = dict(force, total=total, weight_known=bool(weight))
+    res['checks'] = checks
+    res['sync'] = {foot: shank_sync(data['feet'][foot], scored) for foot in FEET}
+    return sig, res
+
+
+def take_flags(data, res):
+    """Flags of the whole take, only what is plainly wrong: a walkway check whose NCC drops markedly after the
+    correction (the walkway disagrees with it); the Xsens recording spliced."""
+    flags = []
+    for key, label in WALKWAY_LABELS.items():
+        c = res['checks'][key]
+        if c and c['ncc'][0] >= S.QUALITY_WALKWAY_MIN_NCC and c['ncc'][1] < c['ncc'][0] - S.QUALITY_WALKWAY_DROP:
+            flags.append(f'{label} disagrees ({c["ncc"][0]:.2f} → {c["ncc"][1]:.2f})')
+    splices = data['continuity']['splices']
+    if splices:
+        flags.append(f'Xsens spliced at {", ".join(f"{i / FPS:.2f}" for i in splices[:5])} s'
+                     + (f' (+{len(splices) - 5})' if len(splices) > 5 else ''))
+    return flags
+
+
+# A foot whose correction has one of these quality flags is not resolved: another lag (a stride off) fits almost
+# as well, the fit runs into its grid, or it does not fit at all. Its correction is withheld (decide_status()).
+UNRESOLVED_FLAGS = ('low NCC', 'small margin', 'rate at grid end', 'offset near search edge')
+
+
+def common_mode(res):
+    """What the two feet's corrections share. The two insoles are independent clocks: a step at the same time and
+    of the same size in both feet, or the same large offset, points to a cause they share (both insoles placed off
+    together, or the Xsens / walkway clock off against them). Returns dict(steps=[(time s, step ms)], offset=ms or
+    None): breakpoints within COMMON_MAX_DT_S whose steps differ by at most COMMON_MAX_STEP_DIFF_MS; the mean of
+    the feet's longest-segment offsets when beyond COMMON_OFFSET_MS and within COMMON_MAX_LR_MS of each other."""
+    L, R = res['L_Foot'], res['R_Foot']
+    steps = [((tl + tr) / 2, (a + b) / 2)
+             for tl, a in zip(L['cut_times'], fitting.breakpoint_steps(L))
+             for tr, b in zip(R['cut_times'], fitting.breakpoint_steps(R))
+             if abs(tl - tr) <= S.COMMON_MAX_DT_S and abs(a - b) <= S.COMMON_MAX_STEP_DIFF_MS]
+    longest = lambda r: r['offsets'][int(np.argmax([b - a for a, b in r['segs']]))]
+    oL, oR = longest(L), longest(R)
+    common = (oL + oR) / 2 if abs(oL + oR) / 2 > S.COMMON_OFFSET_MS and abs(oL - oR) <= S.COMMON_MAX_LR_MS else None
+    return dict(steps=steps, offset=common)
+
+
+def walkway_offset(res, which='xsens'):
+    """The walkway's offset (ms, at its fit's centre; walkway_fit()) on the Xsens clock (``which`` 'xsens':
+    against the corrected forces) or on the insoles' as released ('released'), where it is determined: inside
+    its search range (+/- max_shift_s; at its edge the truth lies beyond); else None."""
+    wx = res['checks']['walkway_xsens']
+    fit = wx and wx[which]
+    if not fit or abs(fit['offsets'][0]) > fit['max_shift_s'] * 1000:
+        return None
+    return fit['offsets'][0]
+
+
+INSOLES_MOVED = 'the insoles moved (the walkway follows the Xsens)'
+XSENS_MOVED = 'the Xsens moved (the walkway follows the insoles)'
+
+
+def attribute(res, common):
+    """Which side a common-mode event (common_mode()) is on, by the walkway. A common offset: the walkway near 0
+    (within WX_MAX_OFFSET_MS) on the Xsens clock (against the corrected insoles) means the insoles moved; near 0 on
+    the insoles' clock as released means the Xsens (or the walkway clock) moved against both. Both fits search
+    near 0 only (walkway_fit()), so neither can take a stride alias for the event; exactly one of them must be near
+    0 (a fit near 0 that is itself a stride alias, the truth a stride off, puts both there: unclear), so no NCC
+    margin is asked for. A common step s at t: the
+    change across t of the walkway's pass-by-pass offset on the Xsens clock, near 0 (the insoles moved) or near s
+    (the Xsens did). Returns a list of (event, verdict)."""
+    out = []
+    if common['offset'] is not None:
+        x, w = walkway_offset(res), walkway_offset(res, 'released')
+        near_x = x is not None and abs(x) <= S.WX_MAX_OFFSET_MS
+        near_w = w is not None and abs(w) <= S.WX_MAX_OFFSET_MS
+        if near_x != near_w:
+            verdict = INSOLES_MOVED if near_x else XSENS_MOVED
+        elif x is None and w is None:
+            verdict = 'not attributable: walkway undetermined'
+        else:
+            verdict = 'unclear (the walkway ' + ', '.join(
+                f'{v:.0f} ms on the {k} clock' for k, v in (('Xsens', x), ("insoles'", w)) if v is not None) + ')'
+        out.append((f'common offset {common["offset"]:.0f} ms', verdict))
+    wx = res['checks']['walkway_xsens']
+    good = [(t, lag) for t, lag, r in (wx['passes'] if wx else []) if r >= S.WX_PASS_MIN_NCC]
+    for ts, step in common['steps']:
+        before, after = [lag for t, lag in good if t < ts], [lag for t, lag in good if t > ts]
+        d = float(np.median(after) - np.median(before)) if before and after else None
+        out.append((f'common step {step:.0f} ms at {ts:.1f} s',
+                    'not attributable: no walkway pass on both sides' if d is None
+                    else INSOLES_MOVED if abs(d) <= S.WX_MAX_OFFSET_MS
+                    else XSENS_MOVED if abs(d - step) <= S.WX_MAX_OFFSET_MS
+                    else f'unclear (the walkway moves {d:.0f} ms across it)'))
+    return out
+
+
+def decide_status(data, res):
+    """The take's status, automatically: a foot whose correction is not resolved (UNRESOLVED_FLAGS) has it
+    withheld (its released alignment stands); a withheld foot whose released walkway NCC is below
+    UNUSABLE_WALKWAY_NCC is unusable (neither alignment holds). Also the common-mode events and their side
+    (attribute()); a flag only where the Xsens moved (the reference itself is off). Returns
+    dict(label, withheld={foot: reasons}, unusable=[foot], common, attribution, flags)."""
+    withheld = {foot: [f for f in res[foot]['flags'] if f in UNRESOLVED_FLAGS] for foot in FEET}
+    withheld = {foot: v for foot, v in withheld.items() if v}
+    unusable = [foot for foot in withheld
+                if res['checks'][WALKWAY[foot]] and res['checks'][WALKWAY[foot]]['ncc'][0] < S.UNUSABLE_WALKWAY_NCC]
+    common = common_mode(res)
+    attribution = attribute(res, common)
+    flags = [f'{event}: {verdict}' for event, verdict in attribution if verdict == XSENS_MOVED]
+    label = ('unusable' if unusable else 'withheld' if len(withheld) == len(FEET)
+             else f'{SIDE[next(iter(withheld))]} withheld' if withheld else 'corrected')
+    return dict(label=label, withheld=withheld, unusable=unusable, common=common, attribution=attribution, flags=flags)
