@@ -1,0 +1,45 @@
+# GaitVibe L/R audit: the left/right (L/R) insole sync score of the ImbalanSense audit applied to GaitVibe's Stage 2
+# OpenGo insole text exports (one session per condition text export; the two feet against each other, no reference
+# system). The encoder and the two P(desync) heads are the ImbalanSense audit's (paths.model), not retrained here.
+#   python src/audit_gaitvibe.py cfg/audit_gaitvibe.yaml
+# Every key is required; relative paths are relative to the repository root.
+
+paths:
+  out: audit_ws/gaitvibe                 # report, alignment file, tables and pages
+  model: audit_ws/imbalansense           # the trained L/R encoder and heads (best.pt, norm.npz, heads.json, ...)
+  model_corpus: data/derived/imbalansense/corpus   # the six audited datasets' corpus tables (report)
+  gaitvibe: data/public/GaitVibe         # as the Zenodo record extracts: Stage 2_.../P*/Pressure Insole/<cond>.txt
+
+data:
+  grid_ms: 10                # the exports' grid (their time column is a 10 ms grid; a missing row is a missing time)
+  channels: [total_force, acc_x, acc_y, acc_z, cop_x, cop_y]   # per foot: N, g, g, g, -0.5..0.5, -0.5..0.5
+  window_samples: 768        # the model's window (7.68 s; the trained encoder's config)
+  min_window: 256            # the shortest window a session is scored on
+  max_gap_frames: 5          # gaps up to this many frames (dropped samples) are bridged; longer ones split a window
+
+activity:                    # a window is usable only if both feet move: per foot the force's standard deviation over
+  min_force_std_n: 50        # the window and its loading onsets in it (the force rising through the middle of the
+  min_onsets: 3              # run's 5-95% range)
+
+session:                     # how a session is scored
+  span_ms: 200               # P(desync) reads the sweep within +/- this (the sweep itself is wider: gaitvibe.sweep_ms)
+  n_windows: 9               # windows spread over the session (only usable ones scored)
+  synced_max_ms: 10          # a session shifted by at most this is synced ...
+  desync_min_ms: 30          # ... by at least this desynced; between: the grey zone (reported, not fitted)
+
+gaitvibe:                    # the correction proposed per session (fit.correction()) and the sweep seen
+  refine_ms: 50              # each candidate (as exported, head: +start_off, tail: +end_off) moved to its curve's
+                             # local maximum within +/- this
+  sweep_ms: 2200             # the wide shift search's half width (frames: / grid_ms); a candidate beyond it gets a
+                             # sweep centred on it
+  inject_ms: [0, 10, 20, 30, 50, 100, 200]   # the right foot shifted further, both signs: the shares flagged
+
+display:                     # audit_core's pages (as the ImbalanSense audit's)
+  curves: released
+
+figure:
+  min_width_px: 982
+  title_px: 35
+  row_height_px: 220
+  colorbar_space_px: 90
+  validate: false

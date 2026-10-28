@@ -116,14 +116,16 @@ document.addEventListener('mousemove', function (e) {
 });
 '''
 # The notes' sections open and close on their triangle only (a click on the text does nothing, so it can be
-# selected); from the keyboard (a click with detail 0) as before.
+# selected), but a link inside the line (training, calibration, the summary page) navigates; from the keyboard
+# (a click with detail 0) as before.
 INDEX_NOTES_JS = '''
 document.querySelectorAll('.notes summary').forEach(function (s) {
   var tri = document.createElement('span');
   tri.className = 'tri';
   s.insertBefore(tri, s.firstChild);
   s.addEventListener('click', function (e) {
-    if (e.detail && e.target !== tri) e.preventDefault();
+    var link = e.target.closest ? e.target.closest('a') : null;
+    if (e.detail && e.target !== tri && !link) e.preventDefault();
   });
 });
 '''

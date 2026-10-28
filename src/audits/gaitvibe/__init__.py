@@ -1,0 +1,27 @@
+"""The GaitVibe L/R audit: the left/right (L/R) sync score of the ImbalanSense audit applied to GaitVibe's Stage 2
+OpenGo insole text exports (Dong, Rose & Noh 2026).
+
+Method (the model is the ImbalanSense audit's, trained there and not retrained here)
+--------------------------------------------------------------------------------------
+An L/R alignment encoder (encoder: MoCo v3): a time-resolved encoder whose score for a left and a right window is the
+mean per-timestep cosine of their embeddings, high only when both feet are read at the same instant. Trained
+contrastively on six audited public datasets (both feet moved onto the reference clock by their audit corrections: in
+sync by construction; the right foot shifted by 30-200 ms as the negatives). Two heads give P(desync): Platt on the
+zero-lag score and a logistic head on the sweep within +/-200 ms (zero-lag and best score, |best shift|, peak
+sharpness), fitted on held-out subjects (see audit_ws/imbalansense/report.md). They are copied from that audit into
+paths.out/model.
+
+GaitVibe's sessions
+-------------------
+One session is one Stage 2 condition's text export of one participant (74 exports, 19 participants; P8 and P9 have no
+insoles): both insoles on OpenGo's 10 ms timeline, the feet's timing from their own time stamps. data.read() gives each
+session's two feet's six channels on the common 10 ms grid, trimmed to the span both have data; a session's score curve
+sweeps the right foot over +/- gaitvibe.sweep_ms (the mean over its usable windows, where both feet move), P(desync) is
+read from the sweep within +/- session.span_ms, and the correction proposed among as exported (0), head (both feet
+started together: +start_off) and tail (both ended together: +end_off), each moved to its peak within
++/- gaitvibe.refine_ms: R'[i] = R[i + correction_rows].
+
+Run as python src/audit_gaitvibe.py cfg/audit_gaitvibe.yaml. Modules in reading order: settings (the config), data
+(the sessions), fit (scores and corrections), report (report.md and the alignment file), pages (index.html, the session
+pages). The dataset and the audit's results in prose: the audit note doc/audit_note/dataset/gaitvibe.md.
+"""

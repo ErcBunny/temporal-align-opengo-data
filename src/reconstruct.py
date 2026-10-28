@@ -18,6 +18,7 @@ dataset, how to lay it out and what the authors' code is; none of it is needed h
     kedl           .../Processed_data           (SubjNN/Insole, SubjNN/Xsens; Raw_data next to it for Subj05)
     hgom           .../researchdata             (PNN_S01/RAW_DATA)
     imbalansense   .../imbalansense             (raw_recordings/)
+    gaitvibe       .../GaitVibe                 (Stage 2_.../P<k>/Pressure Insole/<condition>.txt)
 
 The output is one table on the reference clock's frames (time_s, or for hgom time_epoch_s on QTM's clock): every
 column of every corrected stream, resampled within each of its segments (never across a breakpoint), empty where the
@@ -418,8 +419,31 @@ def rebuild_imbalansense(align, data_dir, take, **_):
 
 
 # ----------------------------------------------------------------------------------------------------------------------
+# GaitVibe: the right insole moved by whole 10 ms rows against the left
+# ----------------------------------------------------------------------------------------------------------------------
+def rebuild_gaitvibe(align, data_dir, take, **_):
+    """``data_dir``/<the take's file> (Stage 2's OpenGo insole text export): the left insole as exported; the right
+    insole's columns moved by correction_rows c: the corrected row i holds the exported row i + c (empty beyond the
+    export). The sparse step-event columns ('right steps[]', P18 only) are not sampled data and stay as exported."""
+    t = align['takes'][take]
+    df = text_export(Path(data_dir) / t['file'])
+    c = t['correction_rows'] or 0
+    right = [col for col in columns(df, 'right ') if not str(col).strip().startswith('right steps')]
+    x = df[right].to_numpy(np.float64)
+    y = np.full_like(x, np.nan)
+    if c >= 0:
+        y[:len(x) - c] = x[c:]
+    else:
+        y[-c:] = x[:len(x) + c]
+    out = df.copy()
+    out[right] = y
+    return out
+
+
+# ----------------------------------------------------------------------------------------------------------------------
 REBUILD = dict(prism=rebuild_prism, humaps=rebuild_humaps, underpressure=rebuild_underpressure, wgpd=rebuild_wgpd,
-               kedl=rebuild_kedl, hgom=rebuild_hgom, imbalansense=rebuild_imbalansense)
+               kedl=rebuild_kedl, hgom=rebuild_hgom, imbalansense=rebuild_imbalansense,
+               gaitvibe=rebuild_gaitvibe)
 
 
 def dataset_of(path):

@@ -23,7 +23,7 @@ spec.loader.exec_module(rc)
 DATA = {'hgom': 'data/public/hgom/researchdata', 'humaps': 'data/public/humaps',
         'kedl': 'data/public/kedl/Processed_data', 'prism': 'data/public/prism',
         'underpressure': 'data/public/underpressure', 'wgpd': 'data/public/wgpd',
-        'imbalansense': 'data/public/imbalansense'}
+        'imbalansense': 'data/public/imbalansense', 'gaitvibe': 'data/public/GaitVibe'}
 
 
 def available(ds):
@@ -174,7 +174,78 @@ def test_imbalansense_tail():
     print(f'imbalansense: {n} tail corrections end both feet together')
 
 
+def test_gaitvibe_reader():
+    """GaitVibe: the script's text export and 10 ms frame grid as the audit's reader (audits.gaitvibe.data.read) makes
+    them, on the session with the most omitted rows and on the next one with the most long-gap frames; the alignment
+    file's fields for those takes as the reader reports them."""
+    got = available('gaitvibe')
+    if not got:
+        return
+    path, align, data = got
+    from audits.gaitvibe.data import read
+    from audits.imbalansense.corpus import bridge, txt_columns
+    from audits.imbalansense.data import timing_class
+    takes = list(align['takes'])
+    chosen = [max(takes, key=lambda k: align['takes'][k]['omitted_rows'])]
+    chosen += [k for k in sorted(takes, key=lambda k: -align['takes'][k]['long_gap_rows']) if k not in chosen][:1]
+    for take in chosen:
+        t = align['takes'][take]
+        f = data / t['file']
+        df = rc.text_export(f)
+        frame = rc.frames_by_time(df['time'], 100.0)
+        x = {side: rc.on_frames(frame, df[txt_columns(side)].to_numpy(np.float64)) for side in ('left', 'right')}
+        has = {side: np.isfinite(v).all(axis=1) for side, v in x.items()}
+        first = {side: int(np.flatnonzero(h)[0]) for side, h in has.items()}
+        last = {side: int(np.flatnonzero(h)[-1]) for side, h in has.items()}
+        a, b = max(first.values()), min(last.values()) + 1
+        start = 10 * (first['right'] - first['left'])
+        span = 10 * ((last['right'] - first['right']) - (last['left'] - first['left']))
+        L, R, bad, info = read(f, 5)
+        assert info['file'] == t['file'] and info['take'] == take
+        for key, value in (('trim_frame', a), ('t0_s', frame[a] * 0.01), ('duration_s', (b - a) * 0.01),
+                           ('start_off_ms', start), ('span_diff_ms', span), ('end_off_ms', start + span),
+                           ('rows', len(df)), ('omitted_rows', int(frame[-1]) + 1 - len(df)),
+                           ('gap_rows_l', int((~has['left'][first['left']:last['left'] + 1]).sum())),
+                           ('gap_rows_r', int((~has['right'][first['right']:last['right'] + 1]).sum()))):
+            assert abs(float(info[key]) - float(value)) < 1e-9, (take, key, info[key], value)
+        bridged = {side: bridge(x[side][a:b], 5) for side in ('left', 'right')}
+        long_gap = int((~(np.isfinite(bridged['left']).all(axis=1)
+                          & np.isfinite(bridged['right']).all(axis=1))).sum())
+        assert len(L) == len(R) == len(bad) == b - a and L.shape[1] == R.shape[1] == 6, (take, L.shape, R.shape)
+        assert info['long_gap_rows'] == long_gap and int(bad.sum()) == long_gap, (take, long_gap)
+        for side, got_side in (('left', L), ('right', R)):
+            present = np.isfinite(x[side][a:b]).all(axis=1) & ~bad   # long gaps' frames are filled by the reader
+            assert np.array_equal(got_side[present], x[side][a:b][present]), (take, side)
+        assert info['timing'] == t['timing'] == timing_class(start, span), (take, info['timing'], t['timing'])
+        for key in ('start_off_ms', 'span_diff_ms', 'end_off_ms', 'omitted_rows', 'long_gap_rows'):
+            assert float(info[key]) == float(t[key]), (take, key, info[key], t[key])
+        assert (info['gap_rows_l'], info['gap_rows_r']) == (t['gap_rows']['left'], t['gap_rows']['right']), take
+        print(f'gaitvibe {take}: {len(L)} frames x 6 channels, start {info["start_off_ms"]:+.0f} ms, '
+              f'{info["omitted_rows"]} omitted rows, {info["long_gap_rows"]} long-gap frames')
+
+
+def test_gaitvibe_tail():
+    """GaitVibe: a correction on the tail candidate makes the feet's last rows with data (total force) coincide,
+    within the 20 ms a candidate's peak may lie from it and a row of rounding."""
+    got = available('gaitvibe')
+    if not got:
+        return
+    path, align, data = got
+    n = 0
+    for take, t in align['takes'].items():
+        if t['candidate'] != 'tail' or not t['correction_rows']:
+            continue
+        df = rc.rebuild(path, data, take)
+        last = lambda side: np.flatnonzero(df[f'{side} total force[N]'].notna().to_numpy())[-1]
+        assert abs(last('left') - last('right')) <= 3, (take, last('left'), last('right'))
+        n += 1
+        if n == 20:
+            break
+    assert n, 'no gaitvibe take has the tail candidate'
+    print(f'gaitvibe: {n} tail corrections end both feet together')
+
+
 if __name__ == '__main__':
     for test in (test_hgom_readers, test_kedl_and_underpressure_readers, test_stream_ends, test_prism_against_corpus,
-                 test_imbalansense_tail, test_every_dataset_rebuilds):
+                 test_imbalansense_tail, test_gaitvibe_reader, test_gaitvibe_tail, test_every_dataset_rebuilds):
         test()
