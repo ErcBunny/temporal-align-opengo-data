@@ -9,6 +9,7 @@ import json
 import os
 import sys
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 os.environ.setdefault('OPENBLAS_NUM_THREADS', '1')
 ROOT = Path(__file__).resolve().parents[2]
@@ -23,7 +24,8 @@ spec.loader.exec_module(rc)
 DATA = {'hgom': 'data/public/hgom/researchdata', 'humaps': 'data/public/humaps',
         'kedl': 'data/public/kedl/Processed_data', 'prism': 'data/public/prism',
         'underpressure': 'data/public/underpressure', 'wgpd': 'data/public/wgpd',
-        'imbalansense': 'data/public/imbalansense', 'gaitvibe': 'data/public/GaitVibe'}
+        'imbalansense': 'data/public/imbalansense', 'gaitvibe': 'data/public/GaitVibe',
+        'wipperman': 'data/public/wipperman_digital_wearable_insole_ML'}
 
 
 def available(ds):
@@ -216,6 +218,15 @@ def test_gaitvibe_reader():
         for side, got_side in (('left', L), ('right', R)):
             present = np.isfinite(x[side][a:b]).all(axis=1) & ~bad   # long gaps' frames are filled by the reader
             assert np.array_equal(got_side[present], x[side][a:b][present]), (take, side)
+        # A frame shift must use the timestamp grid, including time rows omitted by the export.
+        rebuilt = rc.rebuild(path, data, take)
+        assert len(rebuilt) == frame[-1] + 1
+        for side in ('left', 'right'):
+            expected = rc.on_frames(frame, df[txt_columns(side)].to_numpy(float))
+            if side == 'right':
+                import pandas as pd
+                expected = pd.DataFrame(expected).shift(-(t['correction_rows'] or 0)).to_numpy()
+            np.testing.assert_allclose(rebuilt[txt_columns(side)].to_numpy(float), expected, equal_nan=True)
         assert info['timing'] == t['timing'] == timing_class(start, span), (take, info['timing'], t['timing'])
         for key in ('start_off_ms', 'span_diff_ms', 'end_off_ms', 'omitted_rows', 'long_gap_rows'):
             assert float(info[key]) == float(t[key]), (take, key, info[key], t[key])
@@ -245,7 +256,77 @@ def test_gaitvibe_tail():
     print(f'gaitvibe: {n} tail corrections end both feet together')
 
 
+def test_opengo_missing_frames():
+    """A 10 ms shift crosses a missing timestamp, not the next existing file row; events keep their times.
+    Runs without downloaded datasets or audit outputs, through both dataset dispatch entries."""
+    with TemporaryDirectory() as directory:
+        root = Path(directory)
+        (root / 'export.txt').write_text(
+            '# time\tleft total force[N]\tright total force[N]\tright steps[]\n'
+            '1.00\t10\t20\t0\n1.01\t11\t21\t7\n1.03\t13\t23\t0\n1.04\t14\t24\t9\n')
+        for dataset in ('gaitvibe', 'wipperman'):
+            path = root / f'{dataset}_alignment.json'
+            for shift, expected in ((1, [21, np.nan, 23, 24, np.nan]),
+                                    (-1, [np.nan, 20, 21, np.nan, 23]),
+                                    (0, [20, 21, np.nan, 23, 24]),
+                                    (None, [20, 21, np.nan, 23, 24])):
+                path.write_text(json.dumps(dict(takes=dict(take=dict(file='export.txt', correction_rows=shift)))))
+                rebuilt = rc.rebuild(path, root, 'take')
+                np.testing.assert_allclose(rebuilt['time'], [1.00, 1.01, 1.02, 1.03, 1.04])
+                np.testing.assert_allclose(rebuilt['left total force[N]'], [10, 11, np.nan, 13, 14], equal_nan=True)
+                np.testing.assert_allclose(rebuilt['right total force[N]'], expected, equal_nan=True)
+                np.testing.assert_allclose(rebuilt['right steps[]'], [0, 7, np.nan, 0, 9], equal_nan=True)
+    print('OpenGo: missing timestamp restored before positive/negative/zero shifts; sparse events retain their times')
+
+
+def test_wipperman_reader_and_shifts():
+    """Full-grid reconstruction: positive/negative/zero shifts, omitted rows, long gaps and sparse events.
+    Compare every shifted right column with an independent pandas shift, retaining the left foot and time."""
+    got = available('wipperman')
+    if not got:
+        return
+    path, align, data = got
+    from audits.wipperman.data import read, txt_columns
+    import pandas as pd
+    takes = align['takes']
+    valid = [k for k, t in takes.items() if t['correction_ms'] is not None]
+    chosen = {max(valid, key=lambda k: takes[k]['correction_ms']),
+              min(valid, key=lambda k: takes[k]['correction_ms']),
+              next(k for k in valid if takes[k]['correction_ms'] == 0),
+              max(takes, key=lambda k: takes[k]['omitted_rows']),
+              max(takes, key=lambda k: takes[k]['long_gap_rows']),
+              min(takes, key=lambda k: takes[k]['duration_s']), 'HC_04/04_f', 'HC_05/01_f',
+              'HC_05/06_f', 'HC_05/07_s', 'HC_05/08_s', 'HC_05/11_n'}
+    for take in sorted(chosen):
+        t = takes[take]
+        source = rc.text_export(data / t['file'])
+        raw_source = source.copy()
+        grid = np.rint((source['time'] - source['time'].iloc[0]).to_numpy() * 100).astype(int)
+        if grid[-1] + 1 != len(source):
+            origin = float(source['time'].iloc[0])
+            source.index = grid
+            source = source.reindex(np.arange(grid[-1] + 1)).reset_index(drop=True)
+            source['time'] = origin + np.arange(len(source)) / 100
+        actual = rc.rebuild(path, data, take)
+        right = [c for c in source if c.startswith('right ') and not c.startswith('right steps')]
+        expected = source.copy()
+        expected[right] = source[right].shift(-(t['correction_rows'] or 0))
+        pd.testing.assert_frame_equal(actual, expected)
+        L, R, bad, info = read(data / t['file'], 5)
+        frame = rc.frames_by_time(raw_source['time'], 100)
+        a = info['trim_frame']
+        for side, values in (('left', L), ('right', R)):
+            raw = rc.on_frames(frame, raw_source[txt_columns(side)].to_numpy(float))[a:a + len(values)]
+            present = np.isfinite(raw).all(axis=1) & ~bad
+            np.testing.assert_array_equal(values[present], raw[present])
+        for key in ('duration_s', 'start_off_ms', 'end_off_ms', 'omitted_rows', 'long_gap_rows'):
+            assert np.isclose(info[key], t[key]), (take, key)
+    print(f'wipperman: {len(chosen)} reconstruction cases, all sampled right channels and sparse event preservation')
+
+
 if __name__ == '__main__':
-    for test in (test_hgom_readers, test_kedl_and_underpressure_readers, test_stream_ends, test_prism_against_corpus,
-                 test_imbalansense_tail, test_gaitvibe_reader, test_gaitvibe_tail, test_every_dataset_rebuilds):
+    for test in (test_opengo_missing_frames, test_hgom_readers, test_kedl_and_underpressure_readers,
+                 test_stream_ends, test_prism_against_corpus,
+                 test_imbalansense_tail, test_gaitvibe_reader, test_gaitvibe_tail, test_wipperman_reader_and_shifts,
+                 test_every_dataset_rebuilds):
         test()

@@ -7,6 +7,7 @@ Modules
 - configspec: config types, the sections every audit has, load()
 - sigproc: filters, OMC-style derivatives, the feet's channels, NCC and residual, NCC delta
 - deleva: de Leva's segment parameters (the centre of mass of the Newton check)
+- lr_refine: bounded adaptive refinement of the learned L/R timing candidates
 - fitting: the breakpoint search and the per-segment correction of a pair
 - accel: the inner loops of the breakpoint search and the correction on the GPU (PyTorch with CUDA, and Triton)
   where one is available, else NumPy; one process holds the GPU and serves the workers (AUDIT_DEVICE=cpu: NumPy)

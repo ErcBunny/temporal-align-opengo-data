@@ -18,7 +18,12 @@ dataset, how to lay it out and what the authors' code is; none of it is needed h
     kedl           .../Processed_data           (SubjNN/Insole, SubjNN/Xsens; Raw_data next to it for Subj05)
     hgom           .../researchdata             (PNN_S01/RAW_DATA)
     imbalansense   .../imbalansense             (raw_recordings/)
+    wipperman      .../wipperman_digital_wearable_insole_ML (data/Moticon_timeseries/raw/*.txt)
     gaitvibe       .../GaitVibe                 (Stage 2_.../P<k>/Pressure Insole/<condition>.txt)
+
+Wipperman refinement diagnostics (initial_correction_ms, refinement_status, stride_ms, rescue_status,
+rescue_vote_fraction, etc.) explain the search. Reconstruction applies only the final correction_rows,
+including when it differs from the initial correction.
 
 The output is one table on the reference clock's frames (time_s, or for hgom time_epoch_s on QTM's clock): every
 column of every corrected stream, resampled within each of its segments (never across a breakpoint), empty where the
@@ -419,14 +424,22 @@ def rebuild_imbalansense(align, data_dir, take, **_):
 
 
 # ----------------------------------------------------------------------------------------------------------------------
-# GaitVibe: the right insole moved by whole 10 ms rows against the left
+# GaitVibe / Wipperman: the right insole moved by whole 10 ms frames against the left
 # ----------------------------------------------------------------------------------------------------------------------
 def rebuild_gaitvibe(align, data_dir, take, **_):
-    """``data_dir``/<the take's file> (Stage 2's OpenGo insole text export): the left insole as exported; the right
-    insole's columns moved by correction_rows c: the corrected row i holds the exported row i + c (empty beyond the
-    export). The sparse step-event columns ('right steps[]', P18 only) are not sampled data and stay as exported."""
+    """``data_dir``/<the take's file> (GaitVibe or Wipperman OpenGo text export): the left insole as exported; the right
+    insole's columns moved by correction_rows c. Omitted timestamps are reinserted as NaN frames before shifting:
+    corrected frame i holds right frame i + c on this complete 10 ms grid (empty beyond the export).
+    The output can have more rows than the export. Left samples and sparse step-event columns ('right steps[]')
+    retain their exported times and values; step codes are not sampled data and are not shifted."""
     t = align['takes'][take]
     df = text_export(Path(data_dir) / t['file'])
+    frame = frames_by_time(df['time'], 100.0)
+    if frame[-1] + 1 != len(df):
+        origin = float(df['time'].iloc[0])
+        df.index = frame
+        df = df.reindex(np.arange(frame[-1] + 1)).reset_index(drop=True)
+        df['time'] = origin + np.arange(len(df)) / 100.0
     c = t['correction_rows'] or 0
     right = [col for col in columns(df, 'right ') if not str(col).strip().startswith('right steps')]
     x = df[right].to_numpy(np.float64)
@@ -443,7 +456,7 @@ def rebuild_gaitvibe(align, data_dir, take, **_):
 # ----------------------------------------------------------------------------------------------------------------------
 REBUILD = dict(prism=rebuild_prism, humaps=rebuild_humaps, underpressure=rebuild_underpressure, wgpd=rebuild_wgpd,
                kedl=rebuild_kedl, hgom=rebuild_hgom, imbalansense=rebuild_imbalansense,
-               gaitvibe=rebuild_gaitvibe)
+               gaitvibe=rebuild_gaitvibe, wipperman=rebuild_gaitvibe)
 
 
 def dataset_of(path):

@@ -50,15 +50,17 @@ def quantiles(v, fmt='{:.2f}'):
 
 
 ALIGNMENT_MODEL = {
-    'time': "each Stage 2 Pressure Insole/<condition>.txt row is 10 ms (its time column): OpenGo puts both insoles "
+    'time': "each Stage 2 Pressure Insole/<condition>.txt uses a 10 ms time grid: OpenGo puts both insoles "
             'on one timeline by their own absolute time stamps; a row where a foot has no data has that foot\'s '
-            'columns empty, and a file that omits a time stamp leaves that row out.',
+            'columns empty. Reconstruction reinserts omitted timestamps as NaN frames before applying a shift; '
+            'the output can therefore have more rows than the export.',
     'reference': "the left insole: the dataset's Vicon and geophone streams are not synced to the insole exports (the "
                  'paper says so) and this audit aligns the two insoles only; the left foot stays as exported.',
-    'correction': "the right foot moved by correction_ms, a whole number of rows c = correction_ms / 10: the corrected "
-                  "right foot at row i is the exported right foot at row i + c (R'[i] = R[i + c]); its rows beyond "
-                  'the exported data are empty. Positive: the right foot was late in the export (its data move to '
-                  'earlier rows). Every right column moves (the 16 pressures, acc, gyro, total force, CoP); the four '
+    'correction': "the right foot moved by correction_ms, a whole number of 10 ms frames c = correction_ms / 10: "
+                  "after restoring the full time grid, corrected frame i holds right frame i + c (R'[i] = R[i + c]); "
+                  'frames beyond the exported data are empty. Positive: the right foot was late in the export '
+                  '(its data move to earlier frames). Every right column moves (the 16 pressures, acc, gyro, '
+                  'total force, CoP); the four '
                   "P18 exports' right steps[] step-event column does not (reconstruct.py skips it: step codes, not a "
                   'waveform).',
     'candidates': 'the correction is the best of three candidate shifts by the L/R sync score: 0 (as exported), '
@@ -100,7 +102,8 @@ def coverage():
               'no reference system for the insoles: the left foot is the time base and stays as exported.'),
             s('Stage 2 .../Pressure Insole/<condition>.txt: the right insole columns', 'corrected',
               'every right column (the 16 pressures, acceleration, angular velocity, total force, CoP) moved by a '
-              'constant number of rows against the left (correction_ms), by a learned L/R sync score (see model).'),
+              'constant number of 10 ms frames against the left (correction_ms), after restoring omitted time '
+              'rows as NaN, by a learned L/R sync score (see model).'),
             s('Stage 2 .../Pressure Insole/<condition>.txt: the right steps[] column (P18 only)', 'not corrected',
               'a sparse step-event code column of the four P18 exports: it stays as exported (reconstruct.py skips '
               'it: the codes stamp events, they are not a waveform to move).'),
@@ -195,10 +198,38 @@ def write(cfg):
     md += exported_sections(cfg, out)
     md += corrected_sections(cfg, out)
     md += shifted_sections(out)
+    summary, notes = after_probability_notes(cfg, out)
+    md += ['## Remaining high after-correction probabilities', '', summary, '']
+    for note in notes:
+        md += [note, '']
     md += heads_sections(model)
     (out / 'report.md').write_text('\n'.join(md))
     print(f'report: {out / "report.md"}')
     write_alignment(cfg)
+
+
+def after_probability_notes(cfg, out):
+    """Current after-correction diagnostics shared by the report and index; no stored analysis conclusions."""
+    cd = pd.read_csv(out / 'gaitvibe_corrected.csv')
+    after = cd[(cd['model'] == 'ours') & (cd['when'] == 'after')]
+    flagged = after[(after['p_logit'] >= 0.5) | (after['p_platt'] >= 0.5)]
+    summary = (f'Flags at P(desync) >= 0.5 after correction: logistic '
+               f'{int((after["p_logit"] >= 0.5).sum())}, Platt {int((after["p_platt"] >= 0.5).sum())}; '
+               f'{len(flagged)} of {len(after)} scored sessions flagged by either head.')
+    notes = ['The main P(desync) after column is logistic. Both heads are shown on the session pages and in the '
+             'detailed report, with remaining flags listed in the alignment file. Platt reads only the absolute '
+             'zero-lag score; logistic also reads the location and shape of the local score peak.']
+    if len(flagged):
+        scores = flagged['s0'].dropna()
+        if len(scores):
+            notes.append(f'Flagged sessions have corrected zero-lag scores {scores.min():.3f}–{scores.max():.3f}. '
+                         f'{int((flagged["best_ms"] == 0).sum())} of {len(flagged)} have a best residual of 0 ms '
+                         f'within the evaluated ±{cfg["session"]["span_ms"]:g} ms neighbourhood. Inspect the full '
+                         'shift-search curves when assessing alternative constant shifts.')
+    notes.append('After-correction probabilities and residuals use the same learned score as the correction; '
+                 'they are consistency checks, not independent timing truth. Per-window variation and calibration '
+                 'limits remain possible; no unique biological or signal cause is established.')
+    return summary, notes
 
 
 def model_sections(cfg, model):

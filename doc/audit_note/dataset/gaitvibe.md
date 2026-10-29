@@ -135,8 +135,18 @@ mamba run -n gcs python src/audit_gaitvibe.py cfg/audit_gaitvibe.yaml [stage ...
 
 ### 修正数据的发布
 
-- `audit_ws/gaitvibe/gaitvibe_alignment.json`：每个 session 的 `correction_ms` / `correction_rows`、候选、校正前后的 P(desync)（两个判别头）、时序与缺样信息、`file`（原始 txt 的相对路径）。约定：**校正后的右脚第 i 行取导出的第 i + c 行**（`R'[i] = R[i + c]`），正 c 表示右脚在导出中偏晚；超出导出边界的行留空。所有右脚列（16 压力、加速度、角速度、总力、CoP）一起平移；P18 的 `right steps[]` 不平移；左脚保持导出值（参照）。
+- `audit_ws/gaitvibe/gaitvibe_alignment.json`：每个 session 的 `correction_ms` / `correction_rows`、候选、校正前后的 P(desync)（两个判别头）、时序与缺样信息、`file`（原始 txt 的相对路径）。先把缺失时间行恢复为 NaN 帧，再按完整 10 ms 网格平移：**校正后的右脚第 i 帧取该网格上右脚第 i + c 帧**（`R'[i] = R[i + c]`）；这里的帧号不是原始文件的行号。正 c 表示右脚在导出中偏晚；超出导出边界的帧留空。所有右脚列（16 压力、加速度、角速度、总力、CoP）一起平移；P18 的 `right steps[]` 不平移，左脚样本与事件代码保留原始时间和值（左脚为参照）。
+- 重建兼容性：相对于旧版直接按现存文件行平移，16 条缺时间行的记录共补回 196 帧；其中 8 条在原有时间点上的右脚值也会变化。其余 58 条重建结果完全一致。这修复了重建脚本与审计读取器的网格差异；校正参数表、评分曲线、模型及校正量不变。下游应使用 `time` 列定位样本，不能假定重建 CSV 与原始导出逐行对应。
 - `coverage`：左脚列 = reference；右脚列 = corrected；P18 的 `steps[]` 列 = not corrected（稀疏步事件代码）；Vicon/geophone CSV = not corrected（本审查不使用、也无需修正）；`P<k>.go` = not corrected（本审查读 txt 导出）。
 - `caveats`：`no ground truth` 74；`out of sync as exported (logit)` 39；`still out of sync after the correction` 10；`long gaps` 24；`step event columns` 4。
 - `reconstruct.py`（与 alignment 文件放在一起，独立于本仓库；仓库内同一脚本为 `src/reconstruct.py`）：`python src/reconstruct.py audit_ws/gaitvibe/gaitvibe_alignment.json data/public/GaitVibe P13/toe_walk --out corrected.csv`，从原始 txt 与 alignment 文件重建修正后的数据；`--list` 列出 74 个 session。
 - 复现：`mamba run -n gcs python src/audit_gaitvibe.py cfg/audit_gaitvibe.yaml`；测试 `src/tests/test_gaitvibe.py`、`src/tests/test_reconstruct.py`。
+
+
+### 对校正后高 P(desync) 的进一步检查（2026-10-29）
+
+10 条 Platt 标记全部已在完整 ±2.2 s 扫描的最高平均评分处（0.190–0.343），±200 ms 检查的最佳残差均为 0；logistic 全部低于 0.5。Platt 只读零点绝对评分，在约 0.343 处达到 P=0.5，因此仍给出高值。部分记录各窗口最佳位置变化明显（例如 P14/flex_knee 为 −120…+100 ms）；这可能是时间非平稳或模型响应不稳定，无法仅靠这些弱评分认定漂移。没有更好的常数平移证据，保留校正与概率，不修改判别头或阈值。
+
+index 保持原来的栏目，`P(desync) after` 列仍表示 logistic；其含义在说明中明确，两个 head 的 after 值保留在单记录页面、逐记录报告与 alignment 中。逐记录校正参数表 `gaitvibe_corrected.csv`、评分曲线与模型参数未因此改变；重建波形 CSV 的网格修复见上一节。本节是 2026-10-29 的专项分析结论；报告与 index 的标记数、评分范围和局部残差统计从当前结果计算，不把本节的全局峰结论套用到后续运行。三数据集评估中的 P4/foot_drag +70→+90 ms 是另一个非高概率会话的候选改善，尚未替换 GaitVibe 现有数值发布。
+
+详见 `doc/audit_note/observation/lr_high_desync.md`；机器可读的逐窗口和逐会话结果在 `audit_ws/lr_refinement_evaluation/high_after*.csv`。

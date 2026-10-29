@@ -13,7 +13,7 @@ from concurrent.futures import ProcessPoolExecutor
 import numpy as np
 import pandas as pd
 
-from .report import ALIGNMENT_FILE, LABELS, OUTPUTS, label_of, timing_text
+from .report import ALIGNMENT_FILE, LABELS, OUTPUTS, after_probability_notes, label_of, timing_text
 from .settings import physical_cores, resolve
 
 TITLE = 'GaitVibe (Dong 2026) L/R sync audit'
@@ -282,7 +282,9 @@ def index_notes(out, cfg, table):
     held = [f'{label_of(r.model, r.head)}: AUROC {r.auroc:.3f}, false alarms {100 * r.fpr:.1f}%, detected '
             f'{100 * r.tpr:.1f}%' for r in ev.itertuples()]
     n_flag = int((table['logit_before'] >= 0.5).sum())
+    after_summary, after_notes = after_probability_notes(cfg, out)
     sections = coverage_sections(out / ALIGNMENT_FILE) + [
+        section('High after-correction probabilities', after_summary, after_notes),
         section('Model', 'the ImbalanSense audit\'s L/R alignment encoder (MoCo v3), applied unchanged', [
             f'Positives: {hours:.1f} h of {datasets} with each foot moved onto its reference clock by its audit '
             'correction: in sync by construction. Only windows where both feet move.',

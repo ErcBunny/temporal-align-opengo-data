@@ -77,7 +77,15 @@ def read(path, max_gap):
     """(L, R, bad, info) of one export: both feet's six channels on the export's 10 ms grid, trimmed to the span both
     have data; bad: the frames a long gap leaves without data."""
     path = Path(path)
+    return read_export(path, max_gap, dict(take=take_of(path), subject=subject_of(path), condition=condition_of(path),
+                                          file=path.relative_to(root_of(path)).as_posix()))
+
+
+def read_export(path, max_gap, metadata, channel_columns=txt_columns):
+    """Common OpenGo reader; metadata supplies take, subject, condition and the dataset-relative file."""
+    path = Path(path)
     df, lines = parse(path)
+    lines = [line for line in lines if not line.startswith('# time')]
     t = df['time'].to_numpy(np.float64)
     steps = np.diff(t) * FRAMES_PER_S
     if len(t) < 2 or not (steps > 0).all() or np.max(np.abs(steps - np.rint(steps))) > 1e-3:
@@ -86,8 +94,8 @@ def read(path, max_gap):
     n = int(frame[-1]) + 1
     x = {}
     for foot in FEET:
-        a = np.full((n, len(txt_columns(TXT_SIDE[foot]))), np.nan)
-        a[frame] = df[txt_columns(TXT_SIDE[foot])].to_numpy(np.float64)
+        a = np.full((n, len(channel_columns(TXT_SIDE[foot]))), np.nan)
+        a[frame] = df[channel_columns(TXT_SIDE[foot])].to_numpy(np.float64)
         x[foot] = a
     has = {f: np.isfinite(x[f]).all(axis=1) for f in FEET}
     idx = {f: np.flatnonzero(has[f]) for f in FEET}
@@ -108,13 +116,12 @@ def read(path, max_gap):
             for c in range(v.shape[1]):
                 v[i, c] = np.interp(i, ok, v[ok, c])
     info = dict(
-        take=take_of(path), subject=subject_of(path), condition=condition_of(path),
-        file=path.relative_to(root_of(path)).as_posix(), rows=int(len(df)), omitted_rows=int(n - len(frame)),
+        **metadata, rows=int(len(df)), omitted_rows=int(n - len(frame)),
         duration_s=float(len(L) * GRID_MS / 1000), t0_s=float(frame[a] * GRID_MS / 1000),
         start_off_ms=float(start_off), span_diff_ms=float(span_diff), end_off_ms=float(start_off + span_diff),
         timing=timing_class(start_off, span_diff),
         gap_rows_l=int((~has['L_Foot'][first['L_Foot']:last['L_Foot'] + 1]).sum()),
         gap_rows_r=int((~has['R_Foot'][first['R_Foot']:last['R_Foot'] + 1]).sum()),
         long_gap_rows=int(bad.sum()), trim_frame=int(a),
-        measurement=lines[0][2:].rstrip('\r\n'), comment=lines[1][2:].rstrip('\r\n') if len(lines) > 1 else '')
+        measurement=lines[0][2:].rstrip('\r\n') if lines else '', comment=lines[1][2:].rstrip('\r\n') if len(lines) > 1 else '')
     return L, R, bad, info
