@@ -1,7 +1,7 @@
 # UnderPressure
 
 - **来源**：发布数据中的 `S*-insoles`（Moticon 原始文本导出 + `sync.csv`）和 `S*-mocap-mvnx`（Xsens MVNX）；10 名受试者，鞋垫与动捕成对的 take 共 218 个，同步窗口内合计约 5.05 h（鞋垫原始文件约 5.47 h）。官方仓库 `src/public/UnderPressure`（`parsing.py`、`preprocess.py`、`data.py`）；论文 Mourot et al. 2022（CGF 41.8，SCA 2022，DOI 10.1111/cgf.14635）第 3 节。
-- **获取方式**：`https://files.inria.fr/UnderPressure/<subject>-<modality>.rar` 直接下载，无需注册；数据许可 CC BY-NC-SA 4.0（各压缩包内的 `license.txt`），无数据集 DOI。另有 `mocap-mvn`（原始 `.mvn`，需 Xsens MVN 软件打开）和 `mocap-fbx`，本仓库未下载。
+- **获取方式**：`https://files.inria.fr/UnderPressure/<subject>-<modality>.rar` 直接下载，无需注册；数据许可 CC BY-NC-SA 4.0（各压缩包内的 `license.txt`）；另有 Recherche Data Gouv 数据记录（2025，DOI 10.57745/FYXKXY）。另有 `mocap-mvn`（原始 `.mvn`，需 Xsens MVN 软件打开）和 `mocap-fbx`；审计使用可直接解析的 `mocap-mvnx`，不依赖这两种格式。
 
 ## 1. 传感器位置与数据字段
 

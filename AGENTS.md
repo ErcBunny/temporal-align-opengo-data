@@ -21,6 +21,40 @@ not import `audit_core`, `audits` or anything else of this repo. When a reader, 
 field changes, change `reconstruct.py` with it and run `python src/tests/test_reconstruct.py` (it checks the script
 against the audits' own readers and outputs).
 
+## Repository cleanliness and path boundaries
+
+- Keep raw datasets, participant records, temporary files, logs, caches, exploratory code/results and ignored
+  files out of tracked changes. Never force-add ignored files or introduce symlinks to expose them.
+- Do not leak machine-specific paths, usernames, mount points, parent/sibling repository paths or private
+  download/share URLs into code defaults, examples, documentation, HTML, embedded data or comments. Use
+  configurable data roots and portable placeholders such as `DATA_DIR`. A generic dataset-relative layout
+  required by `reconstruct.py` is appropriate; the developer's actual storage location is not.
+- Published documentation and pages must stand on their own. Research material elsewhere may inform them,
+  but do not include its directory layout, scratch classifications, file-moving history or conversation history.
+- Do not link readers to local datasets (`data/public`), `scratch`, ignored files or generated working outputs
+  (`audit_ws`). A link working on this machine does not make it a distributable dependency. In the paper index,
+  local links are limited to the bundled paper PDFs and formal audit code; every unaudited entry must have an
+  official online dataset entry or application page, not a local path or merely a link to the paper.
+- The generated audit release described above is intentional: its index, alignment file and standalone
+  `reconstruct.py` may link to each other within that release. Keep those links relative and self-contained;
+  this does not authorize adding ignored working outputs to Git or linking to them from tracked documentation.
+
+## Documentation consistency
+
+- Keep the paper index, audit notes, package docstrings, configuration, report/page generators and alignment
+  metadata consistent when a change affects them. Update the generating source for generated descriptions;
+  do not fix only a rendered output. Check affected names, years, titles, dataset IDs, counts, scope and links.
+- Determine formal audit status from the maintained entry script, package, configuration and current results,
+  not the presence of a PDF, a folder label or exploratory calculations. Distinguish dataset-level inclusion
+  from per-stream coverage, exclusions and withheld corrections. Explain unaudited status briefly and precisely;
+  distinguish access restrictions, unsuitable released signals, missing data and unsupported formats.
+- Renaming or moving a referenced file requires updating its references. Local links must target files that
+  are tracked or intentionally included in the same change, or files packaged together in an audit release.
+  Do not rely on an ignored file merely because it exists locally.
+- Before delivery, inspect the complete change, including newly added files, for forbidden paths, links and
+  embedded content. Check relevant `.gitignore` rules, local link targets and index coverage/counts. Review
+  `git status` and the diff for accidental data or exploratory artifacts, and run `git diff --check`.
+
 ## Commits
 
 A commit the agent makes always carries its co-author: the message ends with a blank line and a

@@ -1,6 +1,6 @@
 # ImbalanSense（Liu 2026）
 
-- **来源**：Liu et al. 2026, *ImbalanSense: Smart Insole Data for Gait Imbalance Detection*，Zenodo（DOI 10.5281/zenodo.20924766），解压在 `data/public/imbalansense`：`raw_recordings/`（720 个 OpenGo 文本导出）、`metadata.csv`、`ml_data.csv`、`extracted_features/`、`code/`（压缩包也在，`extracted_features.zip`、`code.zip`）、`README.md`。
+- **来源**：Liu et al. 2026, *ImbalanSense: Smart Insole Data for Gait Imbalance Detection*，Zenodo（DOI 10.5281/zenodo.20924766），`DATA_DIR` 为解压后的数据集根目录，包含：`raw_recordings/`（720 个 OpenGo 文本导出）、`metadata.csv`、`ml_data.csv`、`extracted_features/`、`code/`（压缩包也在，`extracted_features.zip`、`code.zip`）、`README.md`。
 - **规模**：40 名受试者（user1–user41，缺 user33），每人 18 次步行：light、medium、heavy 三个区组，各重复两次“正常行走 → 静态 VR → VR 中模拟地震晃动”（`norm`、`vr`、`shaking`，各 240 次）。区组名只对 `shaking` 表示晃动强度。每次步行 17–39 s（中位 23 s），合计 4.7 h。
 - **只有鞋垫**：没有光学、测力台或其他参照系统，所以只能做左右审查（第 2 节）。
 
@@ -113,7 +113,7 @@ python src/audit_imbalansense.py cfg/audit_imbalansense.yaml [stage ...]
   - 718 条的校正落在 tail 候选上（其中 484 条 head 与 tail 的峰重合，334 条与照导出重合），只有 2 条落在照导出与 head 重合处、没有一条单独落在 head 上；校正与 `end_off` 相差不超过 20 ms 的占 89%。
   - 校正量的绝对值中位 190 ms（带符号中位 10 ms；5–95%：−1.09 到 1.06 s），562 条至少 30 ms，357 条超过 200 ms，96 条超过 1 s，最大 3.9 s（u12-heavy1-vr）。
   - 校正后零平移评分中位由 0.05 升到 0.75，720 条的 P(desync) 都低于 0.5（这是同一曲线的一致性检验，不是独立检验：校正就取在该曲线的峰上）。
-  - 起初有 4 条校正后仍判为不同步，原因都在校正的搜索：3 条偏移超出 ±2.2 s 的扫描（2.2–3.9 s），1 条中间两段约 0.3 s 的丢样使 7.68 s 的窗口放不下。改为对扫描外的候选另做以其为中心的扫描，长丢样时改用更短的窗口（最短 2.56 s，只用于 ImbalanSense），之后全部解决。
+  - 搜索需处理 4 条特殊记录：3 条候选偏移为 2.2–3.9 s，超出 ±2.2 s 宽扫描，使用以候选为中心的局部扫描；另 1 条有两段约 0.3 s 的中途丢样，无法放下 7.68 s 窗口，使用最短 2.56 s 的窗口。支持候选局部扫描和短窗口的校正方法在这 4 条上均得到低于 0.5 的校正后概率。
 
 ### 局限与未做
 

@@ -1,6 +1,6 @@
 # 鞋垫力信号的滞后（跑台校核在步行中下降）
 
-在 KEDL（`../dataset/kedl.md`）的审查中，鞋垫的时钟用鞋垫 IMU 对 OMC 足部对齐后，鞋垫力对跑台的校核在步行中变差、在跑步中变好。本文记录对这一现象的实验、可能的机制和文献证据。文献 PDF 在 `doc/paper/insole_force_lag/`。
+在 [KEDL 审计](../dataset/kedl.md)中，鞋垫的时钟用鞋垫 IMU 对 OMC 足部对齐后，鞋垫力对跑台的校核在步行中变差、在跑步中变好。本文记录对这一现象的实验、可能的机制和文献证据。文献 PDF 在 `doc/paper/insole_force_lag/`。
 
 ## 1. 现象
 
@@ -60,6 +60,6 @@ KEDL 的时间基准是 QTM（marker 与分带跑台硬件同步）。每只鞋�
 | Dynamic Characterization … 3D Printed Capacitive Pressure-Sensing System, *Sensors* 23:8209, 2023 | 自制电容式足底传感器（TPU 介质），1–7 Hz 正弦压缩 | 迟滞 11.9–31.8%，与压力和频率有关，归因于介质的粘弹性：电容式足底传感器的一般性质。 |
 | Moticon SCIENCE 与 ReGo Insole3 规格书 | — | 电容式，16 单元/侧，0–50 N/cm²，迟滞 ≤ 1%（出厂标定）；覆盖率 62.5–67.4%；左右计时漂移约 0.006%（60 ppm；KEDL 中左右脚对 QTM 的速率相差约 44 ppm）。 |
 
-另见：Aalto 大学硕士论文 *Dynamic pressure sensing: Investigating the impact of the pressure application speed on the sensitivity of flexible pressure sensors*（https://aaltodoc.aalto.fi/handle/123456789/136480，未下载）：电容式压力传感器的灵敏度随加压速度下降，归因于介质的粘弹性延迟。
+另见：Aalto 大学硕士论文 *Dynamic pressure sensing: Investigating the impact of the pressure application speed on the sensitivity of flexible pressure sensors*（[Aalto 学位论文记录](https://aaltodoc.aalto.fi/handle/123456789/136480)）：电容式压力传感器的灵敏度随加压速度下降，归因于介质的粘弹性延迟。
 
-**缺口**：没有找到以时间平移度量鞋垫力相对独立时钟的滞后、并考察其随步速变化的研究，也没有与鞋垫自身 IMU 比较的研究。本文的数字（步行 24–41 ms、跑步 5–8 ms、步频处近恒定相位）在已检索的文献中没有对应。可区分两种机制的测试：逐区域（后跟、前掌）比较鞋垫与跑台的波形；台架上以已知加载曲线（不同速率）测单个压力单元的相位响应。
+**证据范围**：上表文献提供力波形或接触时间差异的证据，没有直接给出本文所用的“鞋垫力相对同鞋垫 IMU 时钟”的滞后量及其随步速变化。步行 24–41 ms、跑步 5–8 ms 和步频处近恒定相位是这里对 KEDL 的观测，不应当作所有鞋垫的通用参数。可区分两种机制的测试：逐区域（后跟、前掌）比较鞋垫与跑台的波形；台架上以已知加载曲线（不同速率）测单个压力单元的相位响应。

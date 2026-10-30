@@ -1,6 +1,6 @@
 # KEDL（Wang 2023）
 
-- **来源**：Zenodo "Comprehensive Kinetic and EMG Dataset of Daily Locomotion with 6 types of Sensors"（DOI 10.5281/zenodo.6457662，`Raw_data.rar` 13 GB、`Processed_data.rar` 18 GB），解压在 `data/public/kedl`（得到 `Processed_data/` 与 `Raw_data/` 两个目录）。论文 Wang, Basu, Durandau & Sartori 2023（Wearable Technologies 4:e11，DOI 10.1017/wtc.2023.7，`doc/paper/opengo_dataset/Wang et al. - 2023 - A wearable real-time kinetic measurement sensor setup for human locomotion.pdf`）；处理代码 BioMechPro（`src/public/BioMechPro`，Matlab），可穿戴系统的搭建说明在 GitHub `HuaweiWang/WearableMeasurementSystem`（未下载）。两路视频在另一个 Zenodo 记录（10.5281/zenodo.6644593，未下载）。
+- **来源**：Zenodo "Comprehensive Kinetic and EMG Dataset of Daily Locomotion with 6 types of Sensors"（DOI 10.5281/zenodo.6457662，`Raw_data.rar` 13 GB、`Processed_data.rar` 18 GB），解压得到并列的 `Processed_data/` 与 `Raw_data/` 两个目录（`DATA_DIR` 指向 `Processed_data/`）。论文 Wang, Basu, Durandau & Sartori 2023（Wearable Technologies 4:e11，DOI 10.1017/wtc.2023.7，`doc/paper/opengo_dataset/2023-Wang-A wearable real-time kinetic measurement sensor setup for human locomotion.pdf`）；处理代码 BioMechPro（`src/public/BioMechPro`，Matlab），可穿戴系统的搭建说明在 GitHub `HuaweiWang/WearableMeasurementSystem`。两路视频在另一个 Zenodo 记录（10.5281/zenodo.6644593），不在传感器时序审计范围内。
 - **获取方式**：Zenodo 直接下载，无需注册。论文为 CC BY 4.0；Zenodo 记录本身没有写许可证。
 - **型号归属**：论文只写 Moticon；Moticon 官方把 OpenGo Sensor Insole 的型号列为 Insole3，本审查按 Insole3 硬件/通道配置认定，计入 OpenGo。
 - **规模**：9 名受试者（Subj04–Subj12；Zenodo 说明写 12 人，论文说明前 3 人因协议不成熟被排除），每人 13 个动作：6 个步行（跑台 0.9、1.8、2.7、3.6、4.5、5.4 km/h）、3 个跑步（6.3、8.8、9.9 km/h）、纵跳、深蹲、弓步、单腿落地各 10 次。另有 MVC（125–203 s）和 static_pose（11–18 s），作者不做同步（无 `DeltaT`），能否同步见第 2 节“MVC 与 static_pose”。13 个动作共 117 个 take，QTM 时长 23–83 s（中位 61 s），合计 1.84 h。
@@ -16,7 +16,7 @@
 | Qualisys（8 台 Oqus 6+，128 Hz） | 33 个 marker：双侧 1MT、5MT、CAL（足）、LM、MM（踝）、LFE、MFE（膝）、ASI、SACR、ACR、CLAV、C7，大腿和小腿各一个 3-marker cluster（T1–3、S1–3） | `Raw_data/Subj<nn>/Qualisys/qtm/<trial>.qtm`（私有） | `Processed_data/Subj<nn>/Qualisys/<trial>.mat`（QTM 的 Matlab 导出）：`Trajectories.Labeled`（33 × 4 × 帧，mm，第 4 行为残差；y 向上）、`Analog`、`Force`、`Timestamp` |
 | Motek-Forcelink 分带测力跑台 | 左右两条带 | QTM 模拟板（USB-2533，2048 Hz，每帧 16 个样本）上每条带 8 路：`Rx1, Rx2, Ry1, Rz1–Rz4, RZero`（左 `L…`） | QTM 导出的 `Force(1/2)`：'Force-plate Right' / 'Left' 的 `Force`、`Moment`、`COP`（2048 Hz，板坐标；`Force[2]` 为竖直力，N） |
 | Delsys Trigno EMG ×9 | 优势腿：比目鱼肌、腓肠肌内外侧、胫骨前肌、半膜肌、股二头肌长头、股外侧肌、股直肌、股内侧肌 | 同一模拟板上的 `EMG1–EMG9`（2048 Hz，V）；Trigno 传感器自带的加速度计（Avanti 为 IMU）没有接到模拟板，全部 135 个 QTM 导出都只有这 25 路，也没有 Delsys 自己的导出文件 | BioMechPro 的原始 EMG 和线性包络（`Datastr.EMG`，与 QTM 导出逐样本相同） |
-| Xsens MVN Link（8 个 IMU，240 Hz） | 下肢加胸骨配置（MVNX `configuration="LowerBodyPlus"`）：骨盆、T8、双侧大腿、小腿、足 | `Raw_data/.../Xsens/<trial>.mvn`（私有）。论文说明 MVN 当时不能导出原始角速度 | `Processed_data/.../Xsens/<trial>.mvnx`（MVN 2021.0 导出）：每个传感器的 `sensorFreeAcceleration`（m/s²，全局系 z 向上，已去重力）、`sensorOrientation`（四元数）、`sensorMagneticField`；23 个 segment 的 `position`、`orientation`，`jointAngle*`，`centerOfMass`（位置、速度、加速度） |
+| Xsens MVN Link（8 个 IMU，240 Hz） | 下肢加胸骨配置（MVNX `configuration="LowerBodyPlus"`）：骨盆、T8、双侧大腿、小腿、足 | `Raw_data/.../Xsens/<trial>.mvn`（私有）。论文说明所用的 MVN 软件不能导出原始角速度 | `Processed_data/.../Xsens/<trial>.mvnx`（MVN 2021.0 导出）：每个传感器的 `sensorFreeAcceleration`（m/s²，全局系 z 向上，已去重力）、`sensorOrientation`（四元数）、`sensorMagneticField`；23 个 segment 的 `position`、`orientation`，`jointAngle*`，`centerOfMass`（位置、速度、加速度） |
 | Moticon 鞋垫 | 两只鞋内 | `<trial>.txt`：每行一只脚的一个样本，`time`（ms，该鞋垫自己的计数）、`side`（0 左、1 右）、`pressure1–16`、`acc1–3`（g，含重力）、`ang1–3`（deg/s）、`totalForce`（N）、`cop1–2`（比例） | BioMechPro 按时间列重采样到 100 Hz、12 Hz 低通 |
 | 视频（2 台 Miqus Video） | 矢状面、冠状面 | 另一个 Zenodo 记录 | — |
 | 作者的处理结果 | — | — | `Processed_data/Subj<nn>/Subj<nn>_<trial>.mat`（BioMechPro 的 `Datastr`：各流原始和重采样数据、同步 `Resample.Sych`，其中 `DeltaT` 为作者的同步平移）；`OS/`（OpenSim 的 `.trc`、IK `.mot`、ID `.sto`、外力 `.mot`）；`Figures/` |
@@ -87,7 +87,7 @@
 | 鞋垫 vs OMC | 鞋垫力 vs 质心竖直加速度（牛顿校核） | 能，只作验证 | 两脚力之和 vs OMC de Leva 质心和 OMC 骨盆的 $g + a_z$ |
 | — | Delsys 传感器的 IMU vs 光学 | 不能 | 传感器自带的加速度计 / IMU 没有记录 |
 | — | EMG | 不需要对齐 | Delsys Trigno（论文 2.1），与跑台同在 QTM 模拟板上；无线传输的固有延迟作者按 0.1 s 常数补偿（数值见第 1 节，来自处理代码而非论文），未核对 |
-| — | 视频 | 未下载 | 另一个 Zenodo 记录 |
+| — | 视频 | 不纳入审计 | 单独发布于 Zenodo 10.5281/zenodo.6644593；审计使用 QTM 及传感器波形 |
 
 ### 2.1 IMC vs OMC（Xsens vs 光学）
 

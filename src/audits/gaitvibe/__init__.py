@@ -8,7 +8,7 @@ mean per-timestep cosine of their embeddings, high only when both feet are read 
 contrastively on six audited public datasets (both feet moved onto the reference clock by their audit corrections: in
 sync by construction; the right foot shifted by 30-200 ms as the negatives). Two heads give P(desync): Platt on the
 zero-lag score and a logistic head on the sweep within +/-200 ms (zero-lag and best score, |best shift|, peak
-sharpness), fitted on held-out subjects (see audit_ws/imbalansense/report.md). They are copied from that audit into
+sharpness), fitted on held-out subjects (see audits.imbalansense.calibrate). They are copied from that audit into
 paths.out/model.
 
 GaitVibe's sessions
