@@ -14,7 +14,7 @@ from audits.imbalansense.calibrate import MODELS, predict
 from audits.imbalansense.score import Scorer, features
 
 from .data import insole_files, read
-from .settings import resolve
+from .settings import MODEL_SOURCE, resolve
 from .signals import confirm_peak, stride_ms
 
 from audits.gaitvibe.fit import meta, prepare_model as copy_model, signed
@@ -41,7 +41,7 @@ def prepare_model(cfg):
     for key in ('grid_ms', 'channels', 'window_samples'):
         if model_cfg['data'][key] != cfg['data'][key]:
             raise SystemExit(f'data.{key} must match the trained model')
-    manifest = dict(source=str(resolve(cfg['paths']['model'])), training=False, calibration=False,
+    manifest = dict(source=MODEL_SOURCE, training=False, calibration=False,
                     sha256={name: hashlib.sha256((dst / name).read_bytes()).hexdigest()
                             for name in ('best.pt', 'norm.npz', 'heads.json', 'config.yaml')})
     (dst / 'provenance.json').write_text(json.dumps(manifest, indent=2) + '\n')

@@ -8,7 +8,7 @@ import numpy as np
 import pandas as pd
 
 from .data import CONDITIONS, TIMING
-from .settings import resolve
+from .settings import MODEL_SOURCE, resolve
 
 LABELS = {('ours', 'p_platt'): 'Platt (zero-lag score)', ('ours', 'p_logit'): 'logistic (the sweep)'}
 OUTPUTS = [('ours', 'p_platt'), ('ours', 'p_logit')]
@@ -115,6 +115,16 @@ def coverage():
     ]
 
 
+def model_provenance(out):
+    """Portable model identity and hashes; remove storage locations from older manifests on republication."""
+    path = out / 'model/provenance.json'
+    provenance = json.loads(path.read_text())
+    if provenance['source'] != MODEL_SOURCE:
+        provenance['source'] = MODEL_SOURCE
+        path.write_text(json.dumps(provenance, indent=2) + '\n')
+    return provenance
+
+
 def write_alignment(cfg):
     """paths.out/ALIGNMENT_FILE in the format of the audits' (audit_core.alignfile.write()): the model, coverage,
     caveats and per session its timing, correction and P(desync) as exported and corrected, from
@@ -202,7 +212,7 @@ def write_alignment(cfg):
                     description='Wipperman 2024: the right insole on the left insole\'s timeline, per insole '
                                 'text session: all it takes to build the left/right aligned data from the raw '
                                 'OpenGo exports (see model).',
-                    model=ALIGNMENT_MODEL, provenance=json.loads((out / 'model/provenance.json').read_text()),
+                    model=ALIGNMENT_MODEL, provenance=model_provenance(out),
                     excluded=excluded, takes=takes)
     print(f'alignment file: {out / ALIGNMENT_FILE}')
 

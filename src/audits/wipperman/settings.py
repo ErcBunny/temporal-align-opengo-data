@@ -11,6 +11,7 @@ REPO = Path(__file__).resolve().parents[3]
 # The six channels each foot's reader returns, in their order: the trained L/R encoder's input (the model's
 # config.yaml has the same channels; the corpus readers of the ImbalanSense audit built them on OpenGo's six).
 CHANNELS = ['total_force', 'acc_x', 'acc_y', 'acc_z', 'cop_x', 'cop_y']
+MODEL_SOURCE = 'ImbalanSense L/R model'
 
 
 def spec():

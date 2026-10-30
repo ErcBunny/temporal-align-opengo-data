@@ -6,6 +6,7 @@ import os
 import sys
 from collections import Counter
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 os.environ.setdefault('OPENBLAS_NUM_THREADS', '1')
 ROOT = Path(__file__).resolve().parents[2]
@@ -60,6 +61,23 @@ def test_reader():
     print(f'reader: {len(files)} bilateral exports, {len(excluded)} excluded, {sum(durations) / 3600:.2f} h')
 
 
+def test_portable_provenance():
+    """Republishing a legacy manifest removes its local path without changing model identity or hashes."""
+    from audits.wipperman.report import model_provenance
+    from audits.wipperman.settings import MODEL_SOURCE
+    with TemporaryDirectory() as directory:
+        out = Path(directory)
+        (out / 'model').mkdir()
+        path = out / 'model/provenance.json'
+        original = dict(source=str(out), training=False, calibration=False, sha256={'best.pt': 'a' * 64})
+        path.write_text(json.dumps(original))
+        expected = dict(original, source=MODEL_SOURCE)
+        assert model_provenance(out) == expected
+        assert json.loads(path.read_text()) == expected
+        assert str(out) not in path.read_text()
+        assert model_provenance(out) == expected
+
+
 def test_inference_release():
     """Inference-only provenance and score support, including recordings too short for the full wide sweep."""
     if not (OUT / 'wipperman_alignment.json').exists():
@@ -67,11 +85,14 @@ def test_inference_release():
         return
     import pandas as pd
     manifest = json.loads((OUT / 'model/provenance.json').read_text())
+    from audits.wipperman.settings import MODEL_SOURCE
+    assert manifest['source'] == MODEL_SOURCE
     assert manifest['training'] is False and manifest['calibration'] is False
     for name, digest in manifest['sha256'].items():
         assert hashlib.sha256((OUT / 'model' / name).read_bytes()).hexdigest() == digest
         assert hashlib.sha256((ROOT / 'audit_ws/imbalansense' / name).read_bytes()).hexdigest() == digest
     align = json.loads((OUT / 'wipperman_alignment.json').read_text())
+    assert align['provenance'] == manifest
     assert len(align['takes']) == 828 and len(align['excluded']) == 3
     assert align['sources'] and align['coverage']['streams'] and align['caveats']['items']
     z = np.load(OUT / 'wipperman_curves.npz')
@@ -129,6 +150,7 @@ def test_correction_release():
 
 
 if __name__ == '__main__':
+    test_portable_provenance()
     test_reader()
     test_inference_release()
     test_correction_release()
