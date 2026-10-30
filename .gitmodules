@@ -14,3 +14,7 @@
 	path = src/public/PRISM
 	url = https://github.com/RyosukeHori/PRISM.git
 	branch = main
+[submodule "src/public/WHIP"]
+	path = src/public/WHIP
+	url = https://github.com/abcamiletto/whip.git
+	branch = main
