@@ -12,7 +12,8 @@ def find_breakpoints(ins, omc, fps, sl=None, use=None):
     """Breakpoints of one pair (``ins`` matched() vs ``omc``, both (n, channels)) by
     binary_segmentation() of the per-frame squared residual summed over the channels, over the
     scored frames ``sl`` (default scored()) that are data (``use``, bool per frame; default all: the
-    others add nothing). Returns its (tests, breakpoints, segment shifts); no tests or breakpoints and
+    others add nothing). After candidate selection, segment shifts are refitted by integer-lag NCC.
+    Returns its (tests, breakpoints, segment shifts); no tests or breakpoints and
     a shift of 0 if less than MIN_SEARCH_S is left."""
     n = len(omc)
     sl = scored(n, fps) if sl is None else sl
@@ -41,7 +42,26 @@ def find_breakpoints(ins, omc, fps, sl=None, use=None):
         keep = data[a:b]
         return ncc0(ins[lo + a:lo + b][keep], omc[np.clip(frames[a:b] - s, 0, n - 1)][keep])
 
+    from .ncc_costs import NccBestCosts
+    costs = NccBestCosts(costs, lambda: coarse_ncc_costs(ins, omc, fps, sl=sl, use=use))
     return binary_segmentation(costs, side_ncc, hi - lo, (lo + np.arange(hi - lo + 1)) / fps, fps)
+
+
+def coarse_ncc_costs(ins, omc, fps, sl=None, use=None):
+    """NCC of integer lags on scored samples, for final coarse-lag refits."""
+    from .ncc_costs import NumpyNccCosts
+    sl = scored(len(omc), fps) if sl is None else sl
+    x, y = (np.ascontiguousarray(v.T) for v in (ins[sl], omc))
+    data = None if use is None else use[sl]
+    return (accel.correlation_costs(x, y, sl.start, data) if accel.device() == 'cuda'
+            else NumpyNccCosts(x, y, sl.start, data))
+
+
+def best_constant_shift(ins, omc, fps, sl=None, use=None):
+    """The whole-frame lag maximizing NCC, without any breakpoint search."""
+    sl = scored(len(omc), fps) if sl is None else sl
+    return coarse_ncc_costs(ins, omc, fps, sl=sl, use=use).best(
+        0, int(round(P.CP_MAX_SHIFT_S * fps)), 0, sl.stop-sl.start) * 1000 / fps
 
 
 class CumulativeCosts:

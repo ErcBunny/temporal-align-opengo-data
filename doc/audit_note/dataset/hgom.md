@@ -90,6 +90,8 @@
 
 实现为 `src/audit_hgom.py`（入口）和 `src/audits/hgom/`（断点检测、分段校正、画图、页面、对齐文件用共享包 `src/audit_core/`），全部设置在 `cfg/audit_hgom.yaml`。
 
+候选断点仍按平方残差及其下降比例搜索和接受；候选搜索结束后，各段整帧粗移位在原搜索窗口内取多通道 NCC 最大值，作为偏移与速率细拟合的中心。
+
 1. **数据读取**：`.go`（HDF5）、`.BIN`（自行解码）、c3d（ezc3d）。c3d 按 marker 分为杆敲击（没有足部 marker）、trial（有 cluster）、纵跳（有足部 marker、没有 cluster）；Static（0.5 s）不用。cluster 的 OMC 参照：4 个 marker 中心二次差分的 |a + g|，以及最小二乘刚体旋转（Kabsch）求得的 |ω|；marker 丢失的帧及前后 0.3 s 不比较；帧间步长先过 Hampel 滤波去掉标注毛刺（杆敲击不做，冲击不是毛刺）。
 2. **Physilog 内部同步**：每个 slave 一条最小二乘直线 master 时间 = a + b × 自身时间，过它的同步记录。
 3. **鞋垫–Physilog**：先按墙钟放置（master 文件头起点、鞋垫 `start_time`），在 ±70 s 内（两个墙钟的搜索范围相加）求整条录制的 NCC 最大值作为粗平移；然后是共享的断点搜索、漂移合并、失配检验（候选断点要把不分段的失配 1 − NCC 至少减少 10% 才保留）和逐段偏移与速率校正（速率 ±2000 ppm，先 100 ppm × 4 ms 粗扫，再 5 ppm × 0.5 ms 细算）。

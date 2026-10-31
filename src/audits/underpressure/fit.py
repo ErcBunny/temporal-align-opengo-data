@@ -37,14 +37,8 @@ def foot_pair(s, tx, fps):
 
 
 def best_constant_shift(ins, omc, fps, sl, data):
-    """The whole-frame shift (ms, within +/- CP_MAX_SHIFT_S) minimizing the squared residual over the
-    scored frames ``sl`` that are rows of the file (``data``), Xsens at frame - shift as in the breakpoint
-    search."""
-    n = len(omc)
-    frames = np.arange(sl.start, sl.stop)[data[sl]]
-    m = int(round(S.CP_MAX_SHIFT_S * fps))
-    cost = [((ins[frames] - omc[np.clip(frames - k, 0, n - 1)]) ** 2).sum() for k in range(-m, m + 1)]
-    return (int(np.argmin(cost)) - m) * 1000 / fps
+    """Whole-take coarse lag by NCC; the breakpoint search remains SSE-based."""
+    return fitting.best_constant_shift(ins, omc, fps, sl=sl, use=data)
 
 
 def aligned_ncc(ins, omc, corr, fps, sl, data):

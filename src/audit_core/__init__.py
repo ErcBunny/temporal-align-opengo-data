@@ -9,6 +9,8 @@ Modules
 - deleva: de Leva's segment parameters (the centre of mass of the Newton check)
 - lr_refine: bounded adaptive refinement of the learned L/R timing candidates
 - fitting: the breakpoint search and the per-segment correction of a pair
+- ncc_costs: integer-lag NCC refits after the squared-residual candidate split search
+- ncc_best_gpu: fused float64 sufficient statistics for those NCC refits on the GPU
 - accel: the inner loops of the breakpoint search and the correction on the GPU (PyTorch with CUDA, and Triton)
   where one is available, else NumPy; one process holds the GPU and serves the workers (AUDIT_DEVICE=cpu: NumPy)
 - figures: colors, curves, notes and subtitles, render_plotly()
@@ -41,7 +43,8 @@ several breakpoints can add up beyond that range. A split is a breakpoint when i
 of the segment's residual energy at the segment's best constant shift, the shift jumps by at least
 min_shift_ms, both sides are at least min_split_s long and both reach an NCC of at least min_side_ncc at
 their best shift (a smaller residual can also come from a waveform mismatch the shift does not explain, and
-the residual cannot tell); then both sides are searched the same way. Finally every segment is refitted and
+the residual cannot tell); then both sides are searched the same way. After the candidate search, every
+segment's integer-frame shift is refitted by maximizing its multichannel NCC in the same search window, and
 breakpoints whose neighbouring shifts differ by less than min_shift_ms are dropped. The shifts are constant
 per segment, so a long take's steady drift alone can split it: after the correction, a breakpoint whose step
 is below merge_max_step_ms and without which the corrected NCC drops by no more than merge_max_ncc_loss is
@@ -69,7 +72,7 @@ the correlation of offset and rate). The rate and the offset are taken at the pe
 precision by a parabola through the best grid point and its neighbours; where grid points tie with the
 maximum (correction.peak_tie_tolerance), each end of that top is refined so, and a top still flat after
 that is taken at its middle. A segment with too little motion (correction.min_excitation, min_active_s) has
-no rate and keeps its search shift. The NCC peak margin (the peak over the best NCC at least
+no rate and keeps its integer-lag NCC shift. The NCC peak margin (the peak over the best NCC at least
 correction.margin_exclude_ms away) flags segments a lag a gait cycle off would fit almost as well. No sensor
 series is resampled: each sample keeps its value and is placed at its corrected time (drawn there, so a data
 loss shows as a gap; nothing is filled in), and the smooth reference is interpolated at those times for NCC,

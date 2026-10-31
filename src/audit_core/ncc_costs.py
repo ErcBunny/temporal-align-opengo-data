@@ -1,0 +1,80 @@
+"""Integer-lag multichannel NCC for segment refits.
+
+Candidate splits use the squared-residual backend; the final coarse lag maximizes NCC.
+Undefined correlations are unavailable; an interval with none retains its search centre.
+"""
+
+import numpy as np
+
+from .ncc_best_gpu import FusedGpuNccCosts as GpuNccCosts
+
+
+def _prefix(x):
+    return np.pad(np.cumsum(x, axis=-1), [(0, 0)] * (x.ndim - 1) + [(1, 0)])
+
+
+class NumpyNccCosts:
+    def __init__(self, ins_ch, omc_ch, lo, data):
+        self.x = np.asarray(ins_ch, np.float64)
+        self.y = np.asarray(omc_ch, np.float64)
+        self.frames = lo + np.arange(self.x.shape[1])
+        self.use = np.ones(self.x.shape[1], bool) if data is None else np.asarray(data, bool)
+        # Fixed centering reduces cancellation in interval moments; interval means are still recomputed.
+        self.x = self.x - (self.x[:, self.use].mean(axis=1, keepdims=True) if self.use.any() else 0.0)
+        self.y = self.y - self.y.mean(axis=1, keepdims=True)
+        self.count = _prefix(self.use.astype(float))
+        self.sx = _prefix(np.where(self.use, self.x, 0.0))
+        self.xx = _prefix(np.where(self.use, np.square(self.x).sum(axis=0), 0.0))
+        self.cache = {}
+
+    def _moments(self, shift):
+        if shift not in self.cache:
+            y = self.y[:, np.clip(self.frames - shift, 0, self.y.shape[1] - 1)]
+            yy = np.square(y).sum(axis=0)
+            xy = (self.x * y).sum(axis=0)
+            self.cache[shift] = _prefix(np.where(self.use, np.concatenate([y, yy[None], xy[None]]), 0.0))
+        return self.cache[shift]
+
+    def counts(self, a, b):
+        return self.count[b] - self.count[a]
+
+    def scores(self, shifts, a, b):
+        scalar = np.ndim(a) == 0 and np.ndim(b) == 0
+        a, b = np.broadcast_arrays(np.atleast_1d(a), np.atleast_1d(b))
+        n = self.counts(a, b)
+        sx = self.sx[:, b] - self.sx[:, a]
+        ex = self.xx[b] - self.xx[a] - (sx * sx).sum(axis=0) / np.maximum(n, 1)
+        d = np.stack([self._moments(int(s))[:, b] - self._moments(int(s))[:, a] for s in shifts])
+        sy, yy, xy = d[:, :-2], d[:, -2], d[:, -1]
+        ey = yy - (sy * sy).sum(axis=1) / np.maximum(n, 1)
+        cov = xy - (sy * sx).sum(axis=1) / np.maximum(n, 1)
+        den = np.sqrt(np.maximum(ex, 0) * np.maximum(ey, 0))
+        with np.errstate(invalid="ignore", divide="ignore"):
+            rho = cov / den
+        out = np.where((n >= 2) & (den > 0) & np.isfinite(rho), np.clip(rho, -1, 1), -np.inf)
+        return out[:, 0] if scalar else out
+
+    def best(self, center, m, a, b):
+        shifts = np.arange(center - m, center + m + 1)
+        rho = self.scores(shifts, a, b)
+        return int(shifts[np.argmax(rho)]) if np.isfinite(rho).any() else int(center)
+
+
+class NccBestCosts:
+    """SSE-based candidate splits and NCC-based final coarse-lag refits."""
+
+    def __init__(self, residual, ncc_factory):
+        self.residual, self.ncc_factory, self.ncc = residual, ncc_factory, None
+
+    def split(self, *args):
+        return self.residual.split(*args)
+
+    def best(self, *args):
+        if self.ncc is None:
+            from . import accel
+
+            if isinstance(self.residual, (accel.GpuCosts, accel._RemoteCosts)):
+                self.ncc = accel.correlation_for_residual(self.residual)
+            else:
+                self.ncc = self.ncc_factory()
+        return self.ncc.best(*args)

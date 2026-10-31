@@ -72,7 +72,8 @@ def split_tests_text():
     return (f'A split counts when it removes at least {P.CP_MIN_GAIN:.0%} of its segment’s residual, the shift '
             f'jumps by at least {P.CP_MIN_SHIFT_MS:g} ms, and each side is at least {P.CP_MIN_SPLIT_S:g} s long with '
             f'an NCC of at least {P.CP_MIN_SIDE_NCC:g} at its own best shift; shifts searched within '
-            f'±{P.CP_MAX_SHIFT_S:g} s.')
+            f'±{P.CP_MAX_SHIFT_S:g} s. After candidate selection, each segment’s integer-frame shift is '
+            'refitted by maximizing multichannel NCC in the same search window.')
 
 
 def merge_text(what='A breakpoint'):
@@ -98,7 +99,7 @@ def breaks_section(sensor='sensor', unit='frame', tests=None):
 
 
 def offset_rate_section(reference, sensor='sensor', sample=None, rate_note='', steps=None,
-                        inactive='keeps its breakpoint-search shift'):
+                        inactive='keeps its integer-lag NCC shift'):
     """Offset, Rate. ``reference``: the clock the sensor is put on (OMC, Xsens); ``sensor``: what is late at
     a positive offset; ``sample``: 'a sensor sample at <i>t</i>' (default from ``sensor``); ``rate_note``: a
     sentence on the rate; ``steps``: (coarse, fine) steps text of the search grids (default

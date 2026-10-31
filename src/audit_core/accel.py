@@ -2,7 +2,8 @@
 with NumPy (the results agree to ~1e-12, up to the rare tie the summation order breaks the other way): the NCC of a
 segment at a batch of (rate, offset) cells (a fused Triton kernel, float64: one pass over the frames, nothing but
 its partial sums in GPU memory), and the breakpoint search's residuals at a window of whole-frame shifts (PyTorch,
-in chunks of shifts).
+in chunks of shifts). Final coarse lags maximize NCC using fused float64 sufficient statistics
+(ncc_best_gpu); their contexts reuse the residual search's input tensors and its server connection.
 
 One process holds the GPU (a CUDA context alone takes ~0.6 GB): an audit's main() runs its worker pool inside
 runner.gpu_server(), which starts serve() in a process of its own (spawned: neither the main process nor the
@@ -93,6 +94,24 @@ def residual_costs(ins_ch, omc_ch, lo, data):
     if mode() == 'remote':
         return _RemoteCosts(client().call('costs', ins_ch, omc_ch, lo, data))
     return GpuCosts(ins_ch, omc_ch, lo, data)
+
+
+def correlation_costs(ins_ch, omc_ch, lo, data):
+    """Best-only NCC coarse-lag selection on the shared GPU."""
+    from .ncc_costs import GpuNccCosts
+    if mode() == 'remote':
+        return _RemoteCosts(client().call('ncc_best_costs', ins_ch, omc_ch, lo, data))
+    if mode() == 'cpu':
+        raise RuntimeError('Use NumpyNccCosts on the CPU')
+    return GpuNccCosts(ins_ch, omc_ch, lo, data)
+
+
+def correlation_for_residual(residual):
+    """Reuse the existing GPU input tensors; no second host transfer of the same pair."""
+    from .ncc_costs import GpuNccCosts
+    if isinstance(residual, _RemoteCosts):
+        return _RemoteNccBest(residual.key)
+    return GpuNccCosts.from_residual(residual)
 
 
 # --- NumPy ---
@@ -260,6 +279,16 @@ class _RemoteCosts:
         return client().call('best', self.key, center, m, a, b)
 
 
+class _RemoteNccBest:
+    """Lazy NCC attachment: creating the context and choosing the lag share one request."""
+
+    def __init__(self, key):
+        self.key = key
+
+    def best(self, center, m, a, b):
+        return client().call('ncc_best_on_residual', self.key, center, m, a, b)
+
+
 class _Client:
     """A worker's connection to the server. A segment's frames and sensor side go once: while cell_nccs() is
     called with the same arrays (the same objects, held here), the server uses its copies."""
@@ -324,6 +353,16 @@ def serve(address, authkey, ready):
                     elif op == 'costs':
                         out = next(keys)
                         held[out] = GpuCosts(*args)
+                    elif op == 'ncc_best_costs':
+                        from .ncc_costs import GpuNccCosts
+                        out = next(keys)
+                        held[out] = GpuNccCosts(*args)
+                    elif op == 'ncc_best_on_residual':
+                        from .ncc_costs import GpuNccCosts
+                        residual = held[args[0]]
+                        if not hasattr(residual, '_ncc_best'):
+                            residual._ncc_best = GpuNccCosts.from_residual(residual)
+                        out = residual._ncc_best.best(*args[1:])
                     elif op == 'cells':
                         key, arrays, *rest = args
                         if arrays is not None:
