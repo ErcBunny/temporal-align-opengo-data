@@ -12,6 +12,14 @@ from .signals import sync_flags
 from .fit import audit, decide_status, take_flags
 
 
+# Takes reviewed by hand: the Xsens reference is suspect though no automatic check can decide it. The flag is
+# published with them; no correction is withheld.
+MANUAL_TAKE_FLAGS = {
+    'WPD015/FreeWalk': ['Xsens possibly faulty'],
+    'WPD017s2/SelfPace': ['Xsens possibly faulty'],
+}
+
+
 def aligned_how():
     """How the curves the breakpoint search, the correction, the NCC and the residual use are smoothed."""
     return (f'both sides low-passed at {S.FIT_LP_HZ:g} Hz (the magnitude of the low-passed vectors)' if S.FIT_LP_HZ > 0
@@ -239,24 +247,22 @@ def write_skipped_page(out, name, info, reason, prev_name, next_name):
             f'not audited, {reason}.</p></body></html>')
 
 
-def withheld_text(summary):
-    """Why a take's corrections are withheld, per foot (decide_status()), as one line; '' if none is."""
-    status = summary['status']
-    parts = [f'{figures.PAIR_LABELS[f]} {", ".join(r)}' + (' (released walkway NCC low too: unusable)'
-                                                           if f in status['unusable'] else '')
-             for f, r in status['withheld'].items()]
+def flag_text(summary):
+    """The take's quality flags per foot, as one line; '' if none."""
+    parts = [f'{figures.PAIR_LABELS[f]} {", ".join(summary[f]["flags"])}' for f in FEET if summary[f]['flags']]
     return '; '.join(parts)
 
 
 def status_banner(summary):
-    """The banner on top of a take's pages when a correction is withheld (why); '' otherwise."""
-    status = summary['status']
-    if not status['withheld']:
+    """The banner on top of a take's pages when quality flags are present: advisory, not withholding."""
+    flags = flag_text(summary)
+    take = '; '.join(summary['take_flags'])
+    both = '; '.join(x for x in (flags, take) if x)
+    if not both:
         return ''
-    return ('<div style="background:#FDECEA;color:#8A1C1C;border:1px solid #E5A3A3;padding:6px 10px;margin:4px 0;'
-            f'font:13px sans-serif"><b>{status["label"]}: the correction is not resolved, so it is withheld</b> '
-            f'({withheld_text(summary)}). The released alignment stands for that foot; the corrected curves below show '
-            'the fit that was not used. Left out of the index statistics and the alignment file\'s corrections.</div>')
+    return ('<div style="background:#FFF4DF;color:#6B4A12;border:1px solid #E5C07B;padding:6px 10px;margin:4px 0;'
+            f'font:13px sans-serif"><b>Quality flags:</b> {both}. They are advisory: every fitted correction is '
+            'shown, exported and applied; check the page before timing-sensitive use.</div>')
 
 
 def page_job(job):
@@ -273,6 +279,7 @@ def page_job(job):
         return name, info, None, data['reason']
     data['weight_kg'], data['task'] = weight, task
     panels, summary = build_panels(data)
+    summary['take_flags'] += MANUAL_TAKE_FLAGS.get(name, [])
     flags = summary['take_flags']
     title = (f'{name}  ({info["site"]}, {info["group"]}, ' + (f'{weight:g} kg' if weight else 'no body weight') + ')'
              + f'  · {summary["status"]["label"]}' + (f'  · {"; ".join(flags)}' if flags else ''))

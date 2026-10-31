@@ -95,12 +95,11 @@ walkway_xsens:               # the walkway on the Xsens clock, a check, not a co
   max_offset_ms: 30          # the walkway agrees with a clock when its offset on it is within this of 0 (a common
                              # offset), or its offset changes by less than this across a common step
 
-status:                      # the take's status, decided by the audit (decide_status())
+status:                      # the take's common-mode checks (decide_status())
   common_max_dt_s: 1.0       # common mode: breakpoints of the two feet this close in time ...
   common_max_step_diff_ms: 30  # ... with steps this close are one step of both feet
   common_offset_ms: 60       # common mode: the mean of the two feet's offsets beyond this (the dataset's 1-99% of
   common_max_lr_ms: 30       # it is -59 to +35 ms), the two feet this close to each other
-  unusable_walkway_ncc: 0.5  # a withheld foot is unusable when its released walkway NCC is below this too
 
 signals:
   imu_lowpass_hz: 0          # zero-phase low-pass of the displayed acc and gyro (both sides) as released; 0 = off
@@ -154,8 +153,7 @@ correction:                  # per segment an offset and a clock rate, each segm
   margin_range_s: 1.5        # NCC peak margin: lags searched, +/-
   margin_exclude_ms: 250     # NCC peak margin: the secondary peak is at least this far from the main one
 
-quality:                     # flags (index, pages, alignment file). The first four make a foot's correction unresolved:
-                             # it is withheld (status)
+quality:                     # advisory flags (index, pages, alignment file); they never withhold a correction
   min_ncc: 0.7               # a foot's corrected NCC below this
   min_margin: 0.1            # a foot's NCC peak margin below this (another lag, a stride off, fits almost as well; over
                              # the dataset the resolved feet are at 0.136 and above, the two Xsens faults below 0.05)

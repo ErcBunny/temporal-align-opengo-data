@@ -1,6 +1,6 @@
 """Audit the WearGait-PD time alignment of the Moticon insoles against the Xsens IMUs on the feet, with the
 Xsens recording as the reference clock: checks of the Xsens itself, breakpoints and correction per foot, the
-walkway on the Xsens clock, an automatic status per take (corrected, or the correction withheld), validated by
+walkway on the Xsens clock, quality flags per take and foot, validated by
 the ProtoKinetics walkway and the Newton check; one interactive plotly page per take, an index of the per-take
 results and an alignment file (the audit note: doc/audit_note/dataset/wgpd.md).
 

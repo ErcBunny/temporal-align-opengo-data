@@ -7,8 +7,8 @@ from audit_core import alignfile, figures, fitting, indexnotes, indexpage
 
 from . import settings as S
 from .settings import FEET, FPS, NEWTON_DESCRIPTIONS, SIDE, WALKWAY_LABELS
-from .fit import INSOLES_MOVED, UNRESOLVED_FLAGS, XSENS_MOVED
-from .pages import aligned_how, withheld_text
+from .fit import INSOLES_MOVED, QUALITY_FLAGS, XSENS_MOVED
+from .pages import aligned_how
 
 
 ALIGNMENT_FILE = 'wgpd_alignment.json'
@@ -35,18 +35,15 @@ def index_notes(n_takes, skipped, out_dir, alignment):
     for name, reason in skipped:
         by_reason.setdefault(reason, []).append(name)
     sections = [
-        indexnotes.section('Withheld corrections', 'decided by the audit; the reasons under Flags, the status '
-                           '(corrected, L / R withheld, withheld or unusable) in the page title and the alignment '
-                           'file', [
+        indexnotes.section('Quality flags', 'advisory; shown under Checks and in the take page banner; a flag never '
+                           'withholds a correction', [
             'The reference clock is the Xsens recording’s: it covers every take, while the walkway sees only '
             'the steps on the mat (the overground tasks about a third of the frames, FreeWalk 4%, Balance standing '
             'still).',
-            f'A foot’s correction is not resolved when it has a flag {", ".join(UNRESOLVED_FLAGS)} (see '
-            'Checks): another lag, typically a stride off, fits almost as well, the fit runs into its grid, or it '
-            'does not fit. Its correction is then withheld: the released alignment stands for that foot, its cells '
-            'and the walkway and Newton cells (they rest on both feet’s corrections) are hatched and left out of '
-            'the column histograms, and the alignment file has no segments for it. '
-            f'<i>unusable</i>: a withheld foot whose released walkway NCC is below {S.UNUSABLE_WALKWAY_NCC:g} too.',
+            f'Per-foot quality flags are {", ".join(QUALITY_FLAGS)} (see Checks): another lag, typically a stride '
+            'off, fits almost as well, the fit runs into its grid, or it does not fit. A flag is advisory: the '
+            'fitted correction is still shown, exported and applied, and every cell stays in the column histograms. '
+            'Check the page before timing-sensitive use.',
             'Xsens moved (under Flags): the two insoles are independent clocks, so a step at the same time and of '
             f'the same size in both feet (within {S.COMMON_MAX_DT_S:g} s and {S.COMMON_MAX_STEP_DIFF_MS:g} ms), or the '
             f'same offset (their mean beyond ±{S.COMMON_OFFSET_MS:g} ms, the feet within {S.COMMON_MAX_LR_MS:g} ms), has a '
@@ -102,7 +99,7 @@ def index_notes(n_takes, skipped, out_dir, alignment):
             + (', each standardized and scaled to the Xsens |a|’s standard deviation' if len(S.FOOT_CHANNELS) > 1
                else '') + ') in m/s², over the same frames as the NCC.'),
         indexnotes.section('Flags', 'only what is plainly wrong; an empty cell is a take with nothing to look at', [
-            'Per foot, the correction not resolved (it is withheld, see Withheld corrections): <i>low NCC</i> '
+            'Per foot, quality flags are advisory; the correction is still applied: <i>low NCC</i> '
             f'(corrected NCC below {S.QUALITY_MIN_NCC:g}), <i>small margin</i> (NCC margin below '
             f'{S.QUALITY_MIN_MARGIN:g}), <i>rate at grid end</i> (a segment’s rate plateau reaches an end of its '
             f'grid), <i>offset near search edge</i> (within {S.QUALITY_SHIFT_EDGE_S:g} s of '
@@ -113,7 +110,9 @@ def index_notes(n_takes, skipped, out_dir, alignment):
             f'correction, from at least {S.QUALITY_WALKWAY_MIN_NCC:g}); <i>Xsens spliced</i> (at least '
             f'{S.SPLICE_MIN_SENSORS} of the 13 sites’ orientation jumps by more than {S.SPLICE_MIN_DEG:g}° '
             'against their own increment over the sample, OriInc, in one frame: samples lost and the stream joined up; '
-            'dotted lines on the page); <i>the Xsens moved</i> (see Withheld corrections).',
+            'dotted lines on the page); <i>the Xsens moved</i> (see Quality flags); <i>Xsens possibly faulty</i> '
+            '(reviewed by hand: the insole force follows the walkway while the IMU fit needs a large offset or step; '
+            'the correction is still applied, but it aligns the IMU to a suspect Xsens reference).',
             'What was left out of the fits (insole gaps, Xsens range errors, Xsens holes) is in the alignment file '
             'and shaded on the take’s page.']),
     ]
@@ -135,8 +134,8 @@ def write_index(out_dir, results, skipped, alignment):
     first = np.cumsum([0] + [len(cols) for _, cols in columns])
 
     def cells_of(name, info, summary):
-        """The take's cells, and per cell whether it is left out of the column histograms (hatched): the cells
-        that rest on a withheld correction (that foot's, the walkway's and the Newton check's)."""
+        """The take's cells and a per-cell histogram mask. Quality flags are advisory, so no cell is hatched
+        or left out of the histograms because of a flag."""
         ncc = lambda a, b: ([f'{a:.3f}', f'{b:.3f}', f'{(b - a) / abs(a):.1%}'] if np.isfinite([a, b]).all()
                             else ['', '', ''])
         cells = indexpage.index_cells(name, f'{info["site"]}, {info["group"]}', summary)
@@ -153,11 +152,7 @@ def write_index(out_dir, results, skipped, alignment):
         else:
             cells += [''] * len(columns[3][1])
         cells += newton + [all_flags(summary)]
-        withheld = summary['status']['withheld']
-        foot_cols = {foot: range(first[1 + k], first[2 + k]) for k, foot in enumerate(FEET)}
-        na = [any(i in foot_cols[f] for f in withheld) or bool(withheld) and first[3] <= i < first[5]
-              for i in range(len(cells))]
-        return cells, na
+        return cells, [False] * len(cells)
 
     table = [cells_of(name, info, summary) for name, info, summary in sorted(results, key=lambda r: r[0])]
     indexpage.write_index(out_dir, 'WearGait-PD alignment audit',
@@ -205,11 +200,10 @@ ALIGNMENT_MODEL = {
                      'period (null: no periodic gait) and max_shift_s the shift search range from it '
                      '(settings.walkway_xsens). It includes the force-vs-pressure waveform\'s phase difference (a few '
                      'ms).',
-    'flags': "per foot and take, what to look at before using the correction (the settings' quality section).",
-    'status': 'per take, decided by the audit: corrected, L / R withheld, withheld, or unusable. A foot whose '
-              'correction has one of the flags low NCC, small margin, rate at grid end or offset near search edge '
-              'is not resolved and its correction is withheld (feet.<foot>.withheld: the flags; no segments: the '
-              'released alignment stands); unusable: a withheld foot whose released walkway NCC is low too. '
+    'flags': "per foot and take, what to look at before using the correction (the settings' quality section). "
+             "Xsens possibly faulty: reviewed by hand, the Xsens reference itself is suspect.",
+    'status': 'per take, decided by the audit: every fitted correction is applied. Quality flags are advisory '
+              '(low NCC, small margin, rate at grid end, offset near search edge); they never withhold a correction. '
               'common_mode: what both feet share (steps at the same time and of the same size, or the same large '
               'offset), with the verdict of the walkway on which side moved (attribution).',
 }
@@ -256,15 +250,6 @@ def caveats(takes, skipped):
     return [alignfile.caveat('not audited', [f'{name}: {why}' for name, why in skipped],
                              'the take lacks the insole columns or the DorsalFoot Xsens, or has too little data.',
                              'no correction: leave it out or use it as released.'),
-            alignfile.caveat('withheld', [f'{name} {f}' for name, t in takes.items() for f, v in t['feet'].items()
-                                          if 'withheld' in v],
-                             "the foot's correction is not resolved: it has one of the flags low NCC, small margin "
-                             '(another lag, a gait cycle away, fits almost as well), rate at grid end or offset near '
-                             'search edge (withheld: which). It has no segments here: the released alignment stands '
-                             'for that foot.', 'use that foot as released, or leave it out.'),
-            alignfile.caveat('unusable', [name for name, t in takes.items() if t['status']['unusable']],
-                             'a withheld foot whose released walkway NCC is low too: neither the correction nor the '
-                             'released alignment holds.', 'leave that foot out.'),
             alignfile.caveat('the Xsens moved', [name for name, v in verdicts if v == XSENS_MOVED],
                              'an offset or step both insoles share, which the walkway attributes to the Xsens: the '
                              'reference clock itself moved against the insoles and the walkway. The corrected insoles '
@@ -288,8 +273,15 @@ def caveats(takes, skipped):
                              'runs of more than 5 rows inside the insole recording without insole data (dropped '
                              'samples; insole_gaps). Every take has a few single dropped rows (about 0.5% of its '
                              'rows): those are not listed.',
-                             'leave the gap rows empty or interpolate them; they were left out of every fit.')
-            ] + alignfile.segment_caveats(used)
+                             'leave the gap rows empty or interpolate them; they were left out of every fit.'),
+            alignfile.caveat('Xsens possibly faulty',
+                             [name for name, t in takes.items()
+                              if any('Xsens possibly faulty' in f for f in t['flags'])],
+                             'reviewed by hand: the insole force follows the walkway while the IMU fit needs a '
+                             'large offset or step, so the Xsens reference itself is suspect (not an automatic '
+                             'check).', 'check the take page; the correction is still published but aligns the IMU '
+                             'to a suspect Xsens reference.'),
+            ] + alignfile.flag_caveats([(label, v['flags']) for label, v in used]) + alignfile.segment_caveats(used)
 
 
 def write_alignment(path, results, skipped, config):
@@ -304,11 +296,6 @@ def write_alignment(path, results, skipped, config):
         return dict(**alignfile.pair_json(s, FPS), flags=list(s['flags']),
                     stream_ends=dict(first_sample_released_s=e['first_released_s'], first_sample_s=e['first_s'],
                                      last_sample_released_s=e['last_released_s'], last_sample_s=e['last_s']))
-
-    def withheld_foot(s, reasons):
-        """A foot whose correction is withheld: why, its metrics and flags, no segments."""
-        return dict(withheld=reasons, ncc=ncc(s['ncc']), ncc_peak_margin=num(s['margin']), rms=ncc(s['rms']),
-                    flags=list(s['flags']))
 
     def walkway_xsens(w):
         if w is None:
@@ -333,13 +320,12 @@ def write_alignment(path, results, skipped, config):
                            xsens_continuity=dict(holes=[dict(frame=int(a), n_frames=int(k)) for a, k in cont['holes']],
                                                  splices=[int(i) for i in cont['splices']], last_frame=cont['end_frame']),
                            flags=s['take_flags'],
-                           status=dict(label=st['label'], unusable=st['unusable'],
+                           status=dict(label=st['label'],
                                        common_mode=dict(offset_ms=num(st['common']['offset']),
                                                         steps=[dict(time_s=num(ts), step_ms=num(d))
                                                                for ts, d in st['common']['steps']]),
                                        attribution=[dict(event=e, verdict=v) for e, v in st['attribution']]),
-                           feet={f: withheld_foot(s[f], st['withheld'][f]) if f in st['withheld'] else foot(s[f])
-                                 for f in FEET},
+                           feet={f: foot(s[f]) for f in FEET},
                            checks={'lowerback': ncc(s['Newton']['lowerback'])}
                            | {key: ncc(v) for key, v in s['walkway'].items()}
                            | {'walkway_xsens': walkway_xsens(s['walkway_xsens']),
@@ -355,8 +341,8 @@ def write_alignment(path, results, skipped, config):
 
 
 def print_summary(results, skipped):
-    """The takes audited and not (by reason); the status counts and the takes not corrected; per foot (its
-    corrections that are used) the offsets, the rates of the takes without breakpoints and the NCC; the checks'
+    """The takes audited and not (by reason); the status counts and flagged takes; per foot (its applied
+    corrections) the offsets, the rates of the takes without breakpoints and the NCC; the checks'
     NCC; the walkway on the Xsens clock; the takes with breakpoints and the flagged takes."""
     q = lambda v: ' / '.join(f'{x:.1f}' for x in np.nanpercentile(v, (5, 50, 95))) if len(v) else '-'
     print('\n' + '=' * 100)
@@ -369,11 +355,8 @@ def print_summary(results, skipped):
     for *_, s in results:
         labels[s['status']['label']] = labels.get(s['status']['label'], 0) + 1
     print('Status: ' + ', '.join(f'{k} {v}' for k, v in sorted(labels.items())))
-    for name, _, s in sorted(results, key=lambda r: r[0]):
-        if s['status']['withheld']:
-            print(f'  {s["status"]["label"]:12s} {name:28s} {withheld_text(s)}')
     for f in FEET if results else ():
-        used = [s for *_, s in results if f not in s['status']['withheld']]
+        used = [s for *_, s in results]
         if not used:
             continue
         main = [s[f]['offsets'][int(np.argmax([b - a for a, b in s[f]['segs']]))] for s in used]

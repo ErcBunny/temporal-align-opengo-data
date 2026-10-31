@@ -187,7 +187,7 @@ def rebuild_humaps(align, data_dir, take, **_):
     takes drop samples: those frames have no data); each foot's columns ('left ...', 'right ...') by its own
     correction. ``data_dir``/IMU/<subj>/<seq>/imu.csv (';'): its rows are the frames (148.148 Hz); each corrected
     Delsys site's columns ('<site> ACC/GYRO ...') by its correction. Onto the OMC frames, (Frame - 1) / 120. A
-    pair withheld for this take (align['takes'][take]['withheld']) has no data here."""
+    pair without segments for this take has no data here."""
     t = align['takes'][take]
     subj, seq = take.split('/')
     grid = np.arange(t['n_frames_omc']) / t['fps']['omc']
@@ -242,7 +242,7 @@ WGPD_INSOLE = {'L_Foot': 'L', 'R_Foot': 'R'}
 def rebuild_wgpd(align, data_dir, take, **_):
     """``data_dir``/<the take's file>: each foot's insole columns (L/Rinsole:Acc/Gyr_*, L/RPressure1..16,
     L/RTotalForce, L/RCoP_X/Y; empty rows are dropped samples) by its correction onto the CSV's rows, t = row / 100;
-    the Xsens and walkway columns stay as they are. A withheld foot (no segments) is copied as released."""
+    the Xsens and walkway columns stay as they are. A foot without segments is copied as released."""
     t = align['takes'][take]
     df = pd.read_csv(Path(data_dir) / t['file'], low_memory=False)
     n = t['n_frames']

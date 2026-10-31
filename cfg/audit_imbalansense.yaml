@@ -29,8 +29,7 @@ corpus:                      # the audited datasets: their data directory and al
                              # neither foot carries an audit quality flag (but ignore_flags) or is withheld
   ignore_flags: [small margin]  # periodic gait (treadmill, mat) has a small NCC peak margin: a stride off fits almost
                              # as well. Every audit starts from the authors' placement, tens of ms off, far less
-                             # than a stride, so the flag does not make the correction doubtful (WGPD withholds its
-                             # small-margin feet anyway)
+                             # than a stride, so the flag does not make the correction doubtful
   max_gap_frames: 5          # gaps up to this many 10 ms frames (dropped samples) are bridged; longer ones split a run
   min_run_s: 6               # contiguous runs (both feet with data) shorter than this are dropped
   jobs: null                 # worker processes; null = number of physical cores

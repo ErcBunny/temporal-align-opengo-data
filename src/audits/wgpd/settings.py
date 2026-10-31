@@ -77,7 +77,6 @@ SETTINGS = {
         'common_max_step_diff_ms': ('COMMON_MAX_STEP_DIFF_MS', float),
         'common_offset_ms': ('COMMON_OFFSET_MS', float),
         'common_max_lr_ms': ('COMMON_MAX_LR_MS', float),
-        'unusable_walkway_ncc': ('UNUSABLE_WALKWAY_NCC', float),
     },
     'signals': configspec.SIGNALS,
     'ncc_delta': configspec.NCC_DELTA,
@@ -126,7 +125,6 @@ COMMON_MAX_DT_S: float
 COMMON_MAX_STEP_DIFF_MS: float
 COMMON_OFFSET_MS: float
 COMMON_MAX_LR_MS: float
-UNUSABLE_WALKWAY_NCC: float
 IMU_LOWPASS_HZ: float
 IMU_LOWPASS_ORDER: int
 NCC_LP_HZ: float

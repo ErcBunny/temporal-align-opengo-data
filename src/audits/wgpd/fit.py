@@ -155,7 +155,7 @@ def audit(data):
     # The walkway on the Xsens clock: one device, one offset and rate for both feet (against the corrected forces;
     # with a common offset, attribute() also needs it against the forces as released, the insoles' clock), on the
     # frames where every foot with a walkway check is on its passes. The corrected force is the insole on the Xsens
-    # clock even where the foot's correction is withheld afterwards (decide_status()).
+    # clock even when a quality flag later makes the reading less certain (decide_status()).
     # The search range is under half the take's stride (stride_period()), so a stride alias lies beyond it; without
     # a periodic gait, WX_MAX_SHIFT_S.
     feet = [foot for foot in FEET if checks[WALKWAY[foot]] is not None]
@@ -206,9 +206,9 @@ def take_flags(data, res):
     return flags
 
 
-# A foot whose correction has one of these quality flags is not resolved: another lag (a stride off) fits almost
-# as well, the fit runs into its grid, or it does not fit at all. Its correction is withheld (decide_status()).
-UNRESOLVED_FLAGS = ('low NCC', 'small margin', 'rate at grid end', 'offset near search edge')
+# Quality flags are advisory: they do not withhold a correction. They mean another lag (a stride off) fits
+# almost as well, the fit runs into its grid, or it does not fit at all.
+QUALITY_FLAGS = ('low NCC', 'small margin', 'rate at grid end', 'offset near search edge')
 
 
 def common_mode(res):
@@ -279,18 +279,10 @@ def attribute(res, common):
 
 
 def decide_status(data, res):
-    """The take's status, automatically: a foot whose correction is not resolved (UNRESOLVED_FLAGS) has it
-    withheld (its released alignment stands); a withheld foot whose released walkway NCC is below
-    UNUSABLE_WALKWAY_NCC is unusable (neither alignment holds). Also the common-mode events and their side
-    (attribute()); a flag only where the Xsens moved (the reference itself is off). Returns
-    dict(label, withheld={foot: reasons}, unusable=[foot], common, attribution, flags)."""
-    withheld = {foot: [f for f in res[foot]['flags'] if f in UNRESOLVED_FLAGS] for foot in FEET}
-    withheld = {foot: v for foot, v in withheld.items() if v}
-    unusable = [foot for foot in withheld
-                if res['checks'][WALKWAY[foot]] and res['checks'][WALKWAY[foot]]['ncc'][0] < S.UNUSABLE_WALKWAY_NCC]
+    """The take's common-mode events and their side (attribute()); a flag only where the Xsens moved (the
+    reference itself is off). Quality flags are advisory and never withhold a correction. Returns
+    dict(label='corrected', common, attribution, flags)."""
     common = common_mode(res)
     attribution = attribute(res, common)
     flags = [f'{event}: {verdict}' for event, verdict in attribution if verdict == XSENS_MOVED]
-    label = ('unusable' if unusable else 'withheld' if len(withheld) == len(FEET)
-             else f'{SIDE[next(iter(withheld))]} withheld' if withheld else 'corrected')
-    return dict(label=label, withheld=withheld, unusable=unusable, common=common, attribution=attribution, flags=flags)
+    return dict(label='corrected', common=common, attribution=attribution, flags=flags)

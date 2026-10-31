@@ -1,6 +1,6 @@
 """Audit the WearGait-PD time alignment of the Moticon insoles against the Xsens IMUs on the feet, with the
 Xsens recording as the reference clock: checks of the Xsens itself, breakpoints and correction per foot, the
-walkway on the Xsens clock, an automatic status per take (corrected, or the correction withheld), validated by
+walkway on the Xsens clock, quality flags per take and foot, validated by
 the ProtoKinetics walkway and the Newton check; one interactive plotly page per take, an index of the per-take
 results and an alignment file (the audit note: doc/audit_note/dataset/wgpd.md).
 
@@ -57,15 +57,16 @@ corrected times by a cubic spline.
 - Newton check, validation only: (F_L + F_R) / body weight (N/kg) against g + the LowerBack (L4/L5) Xsens
   FreeAcc_U (earth frame, gravity removed by the Xsens filter), a centre-of-mass proxy, low-passed.
 
-Status (decide_status())
-------------------------
-A foot whose correction has a flag low NCC, small margin, rate at grid end or offset near search edge is not
-resolved (another lag, typically a stride off, fits almost as well, or the fit runs into its grid): its
-correction is withheld and its released alignment stands; unusable if its released walkway NCC is low too. The
-two insoles are independent clocks, so a step or a large offset both feet share (common_mode()) has a shared
-cause, both insoles or the Xsens / walkway clock; the walkway tells which (attribute()), and only an Xsens that
-moved is flagged. The other flags: a walkway check whose NCC drops markedly after the correction, an Xsens
-splice, a shank pair out of sync.
+Status and flags (decide_status())
+---------------------------------
+Every fitted correction is applied. A foot with a quality flag (low NCC, small margin, rate at grid end or offset
+near search edge) is flagged: another lag, typically a stride off, fits almost as well, or the fit runs into its
+grid. The two insoles are independent clocks, so a step or a large offset both feet share (common_mode()) has a
+shared cause, both insoles or the Xsens / walkway clock; the walkway tells which (attribute()), and only an Xsens
+that moved is flagged. The other flags: a walkway check whose NCC drops markedly after the correction, an Xsens
+splice, a shank pair out of sync. Two takes reviewed by hand (WPD015/FreeWalk, WPD017s2/SelfPace) carry
+'Xsens possibly faulty': the insole force follows the walkway while the IMU fit needs a large offset or step, so
+the Xsens reference itself is suspect; the fitted correction is still applied.
 
 Breakpoints and correction
 --------------------------
@@ -94,10 +95,9 @@ Index and alignment file
 ------------------------
 One sortable group of rows per take, one row per segment: per foot the breakpoints and steps, offsets and
 rates, NCC before / after / gain, NCC peak margin, RMS before / after / drop; the walkway on the Xsens clock,
-the same columns; the Newton check's NCC before / after / gain; the flags. A withheld correction has its foot's
-cells and the walkway and Newton cells (they rest on both feet's corrections) hatched and left out of the column
-histograms. The takes not audited are listed with their reason. The
+the same columns; the Newton check's NCC before / after / gain; the flags. Quality flags are advisory: every
+corrected foot stays in the column histograms. The takes not audited are listed with their reason. The
 alignment file (wgpd_alignment.json) has all it takes to build the corrected data (ALIGNMENT_MODEL), per take its
-status and per foot the correction with its plateaus and the metrics (no segments where withheld), and the
-checks. A withheld take's pages have a banner with the reason.
+status and per foot the correction with its plateaus and the metrics, and the checks. A take page with quality
+flags has a banner explaining that the correction is still applied.
 """
