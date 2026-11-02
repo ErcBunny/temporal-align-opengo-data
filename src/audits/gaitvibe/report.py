@@ -13,6 +13,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from audit_core import lr_refine
+
 from .data import CONDITIONS, TIMING
 from .settings import resolve
 
@@ -63,10 +65,7 @@ ALIGNMENT_MODEL = {
                   'total force, CoP); the four '
                   "P18 exports' right steps[] step-event column does not (reconstruct.py skips it: step codes, not a "
                   'waveform).',
-    'candidates': 'the correction is the best of three candidate shifts by the L/R sync score: 0 (as exported), '
-                  "+start_off_ms (head: the feet's first samples simultaneous) and +end_off_ms (tail: their last "
-                  "samples simultaneous), each moved to the score curve's peak within +/- gaitvibe.refine_ms; "
-                  'candidate names those whose peaks coincide with it (within 20 ms).',
+    **lr_refine.ALIGNMENT_MODEL,
     'timing': "start_off_ms, span_diff_ms, end_off_ms: right minus left, of the feet's first sample, their spans and "
               'their last sample in the export; timing: the class at 40 ms (both ends agree, starts agree, ends '
               "agree, shifted same length, neither agrees); gap_rows: rows without data inside each foot's span; "
@@ -139,6 +138,7 @@ def write_alignment(cfg):
             correction_ms=num(r['correction_ms']),
             correction_rows=None if pd.isna(r['correction_rows']) else int(r['correction_rows']),
             candidate=None if pd.isna(r['candidate']) else r['candidate'],
+            **lr_refine.diagnostics(r),
             p_desync={w: None if v is None else dict(platt=num(v['p_platt']), logit=num(v['p_logit']))
                       for w, v in p.items()}, file=files[take])
     flagged = lambda w, h: [k for k, t in takes.items() if t['p_desync'][w] and (t['p_desync'][w][h] or 0) >= 0.5]
@@ -146,10 +146,10 @@ def write_alignment(cfg):
         alignfile.caveat('no ground truth', list(takes),
                          'the insole exports have no independent reference for the feet\'s relative timing (the '
                          'dataset\'s Vicon and geophone streams are not synced to the insoles): each correction is '
-                         'the best of three candidates by a score trained on six other audited datasets (held-out '
-                         'AUROC 0.97-1.00 there), not a measured offset. That the feet\'s last samples are '
-                         'simultaneous is supported by the scores (their peak lies at end_off for most sessions) but '
-                         'not independently verified.',
+                         'the best of three bounded adaptive candidate neighbourhoods by a score trained on six '
+                         'other audited datasets (held-out AUROC 0.97-1.00 there), not a measured offset. Endpoint '
+                         'differences are hypotheses and may reflect acquisition ranges or missing samples; they '
+                         'are not independent timing truth.',
                          'use the corrected data as the best estimate; compare with the export where it matters.'),
         alignfile.caveat('out of sync as exported (logit)', flagged('before', 'logit'),
                          'P(desync) >= 0.5 by the logit head in the export: the feet are likely 30 ms or more apart.',
@@ -170,6 +170,7 @@ def write_alignment(cfg):
                          "foot's correction.", 'read step events from the export; derive them from the corrected '
                          'right foot where the timing matters.'),
     ]
+    caveats += lr_refine.caveats(takes)
     alignfile.write(out / ALIGNMENT_FILE, cfg['_path'], sources(), coverage(), caveats,
                     description='GaitVibe (Dong 2026): the right insole on the left insole\'s timeline, per insole '
                                 'text session: all it takes to build the left/right aligned data from the Pressure '
@@ -371,10 +372,9 @@ def corrected_sections(cfg, out):
     still_after = {h: int((after['p_' + h] >= 0.5).sum()) for h in ('platt', 'logit')}
     still_after['either'] = int(((after['p_platt'] >= 0.5) | (after['p_logit'] >= 0.5)).sum())
     md = ['## After our correction', '',
-          'The corrected session (the right foot moved by correction_rows) is scored again; the candidates are as '
-          'exported (0), head (+start_off: both feet started together) and tail (+end_off: both ended together), '
-          f'each moved to its peak within ±{cfg["gaitvibe"]["refine_ms"]} ms, the highest score wins. Sessions still '
-          f'flagged after: ' + ', '.join(f'{h} {n}' for h, n in still_after.items()) + '.', '',
+          lr_refine.description(cfg['gaitvibe']), '',
+          'The corrected session is scored again. Sessions still flagged after: '
+          + ', '.join(f'{h} {n}' for h, n in still_after.items()) + '.', '',
           'Share flagged and the median P(desync), as exported and after our correction:', '',
           table(pd.DataFrame(rows)), '']
     md += ['P(desync) as exported and after our correction, 5 / 25 / 50 / 75 / 95%: '

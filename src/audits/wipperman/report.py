@@ -7,6 +7,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from audit_core import lr_refine
+
 from .data import CONDITIONS, TIMING
 from .settings import MODEL_SOURCE, resolve
 
@@ -50,23 +52,7 @@ ALIGNMENT_MODEL = {
                   'Frame indices are not original file row numbers. Positive c moves right data earlier; '
                   'empty beyond the export. All sampled right columns move together (pressure, acceleration, angular '
                   'velocity, force, CoP); sparse steps[] columns stay as exported.',
-    'candidates': 'start at +/-refine_ms around 0/head/tail. Grow only while the edge score is still rising, '
-                  'up to max_refine_ms and stride_fraction of the estimated stride. Accept a changed correction '
-                  'only with raw score gain >= min_score_gain; reject changes near whole/half strides '
-                  '(alias_tolerance_ms). Probabilities do not select corrections. No global wide-sweep maximum.',
-    'weak_peak_fallback': 'if the selected raw score is below weak_score_max, also scan complete neighbourhoods '
-                          'of the original 0/head/tail anchors (including across valleys), within rescue_max_ms '
-                          'and rescue_stride_fraction of a known stride. Require raw score >= rescue_min_score, '
-                          'reject whole/half-stride jumps and a still-rising boundary, then require at least '
-                          'rescue_vote_fraction of rescue_min_windows or more scoring windows to have best '
-                          'residual within rescue_vote_tolerance_ms and score >= rescue_min_score. No P-based selection.',
-    'refinement': 'initial_correction_ms is the fixed-radius choice, correction_ms the final choice. '
-                  'refinement_ms is the selected candidate radius; refinement_limit_ms is its period-dependent cap; '
-                  'refinement_status records expanded, initial, small_gain, periodic_ambiguity, refinement_limit or weak_peak_recovered. '
-                  'score_gain compares the selected score with the initial score. stride_ms only bounds the search; '
-                  'search_boundary marks a still-rising boundary; periodic_rejected marks a rejected alias jump. '
-                  'rescue_status, rescue_correction_ms, rescue_score, rescue_vote_fraction and rescue_windows '
-                  'record the weak-peak fallback and its window agreement; overlapping windows are not independent truth.',
+    **lr_refine.ALIGNMENT_MODEL,
     'channels': 'force N, acceleration g, CoP fractions -0.5..0.5. The old CoP [%] header already stores fractions '
                 '(observed -0.46..0.41); no factor of 100 is applied.',
     'short_recordings': 'if the wide sweep has no usable window, score +/-400 ms (head sweep plus injected shifts). '
@@ -151,13 +137,7 @@ def write_alignment(cfg):
             correction_ms=num(r['correction_ms']),
             correction_rows=None if pd.isna(r['correction_rows']) else int(r['correction_rows']),
             candidate=None if pd.isna(r['candidate']) else r['candidate'],
-            initial_correction_ms=num(r['initial_correction_ms']), refinement_ms=num(r['refinement_ms']),
-            refinement_limit_ms=num(r['refinement_limit_ms']), refinement_status=r['refinement_status'],
-            score_gain=num(r['score_gain']), stride_ms=num(r['stride_ms']),
-            search_boundary=bool(r['search_boundary']), periodic_rejected=bool(r['periodic_rejected']),
-            rescue_status=r['rescue_status'], rescue_correction_ms=num(r['rescue_correction_ms']),
-            rescue_score=num(r['rescue_score']), rescue_vote_fraction=num(r['rescue_vote_fraction']),
-            rescue_windows=int(r['rescue_windows']),
+            **lr_refine.diagnostics(r),
             p_desync={w: None if v is None else dict(platt=num(v['p_platt']), logit=num(v['p_logit']))
                       for w, v in p.items()}, file=files[take])
     flagged = lambda w, h: [k for k, t in takes.items() if t['p_desync'][w] and (t['p_desync'][w][h] or 0) >= 0.5]
@@ -186,28 +166,11 @@ def write_alignment(cfg):
         alignfile.caveat('step event columns', ['HC_04/04_f'],
                          'sparse steps[] event codes stay on the original export timeline.',
                          'derive events again from the corrected right signals where timing matters.'),
-        alignfile.caveat('adaptive expansion', [k for k, t in takes.items()
-                                               if t['correction_ms'] != t['initial_correction_ms']],
-                         'a rising fixed-radius boundary was expanded, with period and minimum-score-gain guards. '
-                         'This is a better score-supported candidate, not independent timing ground truth.',
-                         'compare the initial and final markers on the session page; see refinement comparison.'),
-        alignfile.caveat('weak local peak recovered', [k for k, t in takes.items()
-                                                     if t['refinement_status'] == 'weak_peak_recovered'],
-                         'the initial correction was a weak local peak separated by a valley from a much stronger '
-                         'bounded alternative. The alternative passed period and per-window agreement checks.',
-                         'inspect the initial/final markers and rescue diagnostics; window agreement is supporting '
-                         'evidence, not an independent clock.'),
-        alignfile.caveat('rising search boundary', [k for k, t in takes.items() if t['search_boundary']],
-                         'the retained candidate lies on a still-rising search edge; a larger change was limited '
-                         'or had insufficient score gain. A boundary alone does not imply high P(desync).',
-                         'inspect the curve and refinement_status before using precise timing.'),
-        alignfile.caveat('periodic alternative rejected', [k for k, t in takes.items() if t['periodic_rejected']],
-                         'an expanded alternative was near a whole/half stride from the initial choice.',
-                         'keep the initial choice and inspect the periodic ambiguity.'),
         alignfile.caveat('constant shift only', list(takes),
                          'one constant shift per recording; drift and within-recording jumps are not fitted.',
                          'inspect local agreement throughout longer recordings before time-critical use.'),
     ]
+    caveats += lr_refine.caveats(takes)
     alignfile.write(out / ALIGNMENT_FILE, cfg['_path'], sources(), coverage(), caveats,
                     description='Wipperman 2024: the right insole on the left insole\'s timeline, per insole '
                                 'text session: all it takes to build the left/right aligned data from the raw '

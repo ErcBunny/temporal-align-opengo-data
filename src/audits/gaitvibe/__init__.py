@@ -18,8 +18,8 @@ insoles): both insoles on OpenGo's 10 ms timeline, the feet's timing from their 
 session's two feet's six channels on the common 10 ms grid, trimmed to the span both have data; a session's score curve
 sweeps the right foot over +/- gaitvibe.sweep_ms (the mean over its usable windows, where both feet move), P(desync) is
 read from the sweep within +/- session.span_ms, and the correction proposed among as exported (0), head (both feet
-started together: +start_off) and tail (both ended together: +end_off), each moved to its peak within
-+/- gaitvibe.refine_ms: R'[i] = R[i + correction_rows].
+started together: +start_off) and tail (both ended together: +end_off), using audit_core.lr_refine's bounded
+adaptive neighbourhoods, score-gain and period guards, and window-confirmed weak-peak fallback: R'[i] = R[i + correction_rows].
 
 Run as python src/audit_gaitvibe.py cfg/audit_gaitvibe.yaml. Modules in reading order: settings (the config), data
 (the sessions), fit (scores and corrections), report (report.md and the alignment file), pages (index.html, the session

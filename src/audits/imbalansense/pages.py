@@ -2,7 +2,7 @@
 
 - index.html: the notes (model, training, calibration, ImbalanSense) and the table of the ImbalanSense recordings;
 - <user>/<recording>.html: both feet's total force as exported (before) and with the right foot moved by our model's
-  correction (after; fit.correction()) on one time axis, and below them the model's curve (the alignment
+  correction (after; bounded adaptive refinement) on one time axis, and below them the model's curve (the alignment
   score against the right foot's shift) with the candidates (0, +start_off, +end_off) and the correction;
 - training.html, calibration.html (held-out test sessions) and imbalansense.html (the recordings together)."""
 
@@ -11,6 +11,8 @@ from concurrent.futures import ProcessPoolExecutor
 
 import numpy as np
 import pandas as pd
+
+from audit_core.lr_refine import REFINEMENT_COLUMNS, description
 
 from .calibrate import OUTPUTS
 from .settings import physical_cores, resolve
@@ -63,14 +65,15 @@ def recording_page(args):
     else:
         how = f'{abs(c):.0f} ms {"later" if c < 0 else "earlier"}' if c else 'not at all'
         title = (f'After: the right foot moved {how} (our correction: {info["candidate"]})',
-                 'candidates: as exported (0), head (both feet started together: +start offset), tail (both ended '
-                 f'together: +end offset), each refined to its peak within ±{cfg["imbalansense"]["refine_ms"]} ms; '
-                 'the highest score wins')
+                 f'initial correction {info["initial_correction_ms"]:.0f} ms; candidate radius '
+                 f'{info["refinement_ms"]:.0f} ms (limit {info["refinement_limit_ms"]:.0f} ms); '
+                 f'{info["refinement_status"]}; raw score gain {info["score_gain"]:.3f}')
         shift = c / 1000
     p = panels.add('after', 1.3, title, 'N', xlabel='time (s, the export\'s)')
     p['lines'] += [figures.line(t, fL, 'left', figures.C0),
                    figures.line(t - shift, fR, 'right (moved)', figures.C1)]
-    p['note'] = f'P(desync) after: logistic {p_text(info["ours_after"])}'
+    p['note'] = (f'P(desync) after: logistic {p_text(info["ours_after"])}, '
+                 f'Platt {p_text(info["platt_after"])}')
 
     span = curves['span']
     shifts = np.arange(-span, span + 1) * cfg['data']['grid_ms']
@@ -79,9 +82,16 @@ def recording_page(args):
                                    'the mean over the recording\'s usable windows of the score of L[i] '
                                    f'against R[i + s]; P(desync) reads the sweep within ±{sw} ms (dotted)'),
                    'alignment score', col='wide', xlabel='right foot shift s (ms)')
+    xlim = (-shifts[-1], shifts[-1])
+    local = np.isfinite(curves['local_ours']).any()
+    if local:
+        h, lc = curves['local_half'], curves['local_centre'] * cfg['data']['grid_ms']
+        xlim = (min(xlim[0], lc - h * cfg['data']['grid_ms']),
+                max(xlim[1], lc + h * cfg['data']['grid_ms']))
+        w['xlim'] = xlim
     if np.isfinite(curves['ours']).any():
         w['lines'].append(figures.line(shifts, curves['ours'], 'score', MODEL_COLORS['ours'], width=1.5))
-    if curves['local_centre'] and np.isfinite(curves['local_ours']).any():
+    if local:
         h = curves['local_half']
         x = (curves['local_centre'] + np.arange(-h, h + 1)) * cfg['data']['grid_ms']
         w['lines'].append(figures.line(x, curves['local_ours'], 'score (around the correction)', MODEL_COLORS['ours'],
@@ -89,8 +99,11 @@ def recording_page(args):
     w['vlines'] += [dict(x=x, color='#888888', ls='dot', width=1, label='') for x in (-sw, sw)]
     for x, name, ls in ((0.0, 'as exported', 'solid'), (timing['start_off_ms'], 'head (+start offset)', 'dot'),
                         (timing['end_off_ms'], 'tail (+end offset)', 'dash')):
-        if abs(x) <= shifts[-1]:
+        if xlim[0] <= x <= xlim[1]:
             w['vlines'].append(dict(x=x, color='#444444', ls=ls, width=1.2, label=name))
+    initial = info['initial_correction_ms']
+    if c is not None and np.isfinite(initial) and initial != c and xlim[0] <= initial <= xlim[1]:
+        w['vlines'].append(dict(x=initial, color='#777777', ls='dash', width=2, label='initial correction'))
     if c is not None:
         w['vlines'].append(dict(x=c, color='#FFA15A', ls='solid', width=3, label='correction'))
 
@@ -272,10 +285,7 @@ def index_notes(out, cfg, table):
         section('ImbalanSense', f'{len(table)} recordings; the logistic head flags {n_flag} as desynced: '
                 '<a href="imbalansense.html">summary</a>', [
                     timing_text() + ' Offsets: when the right foot starts / ends after the left (ms).',
-                    'Correction: our model\'s choice among as exported, head (both feet started together: +start '
-                    'offset) and tail (both ended together: +end offset), each refined to its peak within '
-                    f'±{cfg["imbalansense"]["refine_ms"]} ms. After: P(desync) of the corrected recording (a '
-                    'consistency check: the correction sits on a peak of the same curve).',
+                    description(cfg['imbalansense']),
                     'Click a recording for its page: before, after and the shift search.',
                     'Hatched: undecidable (no window where both feet move, or too short for the sweep).']),
     ]
@@ -317,10 +327,11 @@ def write(cfg):
     one = lambda mo, when, col: cd[(cd['model'] == mo) & (cd['when'] == when)].set_index('recording')[col]
     base = cd.drop_duplicates('recording').set_index('recording')
     table = base[['user', 'condition', 'intensity', 'timing', 'start_off_ms', 'end_off_ms', 'correction_ms',
-                  'candidate']].copy()
+                  'candidate'] + REFINEMENT_COLUMNS].copy()
     table['ours_before'] = one('ours', 'before', 'p_logit')
     table['ours_after'] = one('ours', 'after', 'p_logit')
     table['platt_before'] = one('ours', 'before', 'p_platt')
+    table['platt_after'] = one('ours', 'after', 'p_platt')
     table = table.reset_index().sort_values(['user', 'recording'])
     table['candidate'] = table['candidate'].fillna('')
     table['subj'] = table['user'].astype(str)

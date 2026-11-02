@@ -13,6 +13,8 @@ from concurrent.futures import ProcessPoolExecutor
 import numpy as np
 import pandas as pd
 
+from audit_core.lr_refine import REFINEMENT_COLUMNS, description
+
 from .report import ALIGNMENT_FILE, LABELS, OUTPUTS, after_probability_notes, label_of, timing_text
 from .settings import physical_cores, resolve
 
@@ -64,9 +66,9 @@ def recording_page(args):
     else:
         how = f'{abs(c):.0f} ms {"later" if c < 0 else "earlier"}' if c else 'not at all'
         title = (f'After: the right foot moved {how} (our correction: {row["candidate"]})',
-                 'candidates: as exported (0), head (both feet started together: +start offset), tail (both ended '
-                 f'together: +end offset), each refined to its peak within ±{cfg["gaitvibe"]["refine_ms"]} ms; the '
-                 'highest score wins')
+                 f'initial correction {row["initial_correction_ms"]:.0f} ms; candidate radius '
+                 f'{row["refinement_ms"]:.0f} ms (limit {row["refinement_limit_ms"]:.0f} ms); '
+                 f'{row["refinement_status"]}; raw score gain {row["score_gain"]:.3f}')
         shift = c / 1000
         note = f'P(desync) after: logistic {p_text(row["logit_after"])}, Platt {p_text(row["platt_after"])}'
     p = panels.add('after', 1.3, title, 'N', xlabel='time (s, the export\'s)')
@@ -82,7 +84,7 @@ def recording_page(args):
                                    f'R[i + s]; P(desync) reads the sweep within ±{sw} ms (dotted)'),
                    'alignment score', col='wide', xlabel='right foot shift s (ms)')
     xlim = (-shifts[-1], shifts[-1])
-    local = curves['local_centre'] and np.isfinite(curves['local_ours']).any()
+    local = np.isfinite(curves['local_ours']).any()
     if local:
         h, lc = curves['local_half'], curves['local_centre'] * grid
         xlim = (min(xlim[0], lc - h * grid), max(xlim[1], lc + h * grid))
@@ -99,6 +101,9 @@ def recording_page(args):
                         (info['end_off_ms'], 'tail (+end offset)', 'dash')):
         if xlim[0] <= x <= xlim[1]:
             w['vlines'].append(dict(x=x, color='#444444', ls=ls, width=1.2, label=name))
+    initial = row['initial_correction_ms']
+    if c is not None and np.isfinite(initial) and initial != c and xlim[0] <= initial <= xlim[1]:
+        w['vlines'].append(dict(x=initial, color='#777777', ls='dash', width=2, label='initial correction'))
     if c is not None and xlim[0] <= c <= xlim[1]:
         w['vlines'].append(dict(x=c, color='#FFA15A', ls='solid', width=3, label='correction'))
 
@@ -305,10 +310,7 @@ def index_notes(out, cfg, table):
                     'Only the two insoles are aligned: the dataset\'s Vicon and geophone streams are not synced to '
                     'the insole exports and are left as released.',
                     timing_text() + ' Offsets: when the right foot starts / ends after the left (ms).',
-                    'Correction: our model\'s choice among as exported, head (both feet started together: +start '
-                    'offset) and tail (both ended together: +end offset), each refined to its peak within '
-                    f'±{cfg["gaitvibe"]["refine_ms"]} ms. After: P(desync) of the corrected session (a consistency '
-                    'check: the correction sits on a peak of the same curve).',
+                    description(cfg['gaitvibe']),
                     'Click a session for its page: before, after and the shift search.',
                     'Hatched: undecidable (no window where both feet move).'])]
     return (f'<h3>{TITLE} ({len(table)} sessions) <span class="sub">· settings: <a href="config.yaml">'
@@ -363,6 +365,7 @@ def write(cfg):
                          gap_rows_l=b['gap_rows_l'], gap_rows_r=b['gap_rows_r'], omitted_rows=b['omitted_rows'],
                          long_gap_rows=b['long_gap_rows'], correction_ms=b['correction_ms'],
                          candidate='' if pd.isna(b['candidate']) else b['candidate'],
+                         **{key: b[key] for key in REFINEMENT_COLUMNS},
                          platt_before=b['p_platt'], logit_before=b['p_logit'],
                          platt_after=a['p_platt'].iloc[0] if len(a) else np.nan,
                          logit_after=a['p_logit'].iloc[0] if len(a) else np.nan))

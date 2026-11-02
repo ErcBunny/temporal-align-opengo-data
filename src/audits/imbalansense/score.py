@@ -13,7 +13,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from .windows import CAND_STEP, active_starts
+from .windows import CAND_STEP, active_starts, stride_s
 
 FEATURES = ['s0', 'sbest', 'abs_best_ms', 'sharp']
 
@@ -94,3 +94,64 @@ def features(curve, d, span, grid_ms):
     best_ms = (j - span) * grid_ms
     return dict(s0=float(curve[W + d]), sbest=float(sweep[j]), abs_best_ms=float(abs(best_ms)),
                 sharp=float(sweep[j] - np.median(sweep)), best_ms=float(best_ms))
+
+
+def stride_ms(L, R, bad, cfg):
+    """Median per-foot force period in the scoring-sized active windows, or None without a clear period.
+    Only bounds refinement; it is not an independent timing reference."""
+    win = min(len(L), cfg['data']['window_samples'])
+    if win < cfg['data']['min_window']:
+        return None
+    starts = np.unique(np.linspace(0, len(L) - win, cfg['session']['n_windows']).astype(int))
+    starts = starts[active_starts(L, R, win, cfg, starts)]
+    periods = []
+    for start in starts:
+        if bad[start:start + win].any():
+            continue
+        for x in (L, R):
+            period = stride_s(x[start:start + win, 0], 1000 / cfg['data']['grid_ms'])
+            if period is not None:
+                periods.append(period)
+    return None if not periods else float(np.median(periods)) * 1000
+
+
+def confirm_peak(scorer, L, R, bad, cfg, correction_rows, options):
+    """Require support across the moving windows before accepting a jump from a weak local peak.
+    Windows may overlap; agreement is a consistency check, not independent timing validation."""
+    grid = cfg['data']['grid_ms']
+    span = cfg['session']['span_ms'] // grid
+    curves, starts = scorer.curves(L, R, span, cfg, bad=bad, center=correction_rows, shrink=True)
+    if curves is None:
+        return dict(accepted=False, fraction=None, n_windows=0, reason='no_windows')
+    residual = (curves.argmax(axis=1) - span) * grid
+    vote = ((np.abs(residual) <= options['rescue_vote_tolerance_ms'])
+            & (curves[:, span] >= options['rescue_min_score']))
+    fraction = float(vote.mean())
+    enough = len(starts) >= options['rescue_min_windows']
+    accepted = enough and fraction >= options['rescue_vote_fraction']
+    return dict(accepted=bool(accepted), fraction=fraction, n_windows=int(len(starts)),
+                reason='accepted' if accepted else 'insufficient_windows' if not enough else 'window_disagreement')
+
+
+def refinement(scorers, L, R, bad, timing, cfg, options, mean, span):
+    """Shared adaptive selection and cached local sweeps for all three learned L/R audits."""
+    from audit_core.lr_refine import adaptive_correction
+    grid = cfg['data']['grid_ms']
+    inner = cfg['session']['span_ms'] // grid
+    half = max(options['max_refine_ms'] // grid + inner, options['rescue_max_ms'] // grid + 1)
+    cache = {}
+
+    def around(model, center):
+        if (model in mean and abs(center) + half <= span
+                and np.isfinite(mean[model][span + center - half:span + center + half + 1]).all()):
+            return mean[model], 0, span
+        key = (model, center)
+        if key not in cache:
+            curves, _ = scorers[model].curves(L, R, half, cfg, bad=bad, center=center, shrink=True)
+            cache[key] = None if curves is None else (curves.mean(axis=0), center, half)
+        return cache[key]
+
+    best = adaptive_correction(lambda center: around('ours', center), timing, grid, options,
+                               stride_ms(L, R, bad, cfg),
+                               confirm=lambda rows: confirm_peak(scorers['ours'], L, R, bad, cfg, rows, options))
+    return best, around, half

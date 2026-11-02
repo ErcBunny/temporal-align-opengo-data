@@ -19,7 +19,9 @@ contrastively: per left window, the right window in sync (the positive) against 
   (zero-lag score, best score, |best shift|, peak sharpness), both fitted on held-out subjects' sessions (synced:
   shift <= 10 ms; desynced: >= 30 ms, up to 2 s).
 - ImbalanSense: every recording as exported scored, its timing class from the feet's first and last samples, and a
-  correction proposed among as exported, head (both feet started together) and tail (both ended together).
+  correction proposed among as exported, head (both feet started together) and tail (both ended together), using
+  audit_core.lr_refine's bounded adaptive expansion and window-confirmed weak-peak fallback shared with GaitVibe
+  and Wipperman. The initial fixed-radius choice and refinement diagnostics accompany the final correction.
 
 Run as python src/audit_imbalansense.py cfg/audit_imbalansense.yaml. Modules in reading order: settings (the
 config), encoder (the model), corpus (the positive corpus), windows (activity, strides, negatives), train, score (a

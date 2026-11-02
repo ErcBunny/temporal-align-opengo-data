@@ -1,11 +1,10 @@
 """The audit of the GaitVibe sessions (data): the L/R score model trained by the ImbalanSense audit on every Stage 2
 OpenGo insole text export, and with the right foot shifted further (gaitvibe.inject_ms, both signs).
 
-Correction: among the candidate shifts 0 (as exported), +start_off (head) and +end_off (tail), each moved to its
-curve's local maximum within +/- gaitvibe.refine_ms, the one of the highest score; a candidate beyond the wide sweep
-gets a sweep centred on it (score.Scorer.curves(center=)); where long gaps leave no full-length window, shorter ones
-(shrink). The session corrected by it (R'[i] = R[i + c]) is scored again (P(desync) after, from a curve reaching c +/-
-the sweep).
+Correction: audit_core.lr_refine's bounded adaptive search around 0/head/tail, with rising-boundary
+expansion, score-gain and gait-period guards, and a window-confirmed weak-peak fallback. Candidate-centred
+sweeps cover hypotheses outside the wide curve; shorter windows handle long gaps. R'[i] = R[i + c].
+The corrected recording is scored again; P(desync) is diagnostic, never the selection objective.
 
 Writes to paths.out: model/ (the encoder and heads copied from paths.model, the model-level tables and the corpus
 tables it reports), gaitvibe.csv (per session and shift: features and P(desync) per head), gaitvibe_curves.npz (per
@@ -19,8 +18,10 @@ import time
 import numpy as np
 import pandas as pd
 
+from audit_core.lr_refine import REFINEMENT_COLUMNS
+
 from audits.imbalansense.calibrate import MODELS, predict
-from audits.imbalansense.score import Scorer, features
+from audits.imbalansense.score import Scorer, features, refinement
 
 from .data import insole_files, read
 from .settings import resolve
@@ -37,6 +38,7 @@ CORRECTED_COLUMNS = ['take', 'subject', 'condition', 'duration_s', 'timing', 'st
                      'end_off_ms', 'gap_rows_l', 'gap_rows_r', 'omitted_rows', 'long_gap_rows', 'correction_ms',
                      'correction_rows', 'candidate', 'model', 'when', 'shift_ms', 'n_windows', 's0', 'sbest',
                      'abs_best_ms', 'sharp', 'best_ms', 'label', 'p_platt', 'p_logit']
+CORRECTED_COLUMNS += REFINEMENT_COLUMNS
 
 
 def prepare_model(cfg):
@@ -70,28 +72,6 @@ def wide_span(cfg):
     return cfg['gaitvibe']['sweep_ms'] // cfg['data']['grid_ms']
 
 
-def correction(around, timing, g, refine):
-    """(shift in frames, which candidates) of the highest refined candidate: per candidate (as exported, head, tail)
-    the peak of the curve around it (``around(c)``: (curve, its centre, its half-width) or None) within +/- refine
-    frames; named after every candidate whose peak lies within 20 ms of the winner (e.g. 'head = tail' where both ends
-    agree); None without one."""
-    peaks = {}
-    for name, ms in (('as exported', 0.0), ('head', timing['start_off_ms']), ('tail', timing['end_off_ms'])):
-        c = int(round(ms / g))
-        got = around(c)
-        if got is None:
-            continue
-        cv, cen, half = got
-        j0 = c - cen + half
-        lo, hi = max(0, j0 - refine), min(len(cv), j0 + refine + 1)
-        j = lo + int(np.argmax(cv[lo:hi]))
-        peaks[name] = (cen + j - half, float(cv[j]))
-    if not peaks:
-        return None
-    k = max(peaks.values(), key=lambda v: v[1])[0]
-    return k, ' = '.join(n for n, (v, _) in peaks.items() if abs(v - k) * g <= 20)
-
-
 def meta(info):
     """A table row's session metadata (both tables)."""
     return dict(take=info['take'], subject=info['subject'], condition=info['condition'],
@@ -111,8 +91,8 @@ def run(cfg):
     g = cfg['data']['grid_ms']
     span, inner = wide_span(cfg), cfg['session']['span_ms'] // g
     shifts = signed(cfg['gaitvibe']['inject_ms'])
-    refine = cfg['gaitvibe']['refine_ms'] // g
-    half = refine + inner
+    options = cfg['gaitvibe']
+    half = max(options['max_refine_ms'] // g + inner, options['rescue_max_ms'] // g + 1)
     files = insole_files(resolve(cfg['paths']['gaitvibe']))
     rows, corr, takes = [], [], []
     curves = {m: [] for m in MODELS}
@@ -134,29 +114,22 @@ def run(cfg):
                 rows.append(dict(meta(info), model=model, shift_ms=d, n_windows=len(starts),
                                  **features(curve, int(round(d / g)), inner, g)))
 
-        def around(model, c):
-            """A curve reaching c +/- (refine + the sweep): the wide one if it does, else one centred on c."""
-            if model in mean and abs(c) + half <= span:
-                return mean[model], 0, span
-            cv, _ = sc[model].curves(L, R, half, cfg, bad=bad, center=c, shrink=True)
-            return None if cv is None else (cv.mean(axis=0), c, half)
-
-        best = correction(lambda c: around('ours', c), info, g, refine)
-        c = dict(meta(info), correction_ms=None if best is None else best[0] * g,
-                 correction_rows=None if best is None else int(best[0]),
-                 candidate=None if best is None else best[1])
+        best, around, half = refinement(sc, L, R, bad, info, cfg, options, mean, span)
+        empty = dict(correction_ms=None, correction_rows=None, candidate=None,
+                     **{key: None for key in REFINEMENT_COLUMNS})
+        c = dict(meta(info), **(empty if best is None else best))
         local = {m: np.full(2 * half + 1, np.nan, np.float32) for m in MODELS}
         centre = 0
         if best is not None:
             for model in MODELS:
-                for when, d in (('before', 0), ('after', best[0])):
+                for when, d in (('before', 0), ('after', best['correction_rows'])):
                     got = around(model, d)
                     if got is None:
                         continue
                     cv, cen, hw = got
                     corr.append(dict(c, model=model, when=when, shift_ms=d * g, n_windows=1,
                                      **features(cv, d - cen, inner, g)))
-                    if when == 'after' and cen != 0:
+                    if when == 'after' and hw == half:
                         local[model], centre = cv.astype(np.float32), cen
         else:
             corr.append(dict(c, model='ours', when='before', n_windows=0))

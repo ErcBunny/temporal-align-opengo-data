@@ -100,9 +100,19 @@ evaluation:                  # held-out public sessions: the test subjects' runs
                              # the heads see what an offset outside the sweep looks like (ImbalanSense's are up to s)
   imbalansense_inject_ms: [0, 10, 20, 30, 50, 100, 200]
 
-imbalansense:                # the correction proposed per recording (fit.correction())
-  refine_ms: 50              # each candidate (as exported, head: +start_off, tail: +end_off) moved to its curve's
-                             # local maximum within +/- this
+imbalansense:  # bounded adaptive correction (audit_core.lr_refine); shared with the other L/R audits
+  refine_ms: 50  # initial radius around 0/head/tail; expand only at a still-rising boundary
+  max_refine_ms: 200  # maximum expansion radius, also bounded by stride_fraction
+  min_score_gain: 0.02  # minimum raw-score gain over the initial fixed-radius choice
+  stride_fraction: 0.25  # cap expansion at this fraction of the estimated stride
+  alias_tolerance_ms: 40  # reject additional whole/half-stride jumps within this tolerance
+  weak_score_max: 0.1  # only a selected score below this can trigger weak-peak fallback
+  rescue_max_ms: 300  # fallback radius around original 0/head/tail anchors, across valleys
+  rescue_stride_fraction: 0.3  # also cap fallback at this fraction of a known stride
+  rescue_min_score: 0.5  # minimum strong-peak score and supporting-window zero-lag score
+  rescue_min_windows: 3  # minimum windows for fallback confirmation
+  rescue_vote_fraction: 0.75  # minimum fraction of windows supporting fallback
+  rescue_vote_tolerance_ms: 30  # maximum supporting-window best residual
 
 display:                     # audit_core's pages (as the audits')
   curves: released

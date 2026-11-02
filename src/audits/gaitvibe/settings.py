@@ -6,6 +6,8 @@ from pathlib import Path
 os.environ.setdefault('OPENBLAS_NUM_THREADS', '1')
 import yaml
 
+from audit_core.lr_refine import check_refinement, refinement_spec
+
 REPO = Path(__file__).resolve().parents[3]
 
 # The six channels each foot's reader returns, in their order: the trained L/R encoder's input (the model's
@@ -24,7 +26,7 @@ def spec():
                  'max_gap_frames': int},
         'activity': {'min_force_std_n': float, 'min_onsets': int},
         'session': {'span_ms': int, 'n_windows': int, 'synced_max_ms': float, 'desync_min_ms': float},
-        'gaitvibe': {'refine_ms': int, 'sweep_ms': int, 'inject_ms': ints},
+        'gaitvibe': {**refinement_spec(), 'sweep_ms': int, 'inject_ms': ints},
         'display': {'curves': one_of(*VIEWS)},
         'figure': {'min_width_px': int, 'title_px': int, 'row_height_px': int, 'colorbar_space_px': int,
                    'validate': bool},
@@ -44,6 +46,7 @@ def load_config(path):
     check_sections(cfg, spec(), path)
     if cfg['data']['channels'] != CHANNELS:
         raise SystemExit(f'config: data.channels must be {CHANNELS} (the trained encoder\'s input, in order)')
+    check_refinement(cfg['gaitvibe'], cfg['data']['grid_ms'])
     cfg['_path'] = Path(path)
     cfg['_channels'] = list(cfg['data']['channels'])
     return cfg

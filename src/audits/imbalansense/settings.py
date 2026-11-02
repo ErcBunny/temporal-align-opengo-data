@@ -6,6 +6,8 @@ from pathlib import Path
 os.environ.setdefault('OPENBLAS_NUM_THREADS', '1')
 import yaml
 
+from audit_core.lr_refine import check_refinement, refinement_spec
+
 REPO = Path(__file__).resolve().parents[3]
 
 DATASETS = ('hgom', 'humaps', 'kedl', 'prism', 'underpressure', 'wgpd')
@@ -38,7 +40,7 @@ def spec():
         'session': {'span_ms': int, 'n_windows': int, 'synced_max_ms': float, 'desync_min_ms': float},
         'evaluation': {'session_s': float, 'max_sessions_per_dataset': int, 'shifts_ms': ints,
                        'large_shifts_ms': ints, 'imbalansense_inject_ms': ints},
-        'imbalansense': {'refine_ms': int},
+        'imbalansense': refinement_spec(),
         'display': {'curves': one_of(*VIEWS)},
         'figure': {'min_width_px': int, 'title_px': int, 'row_height_px': int, 'colorbar_space_px': int,
                    'validate': bool},
@@ -58,6 +60,7 @@ def load_config(path):
     check_sections(cfg, spec(), path)
     if cfg['data']['channels'] != CHANNELS:
         raise SystemExit(f'config: data.channels must be {CHANNELS} (the readers\' columns, in order)')
+    check_refinement(cfg['imbalansense'], cfg['data']['grid_ms'])
     cfg['_path'] = Path(path)
     cfg['_channels'] = list(cfg['data']['channels'])
     cfg['model']['in_channels'] = len(cfg['_channels'])

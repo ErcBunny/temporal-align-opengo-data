@@ -1,9 +1,13 @@
 """The report: paths.out/report.md, from the stages' outputs (the interactive pages: pages)."""
 
 import json
+import shutil
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
+
+from audit_core import lr_refine
 
 from .calibrate import OUTPUTS
 from .settings import resolve
@@ -43,10 +47,7 @@ ALIGNMENT_MODEL = {
                   "right foot at row i is the exported right foot at row i + c (R'[i] = R[i + c]); its rows beyond "
                   'the exported data are empty. Positive: the right foot was late in the export (its data move to '
                   'earlier rows). Every column of the right insole moves (pressures, acc, gyro, force, CoP, events).',
-    'candidates': 'the correction is the best of three candidate shifts by the L/R sync score: 0 (as exported), '
-                  "+start_off_ms (head: the feet's first samples simultaneous) and +end_off_ms (tail: their last "
-                  "samples simultaneous), each moved to the score curve's peak within +/- imbalansense.refine_ms; "
-                  'candidate names those whose peaks coincide with it (within 20 ms).',
+    **lr_refine.ALIGNMENT_MODEL,
     'timing': "start_off_ms, span_diff_ms, end_off_ms: right minus left, of the feet's first sample, their spans and "
               'their last sample in the export; timing: the class at 40 ms (both ends agree, starts agree, ends '
               'agree, shifted same length, neither agrees); gap_rows: rows without data inside each foot\'s span.',
@@ -106,13 +107,14 @@ def write_alignment(cfg):
             correction_ms=num(r['correction_ms']),
             correction_rows=None if pd.isna(r['correction_ms']) else int(round(r['correction_ms'] / 10)),
             candidate=None if pd.isna(r['candidate']) else r['candidate'],
+            **lr_refine.diagnostics(r),
             p_desync={w: None if v is None else dict(platt=num(v['p_platt']), logit=num(v['p_logit']))
                       for w, v in p.items()})
     flagged = lambda w, h: [k for k, t in takes.items() if t['p_desync'][w] and (t['p_desync'][w][h] or 0) >= 0.5]
     caveats = [
         alignfile.caveat('no ground truth', list(takes),
-                         'ImbalanSense has no reference system: each correction is the best of three candidates by a '
-                         'score learned on six other audited datasets (held-out AUROC 0.97-1.00 there), not a '
+                         'ImbalanSense has no reference system: each correction is the best of three bounded '
+                         'adaptive candidate neighbourhoods by a score learned on six other audited datasets (held-out AUROC 0.97-1.00 there), not a '
                          'measured offset. That the feet\'s last samples are simultaneous is supported by the scores '
                          "(their peak lies at end_off for most recordings) but not independently verified.",
                          'use the corrected data as the best estimate; compare with the export where it matters.'),
@@ -129,6 +131,7 @@ def write_alignment(cfg):
                          'span both feet cover (long_gap_rows; shorter gaps, in most recordings, are bridged): those '
                          'rows were kept out of the score; the correction is one constant shift over the recording.',
                          'leave the gap rows empty.')]
+    caveats += lr_refine.caveats(takes)
     alignfile.write(out / ALIGNMENT_FILE, cfg['_path'], sources(), coverage(), caveats,
                     description='ImbalanSense (Liu 2026): the right insole on the left insole\'s timeline, per '
                                 'recording: all it takes to build the left/right aligned data from raw_recordings '
@@ -138,6 +141,9 @@ def write_alignment(cfg):
 
 def write(cfg):
     out = resolve(cfg['paths']['out'])
+    config = Path(cfg['_path'])
+    if config.resolve() != (out / 'config.yaml').resolve():
+        shutil.copyfile(config, out / 'config.yaml')
     root = resolve(cfg['paths']['corpus'])
     s = cfg['session']
     md = ['# ImbalanSense (Liu 2026) L/R sync audit', '',
@@ -247,6 +253,14 @@ def write(cfg):
     md += ['## ImbalanSense, right foot shifted further', '',
            'Share flagged by the injected |shift| (added to whatever the export has):', '',
            table(pd.DataFrame(rows), 2), '']
+    corrected = pd.read_csv(out / 'imbalansense_corrected.csv')
+    after = corrected[(corrected['model'] == 'ours') & (corrected['when'] == 'after')]
+    changed = after[after['correction_ms'] != after['initial_correction_ms']]
+    md += ['## After our correction', '', lr_refine.description(cfg['imbalansense']), '',
+           f'{len(after)} recordings corrected; {len(changed)} corrections differ from the fixed-radius choice. '
+           f'Flags at P(desync) >= 0.5: logistic {int((after["p_logit"] >= 0.5).sum())}, '
+           f'Platt {int((after["p_platt"] >= 0.5).sum())}.', '',
+           table(after[['refinement_status']].value_counts().rename('recordings').reset_index()), '']
     heads = json.load(open(out / 'heads.json'))
     md += ['## Heads', '', '```', json.dumps({mo: {k: dict(zip(v['columns'], np.round(v['coef'], 3).tolist()))
                                                   for k, v in h.items()} for mo, h in heads.items()}, indent=1),

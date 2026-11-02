@@ -52,17 +52,17 @@ alignment JSON 中的 `rescue_status`、`rescue_correction_ms`、`rescue_score`�
 
 ## 三数据集的固定半径与自适应搜索对照
 
-对照包含 ImbalanSense（720 条）、GaitVibe（74 条）与 Wipperman（828 条），共 1622 条。两种搜索使用同一份预训练模型、窗口和评分曲线：**基线**仅在 0/head/tail 各自固定 ±50 ms 内取峰；**自适应方法**增加上升边界扩展和受限弱峰回退。曲线覆盖不足时补算候选局部扫描（ImbalanSense 10 次、Wipperman 7 次）。下表是搜索方法对照，只有 Wipperman 的审计采用自适应方法；ImbalanSense 与 GaitVibe 的审计仍采用各自的固定半径校正。
+对照包含 ImbalanSense（720 条）、GaitVibe（74 条）与 Wipperman（828 条），共 1622 条。两种搜索使用同一份预训练模型、窗口和评分曲线：**基线**仅在 0/head/tail 各自固定 ±50 ms 内取峰；**自适应方法**增加上升边界扩展和受限弱峰回退。曲线覆盖不足时补算候选局部扫描（ImbalanSense 10 次、Wipperman 7 次）。三个审计均采用同一受限自适应方法，以下以固定 ±50 ms 搜索作为比较基线。
 
 | 数据集 | 相对基线的校正量改变 | logistic 标记数，基线→自适应 | Platt 标记数，基线→自适应 | 相对基线增加的标记（任一头） | 接近整步/半步的额外跳转 |
 |---|---:|---:|---:|---:|---:|
 | ImbalanSense | 0 / 720 | 0→0 | 0→0 | 0 | 0 |
-| GaitVibe | 1 / 74 | 0→0 | 10→10 | 0 | 0 |
+| GaitVibe | 1 / 74 | 0→0 | 9→9 | 0 | 0 |
 | Wipperman | 32 / 828 | 28→0 | 19→1 | 0 | 0 |
 
-GaitVibe 的自适应候选只有 `P4/foot_drag` 与固定半径基线不同：+70→+90 ms，模型评分 0.5366→0.5650，检查窗口内的最佳残余平移从 +20 ms 变为 0。其终点差代理误差由 50 增至 70 ms，说明时间戳代理与模型评分并不总一致；评分提升不是独立验证的改善。GaitVibe 审计给出的校正仍为 +70 ms，该 +90 ms 候选仅用于方法对照。GaitVibe index 的 after 列表示 logistic，Platt 的高值在单记录页面和诊断报告中保留。
+GaitVibe 的自适应候选只有 `P4/foot_drag` 与固定半径基线不同：+70→+90 ms，模型评分约 0.537→0.566，检查窗口内的最佳残余平移从 +20 ms 变为 0。其终点差代理误差由 50 增至 70 ms，说明时间戳代理与模型评分并不总一致；评分提升不是独立验证的改善。GaitVibe 正式审计采用 +90 ms；其余 73 条与固定半径基线的校正量一致。GaitVibe index 的 after 列表示 logistic，Platt 的高值在单记录页面和诊断报告中保留。
 
-自适应搜索实现见 [lr_refine.py](../../../src/audit_core/lr_refine.py)，由 Wipperman 入口 `python src/audit_wipperman.py cfg/audit_wipperman.yaml` 调用。三个数据集使用的编码器、归一化和判别头哈希一致。
+自适应搜索实现见 [lr_refine.py](../../../src/audit_core/lr_refine.py)，由三个审计入口共同调用；窗口确认和候选局部扫描共用 ImbalanSense 的评分模块。三个数据集使用的编码器、归一化和判别头哈希一致。
 
 ## 运行与产物
 
@@ -71,7 +71,7 @@ OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
   python src/audit_wipperman.py cfg/audit_wipperman.yaml
 ```
 
-入口 `src/audit_wipperman.py`，包 `src/audits/wipperman/`，配置 `cfg/audit_wipperman.yaml`。阶段 `model fit report pages` 可单独运行；没有训练阶段。读取格点复用 GaitVibe 的 OpenGo reader，编码器与评分器复用 ImbalanSense，自适应校正复用共享模块 `audit_core.lr_refine`。
+入口 `src/audit_wipperman.py`，包 `src/audits/wipperman/`，配置 `cfg/audit_wipperman.yaml`。阶段 `model fit report pages` 可单独运行；没有训练阶段。读取格点复用 GaitVibe 的 OpenGo reader，编码器与评分器复用 ImbalanSense，自适应校正复用共享模块 `audit_core.lr_refine`，步幅估计与窗口确认也由共享评分模块实现。
 
 运行后在输出目录生成：`index.html`、828 份每记录 before / after / shift-search 交互图、`wipperman.html` 汇总图、`training.html` 与 `calibration.html`（原模型在六个参考数据集上的训练与评估结果）、`report.md`、逐记录分数与校正 CSV、评分曲线 NPZ、`wipperman_alignment.json` 和独立 `reconstruct.py`。alignment 包含 sources、coverage、caveats、excluded 与模型 provenance，以及 `initial_correction_ms`、`refinement_ms`、`refinement_limit_ms`、`refinement_status`、`score_gain`、`stride_ms`、`search_boundary` 和 `periodic_rejected`。index 主表给出校正与概率；邻域半径和搜索状态见说明、单记录页面及 alignment，单记录图同时标出固定半径初始校正与自适应校正。
 

@@ -42,13 +42,13 @@
   - logistic：±200 ms 扫描内的零平移评分、最高评分、最佳平移的绝对值和峰的尖锐度。
   - 两者都在留出受试者的 20 s 会话上拟合，同步与不同步两类等权（相当于 50% 先验）。同步：平移 ≤ 10 ms；不同步：≥ 30 ms（到 2 s）；10–30 ms 为灰区，不参与拟合。
   - 每个注入的平移从该会话的评分曲线上读出（窗口固定），不是对右脚实际平移后重算；两者的差别只在可用窗口的选取和会话两端，见第 3 节的抽查。
-- **校正**：候选平移为 0（照导出）、+`start_off`（两只脚同时开始，head）和 +`end_off`（同时结束，tail）。每个候选在 ±50 ms 内取评分曲线的局部峰，评分最高者为校正；候选超出扫描范围时，以它为中心另做一次扫描。校正后的记录再评分（P(desync) after）。
+- **校正**：候选仍为 0（照导出）、+`start_off`（head）和 +`end_off`（tail），三个 L/R 审计共用 `audit_core.lr_refine`。从各自 ±50 ms 开始，仅在最高点位于仍上升的边界时扩展至 ±100/200 ms，半径同时受估计步幅周期的 25% 限制。相对固定半径选择，原始评分须提高至少 0.02，且额外跳转不能接近整步/半步周期（容差 40 ms）。若选中评分低于 0.1，则在原始候选的受限完整邻域内跨低谷找峰：半径上限为 300 ms 与已知步幅周期的 30% 两者较小值，最低保留初始 50 ms；新峰评分须 ≥0.5，并获至少 3 个窗口、至少 75% 窗口支持（零点评分 ≥0.5、最佳残余平移 ≤30 ms）。P(desync) 不参与选峰；候选超出宽扫描时另做局部扫描，校正后概率只是一致性检查。
 
 ## 3. 具体实施与结果
 
 ### 实现
 
-实现为 `src/audit_imbalansense.py`（入口）和 `src/audits/imbalansense/`，设置在 `cfg/audit_imbalansense.yaml`，在 mamba 环境（PyTorch CUDA、scikit-learn）中运行：
+实现为 `src/audit_imbalansense.py`（入口）和 `src/audits/imbalansense/`，设置在 `cfg/audit_imbalansense.yaml`，安装 PyTorch（支持 CUDA）、scikit-learn、pandas、h5py 和 plotly 后运行：
 
 ```sh
 python src/audit_imbalansense.py cfg/audit_imbalansense.yaml [stage ...]
@@ -60,7 +60,7 @@ python src/audit_imbalansense.py cfg/audit_imbalansense.yaml [stage ...]
 - `training.html`、`calibration.html`、`imbalansense.html`：训练曲线、留出会话的校准（可靠性、ROC、各平移的标记率、评分分布），以及 ImbalanSense 的汇总；
 - `report.md`；`imbalansense_corrected.csv`：每条记录的校正和校正前后的 P(desync)，足以重建左右对齐的数据。
 
-在 RTX 5090 上整条流水线约 8 min：corpus 约 20 s，train（early stop）约 2 min 45 s，calibrate + evaluate 约 3 min 10 s，readoff 约 20 s，ImbalanSense + report + pages 约 1 min 10 s。
+各阶段可单独运行；使用已有模型更新校正时，只需运行 `imbalansense report pages`，无需重训或重新校准。
 
 ### 结果
 
@@ -109,11 +109,13 @@ python src/audit_imbalansense.py cfg/audit_imbalansense.yaml [stage ...]
   - **与行走条件无关**：正常、VR、晃动的标记率相近（logistic 77–82%）；每名受试者的记录中位 92% 被标记，40 人中 16 人全部被标记，没有人一条都不被标记。问题在导出的时间戳，不在步态。
   - **再加平移**：右脚再平移 100 ms，logistic 的标记率由 79% 升到 99%。
 
-- **校正**：720 条都给出校正。
-  - 718 条的校正落在 tail 候选上（其中 484 条 head 与 tail 的峰重合，334 条与照导出重合），只有 2 条落在照导出与 head 重合处、没有一条单独落在 head 上；校正与 `end_off` 相差不超过 20 ms 的占 89%。
+- **校正**：720 条都给出校正；相对固定 ±50 ms 基线，校正量全部不变。719 条保留初始峰，1 条因扩展评分增益不足 0.02 保留初始选择，均未触发弱峰回退。
+  - 718 条的校正落在 tail 候选上（其中 484 条 head 与 tail 的峰重合，333 条与照导出重合），只有 2 条落在照导出与 head 重合处、没有一条单独落在 head 上；校正与 `end_off` 相差不超过 20 ms 的占 89%。
   - 校正量的绝对值中位 190 ms（带符号中位 10 ms；5–95%：−1.09 到 1.06 s），562 条至少 30 ms，357 条超过 200 ms，96 条超过 1 s，最大 3.9 s（u12-heavy1-vr）。
   - 校正后零平移评分中位由 0.05 升到 0.75，720 条的 P(desync) 都低于 0.5（这是同一曲线的一致性检验，不是独立检验：校正就取在该曲线的峰上）。
   - 搜索需处理 4 条特殊记录：3 条候选偏移为 2.2–3.9 s，超出 ±2.2 s 宽扫描，使用以候选为中心的局部扫描；另 1 条有两段约 0.3 s 的中途丢样，无法放下 7.68 s 窗口，使用最短 2.56 s 的窗口。支持候选局部扫描和短窗口的校正方法在这 4 条上均得到低于 0.5 的校正后概率。
+
+alignment 文件与校正 CSV 同时给出 `initial_correction_ms`、`refinement_ms`、`refinement_limit_ms`、`refinement_status`、`score_gain`、`stride_ms`、边界/周期标记与 `rescue_*` 窗口确认诊断；单记录图标出初始和最终校正。
 
 ### 局限与未做
 

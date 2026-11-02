@@ -11,14 +11,13 @@ import numpy as np
 import pandas as pd
 
 from audits.imbalansense.calibrate import MODELS, predict
-from audits.imbalansense.score import Scorer, features
+from audits.imbalansense.score import Scorer, features, refinement
 
 from .data import insole_files, read
 from .settings import MODEL_SOURCE, resolve
-from .signals import confirm_peak, stride_ms
 
 from audits.gaitvibe.fit import meta, prepare_model as copy_model, signed
-from audit_core.lr_refine import adaptive_correction
+from audit_core.lr_refine import REFINEMENT_COLUMNS
 
 DATA_COLUMNS = ['take', 'subject', 'condition', 'duration_s', 'timing', 'start_off_ms', 'span_diff_ms', 'end_off_ms',
                 'gap_rows_l', 'gap_rows_r', 'omitted_rows', 'long_gap_rows', 'model', 'shift_ms', 'n_windows', 's0',
@@ -27,9 +26,6 @@ CORRECTED_COLUMNS = ['take', 'subject', 'condition', 'duration_s', 'timing', 'st
                      'end_off_ms', 'gap_rows_l', 'gap_rows_r', 'omitted_rows', 'long_gap_rows', 'correction_ms',
                      'correction_rows', 'candidate', 'model', 'when', 'shift_ms', 'n_windows', 's0', 'sbest',
                      'abs_best_ms', 'sharp', 'best_ms', 'label', 'p_platt', 'p_logit']
-REFINEMENT_COLUMNS = ['initial_correction_ms', 'refinement_ms', 'refinement_limit_ms', 'refinement_status',
-                      'score_gain', 'stride_ms', 'search_boundary', 'periodic_rejected', 'rescue_status',
-                      'rescue_correction_ms', 'rescue_score', 'rescue_vote_fraction', 'rescue_windows']
 CORRECTED_COLUMNS += REFINEMENT_COLUMNS
 
 
@@ -93,22 +89,7 @@ def run(cfg):
                 rows.append(dict(meta(info), model=model, shift_ms=d, n_windows=len(starts),
                                  **features(curve, int(round(d / g)), inner, g)))
 
-        local_cache = {}
-
-        def around(model, c):
-            """A curve reaching c +/- (refine + the sweep): the wide one if it does, else one centred on c."""
-            if (model in mean and abs(c) + half <= span
-                    and np.isfinite(mean[model][span + c - half:span + c + half + 1]).all()):
-                return mean[model], 0, span
-            key = (model, c)
-            if key not in local_cache:
-                cv, _ = sc[model].curves(L, R, half, cfg, bad=bad, center=c, shrink=True)
-                local_cache[key] = None if cv is None else (cv.mean(axis=0), c, half)
-            return local_cache[key]
-
-        period = stride_ms(L, R, bad, cfg)
-        best = adaptive_correction(lambda c: around('ours', c), info, g, cfg['wipperman'], period,
-                                   confirm=lambda rows: confirm_peak(sc['ours'], L, R, bad, cfg, rows, cfg['wipperman']))
+        best, around, half = refinement(sc, L, R, bad, info, cfg, cfg['wipperman'], mean, span)
         empty = dict(correction_ms=None, correction_rows=None, candidate=None,
                      **{key: None for key in REFINEMENT_COLUMNS})
         c = dict(meta(info), **(empty if best is None else best))

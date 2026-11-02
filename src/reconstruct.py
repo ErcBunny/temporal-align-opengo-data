@@ -21,8 +21,8 @@ dataset, how to lay it out and what the authors' code is; none of it is needed h
     wipperman      .../wipperman_digital_wearable_insole_ML (data/Moticon_timeseries/raw/*.txt)
     gaitvibe       .../GaitVibe                 (Stage 2_.../P<k>/Pressure Insole/<condition>.txt)
 
-Wipperman refinement diagnostics (initial_correction_ms, refinement_status, stride_ms, rescue_status,
-rescue_vote_fraction, etc.) explain the search. Reconstruction applies only the final correction_rows,
+ImbalanSense, GaitVibe and Wipperman refinement diagnostics (initial_correction_ms, refinement_status, stride_ms,
+rescue_status, rescue_vote_fraction, etc.) explain the search. Reconstruction applies only the final correction_rows,
 including when it differs from the initial correction.
 
 The output is one table on the reference clock's frames (time_s, or for hgom time_epoch_s on QTM's clock): every
