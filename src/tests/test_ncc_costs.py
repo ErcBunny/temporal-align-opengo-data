@@ -1,4 +1,4 @@
-"""Integer-lag NCC refits against direct scores, with the original SSE split search and shared GPU.
+"""NCC candidate-side lags and SSE gain against direct enumeration, including the shared GPU.
 
 Run with python src/tests/test_ncc_costs.py or pytest. GPU checks are skipped without CUDA/Triton.
 """
@@ -71,50 +71,101 @@ def test_undefined_ncc():
         assert costs.best(5, 20, 0, 100) == 5
 
 
-def test_split_candidates_stay_sse_based():
-    settings()
-    ins, ref, data = pair(n=3000)
-    n = ins.shape[1]
-    side = lambda a, b, s: sigproc.ncc0(
-        ins[:, a:b][:, data[a:b]].T,
-        ref[:, np.clip(100 + np.arange(a, b) - s, 0, ref.shape[1] - 1)][:, data[a:b]].T,
-    )
-    original = residual_costs(ins, ref, 100, data)
+def direct_split(ins, ref, lo, data, center, m, a, b, cuts):
+    shifts = np.arange(center - m, center + m + 1)
+
+    def samples(start, stop, shift):
+        keep = data[start:stop]
+        x = ins[:, start:stop][:, keep].T
+        y = ref[:, np.clip(lo + np.arange(start, stop) - shift, 0, ref.shape[1] - 1)][:, keep].T
+        return x, y
+
+    def sse(start, stop, shift):
+        x, y = samples(start, stop, shift)
+        return np.square(x - y).sum()
+
+    total = min(sse(a, b, shift) for shift in shifts)
+    gain, left, right = [], [], []
+    for cut in cuts:
+        l = np.array([sigproc.ncc0(*samples(a, cut, shift)) for shift in shifts])
+        r = np.array([sigproc.ncc0(*samples(cut, b, shift)) for shift in shifts])
+        l, r = np.where(np.isfinite(l), l, -np.inf), np.where(np.isfinite(r), r, -np.inf)
+        sl, sr = shifts[l.argmax()], shifts[r.argmax()]
+        good = np.isfinite(l.max()) and np.isfinite(r.max()) and total > 0
+        gain.append(1 - (sse(a, cut, sl) + sse(cut, b, sr)) / total if good else -np.inf)
+        left.append(sl)
+        right.append(sr)
+    gain = np.array(gain)
+    j = int(gain.argmax())
+    return gain, int(left[j]), int(right[j]), j
+
+
+def assert_split(actual, expected, atol=5e-11):
+    np.testing.assert_allclose(actual[0], expected[0], atol=atol, rtol=0)
+    assert actual[1:] == expected[1:], (actual[1:], expected[1:])
+
+
+def test_split_candidates_use_ncc():
+    ins, ref, data = pair(n=450)
+    ins = 3.7 * ins + np.array([[60.0], [-25.0]])
+    # NCC and SSE select different whole-segment lags: the denominator must stay min SSE.
+    residual = residual_costs(ins, ref, 100, data)
+    ncc = NumpyNccCosts(ins, ref, 100, data)
+    assert residual.best(0, 30, 0, 450) != ncc.best(0, 30, 0, 450)
     made = []
 
-    def ncc_factory():
+    def factory():
         made.append(True)
-        return NumpyNccCosts(ins, ref, 100, data)
+        return ncc
 
-    wrapped = NccBestCosts(original, ncc_factory)
-    cuts = np.arange(300, n - 300)
-    expected, actual = original.split(0, 30, 0, n, cuts), wrapped.split(0, 30, 0, n, cuts)
-    np.testing.assert_array_equal(actual[0], expected[0])
-    assert actual[1:] == expected[1:]
-    assert not made  # The split search does not even construct NCC statistics.
-
-    def run(cost):
-        seen = []
-
-        class Recorded:
-            def split(self, *args):
-                out = cost.split(*args)
-                seen.append((args[:4], np.asarray(args[4]).copy(), out[0].copy(), out[1:]))
-                return out
-
-            def best(self, *args):
-                return cost.best(*args)
-
-        fitting.binary_segmentation(Recorded(), side, n, (100 + np.arange(n + 1)) / 100, 100)
-        return seen
-
-    a, b = run(original), run(wrapped)
-    assert len(a) == len(b)
-    for x, y in zip(a, b):
-        assert x[0] == y[0] and x[3] == y[3]
-        np.testing.assert_array_equal(x[1], y[1])
-        np.testing.assert_array_equal(x[2], y[2])
+    costs = NccBestCosts(residual, factory)
+    for a, b in [(0, 450), (17, 417)]:
+        cuts = np.arange(a + 50, b - 50, 7)
+        assert_split(costs.split(0, 30, a, b, cuts), direct_split(ins, ref, 100, data, 0, 30, a, b, cuts))
+    assert np.any(costs.split(0, 30, 0, 450, np.arange(50, 400))[0] < 0)
     assert len(made) == 1
+    assert costs.best(0, 30, 0, 225) == 7
+
+
+def test_split_degenerate():
+    for ins, ref, data in (
+        (np.ones((2, 100)), np.ones((2, 150)), np.ones(100, bool)),
+        (np.ones((2, 100)), np.zeros((2, 150)), np.ones(100, bool)),
+        (np.ones((2, 100)), np.ones((2, 150)), np.zeros(100, bool)),
+    ):
+        ncc = NumpyNccCosts(ins, ref, 0, data)
+        costs = NccBestCosts(residual_costs(ins, ref, 0, data), lambda: ncc)
+        assert np.isneginf(costs.split(0, 3, 0, 100, np.arange(20, 80))[0]).all()
+
+
+def test_split_ties_and_zero_sse():
+    # All even lags tie exactly; retain the first (lowest) lag, including across GPU chunks.
+    ref = np.tile([[-1.0, 1.0]], (1, 70))
+    ins = 2 * ref[:, 10:110]
+    data = np.ones(100, bool)
+    cuts = np.array([20, 40, 60, 80])
+    cpu = NumpyNccCosts(ins, ref, 10, data)
+    residual = residual_costs(ins, ref, 10, data)
+    expected = cpu.split(residual, 0, 2, 0, 100, cuts)
+    assert expected[1:3] == (-2, -2)
+    assert_split(expected, direct_split(ins, ref, 10, data, 0, 2, 0, 100, cuts))
+    if accel.gpu_available():
+        gpu = GpuNccCosts(ins, ref, 10, data)
+        gr = accel.GpuCosts(ins, ref, 10, data)
+        saved, accel.GPU_CHUNK_ELEMENTS = accel.GPU_CHUNK_ELEMENTS, 1
+        try:
+            assert_split(gpu.split(gr, 0, 2, 0, 100, cuts), expected)
+        finally:
+            accel.GPU_CHUNK_ELEMENTS = saved
+    # Nonconstant identical signals: NCC is defined but the SSE denominator is zero.
+    ins = ref[:, 10:110].copy()
+    cpu = NumpyNccCosts(ins, ref, 10, data)
+    residual = residual_costs(ins, ref, 10, data)
+    assert np.isneginf(cpu.split(residual, 0, 2, 0, 100, cuts)[0]).all()
+    if accel.gpu_available():
+        gpu = GpuNccCosts(ins, ref, 10, data)
+        gr = accel.GpuCosts(ins, ref, 10, data)
+        assert np.isneginf(gpu.split(gr, 0, 2, 0, 100, cuts)[0]).all()
 
 
 def test_inactive_segment_keeps_ncc_lag():
@@ -151,6 +202,23 @@ def test_gpu_scores_and_chunks():
                     assert gpu.best(0, 30, 0, 3000) == cpu.best(0, 30, 0, 3000)
                 finally:
                     accel.GPU_CHUNK_ELEMENTS = saved
+    ins, ref, data = pair(2, 450)
+    ins = 3.7 * ins + np.array([[60.0], [-25.0]])
+    for mask in (None, data):
+        keep = np.ones(450, bool) if mask is None else mask
+        cpu = NumpyNccCosts(ins, ref, 0, mask)
+        cr = residual_costs(ins, ref, 0, keep)
+        gpu = GpuNccCosts(ins, ref, 0, mask)
+        gr = accel.GpuCosts(ins, ref, 0, mask)
+        for chunk in (1, 100_000, accel.GPU_CHUNK_ELEMENTS):
+            saved, accel.GPU_CHUNK_ELEMENTS = accel.GPU_CHUNK_ELEMENTS, chunk
+            try:
+                cuts = np.arange(31, 397, 5)
+                expected = direct_split(ins, ref, 0, keep, 0, 30, 11, 419, cuts)
+                assert_split(cpu.split(cr, 0, 30, 11, 419, cuts), expected)
+                assert_split(gpu.split(gr, 0, 30, 11, 419, cuts), expected)
+            finally:
+                accel.GPU_CHUNK_ELEMENTS = saved
     for mask in (None, np.zeros(100, bool), np.arange(100) == 4):
         gpu = GpuNccCosts(np.ones((2, 100)), np.ones((2, 300)), 100, mask)
         assert gpu.best(5, 20, 0, 100) == 5
@@ -172,13 +240,15 @@ def server_case():
             raise AssertionError("the GPU path must reuse the residual input tensors")
 
         costs = NccBestCosts(residual, unused_factory)
+        k = np.arange(300, 1300)
+        assert_split(costs.split(0, 30, 0, 1600, k), ncc.split(cpu, 0, 30, 0, 1600, k))
         for a, b in [(0, 1600), (0, 800), (800, 1600)]:
             assert costs.best(0, 30, a, b) == ncc.best(0, 30, a, b)
         k = np.arange(300, 1300)
-        got, want = costs.split(0, 30, 0, 1600, k), cpu.split(0, 30, 0, 1600, k)
+        got, want = costs.split(0, 30, 0, 1600, k), ncc.split(cpu, 0, 30, 0, 1600, k)
         np.testing.assert_allclose(got[0], want[0], atol=1e-12, rtol=0)
         assert got[1:] == want[1:]
-        print("GPU server: original SSE splits and cached NCC lag refits agree with NumPy")
+        print("GPU server: NCC side lags, SSE gains and cached NCC lag refits agree with NumPy")
 
 
 def test_gpu_server():
@@ -193,7 +263,9 @@ if __name__ == "__main__":
         for test in (
             test_scores_match_direct_ncc,
             test_undefined_ncc,
-            test_split_candidates_stay_sse_based,
+            test_split_candidates_use_ncc,
+            test_split_degenerate,
+            test_split_ties_and_zero_sse,
             test_inactive_segment_keeps_ncc_lag,
             test_gpu_scores_and_chunks,
             test_gpu_server,

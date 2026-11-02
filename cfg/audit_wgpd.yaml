@@ -118,7 +118,7 @@ breakpoints:                 # binary segmentation of the per-frame residual, pe
   edge_s: 0.1                # also left out at either end beyond max_shift_s (filter edges); NCC and RMS too
   min_search_s: 2            # no breakpoint search when less than this is left
   min_shift_ms: 40           # a breakpoint needs the shift to jump by at least this much
-  min_gain: 0.2              # a split must remove this fraction of its segment's residual at the best constant shift
+  min_gain: 0.2              # NCC-selected side lags must remove this fraction of the minimum whole-segment SSE
   min_split_s: 3             # shortest segment on either side of a split
   min_side_ncc: 0.7          # both sides need this NCC at their best shift (rejects a smaller residual from a
                              # waveform mismatch rather than a time shift)

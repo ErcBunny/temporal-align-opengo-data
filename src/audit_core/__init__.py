@@ -9,7 +9,7 @@ Modules
 - deleva: de Leva's segment parameters (the centre of mass of the Newton check)
 - lr_refine: bounded adaptive refinement of the learned L/R timing candidates
 - fitting: the breakpoint search and the per-segment correction of a pair
-- ncc_costs: integer-lag NCC refits after the squared-residual candidate split search
+- ncc_costs: NCC candidate-side lags, SSE split gains and integer-lag NCC refits
 - ncc_best_gpu: fused float64 sufficient statistics for those NCC refits on the GPU
 - accel: the inner loops of the breakpoint search and the correction on the GPU (PyTorch with CUDA, and Triton)
   where one is available, else NumPy; one process holds the GPU and serves the workers (AUDIT_DEVICE=cpu: NumPy)
@@ -37,10 +37,11 @@ Breakpoints
 -----------
 Per pair, from the per-frame squared residual (sensor minus reference, summed over the channels) by binary
 segmentation, without max_shift_s + edge_s at either end: in a segment, the best split k gives each side its
-own shift, minimizing the total squared residual. Shifts are searched within +/- max_shift_s of the segment's
+own shift, maximizing each side's multichannel NCC. The split with the largest SSE drop is tested,
+using the minimum whole-segment SSE as the denominator. Shifts are searched within +/- max_shift_s of the segment's
 center: 0 (as released) for the whole take, then the best shift its side had in the parent's split, so
 several breakpoints can add up beyond that range. A split is a breakpoint when it removes at least min_gain
-of the segment's residual energy at the segment's best constant shift, the shift jumps by at least
+of the segment's minimum residual energy over constant shifts, the shift jumps by at least
 min_shift_ms, both sides are at least min_split_s long and both reach an NCC of at least min_side_ncc at
 their best shift (a smaller residual can also come from a waveform mismatch the shift does not explain, and
 the residual cannot tell); then both sides are searched the same way. After the candidate search, every

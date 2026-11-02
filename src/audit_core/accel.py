@@ -2,7 +2,8 @@
 with NumPy (the results agree to ~1e-12, up to the rare tie the summation order breaks the other way): the NCC of a
 segment at a batch of (rate, offset) cells (a fused Triton kernel, float64: one pass over the frames, nothing but
 its partial sums in GPU memory), and the breakpoint search's residuals at a window of whole-frame shifts (PyTorch,
-in chunks of shifts). Final coarse lags maximize NCC using fused float64 sufficient statistics
+in chunks of shifts). Candidate-side lags maximize NCC using batched interval moments; final coarse lags
+maximize NCC using fused float64 sufficient statistics
 (ncc_best_gpu); their contexts reuse the residual search's input tensors and its server connection.
 
 One process holds the GPU (a CUDA context alone takes ~0.6 GB): an audit's main() runs its worker pool inside
@@ -280,10 +281,13 @@ class _RemoteCosts:
 
 
 class _RemoteNccBest:
-    """Lazy NCC attachment: creating the context and choosing the lag share one request."""
+    """Lazy NCC attachment: candidate searches and refits reuse the server's input tensors."""
 
     def __init__(self, key):
         self.key = key
+
+    def split(self, residual, center, m, a, b, k):
+        return client().call('ncc_split_on_residual', self.key, center, m, a, b, np.asarray(k))
 
     def best(self, center, m, a, b):
         return client().call('ncc_best_on_residual', self.key, center, m, a, b)
@@ -357,12 +361,15 @@ def serve(address, authkey, ready):
                         from .ncc_costs import GpuNccCosts
                         out = next(keys)
                         held[out] = GpuNccCosts(*args)
-                    elif op == 'ncc_best_on_residual':
+                    elif op in ('ncc_best_on_residual', 'ncc_split_on_residual'):
                         from .ncc_costs import GpuNccCosts
                         residual = held[args[0]]
                         if not hasattr(residual, '_ncc_best'):
                             residual._ncc_best = GpuNccCosts.from_residual(residual)
-                        out = residual._ncc_best.best(*args[1:])
+                        if op == 'ncc_split_on_residual':
+                            out = residual._ncc_best.split(residual, *args[1:])
+                        else:
+                            out = residual._ncc_best.best(*args[1:])
                     elif op == 'cells':
                         key, arrays, *rest = args
                         if arrays is not None:

@@ -37,7 +37,7 @@ def foot_pair(s, tx, fps):
 
 
 def best_constant_shift(ins, omc, fps, sl, data):
-    """Whole-take coarse lag by NCC; the breakpoint search remains SSE-based."""
+    """Whole-take coarse lag by NCC; candidate sides use NCC lags with SSE-based split gains."""
     return fitting.best_constant_shift(ins, omc, fps, sl=sl, use=data)
 
 

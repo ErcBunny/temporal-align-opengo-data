@@ -83,7 +83,7 @@ breakpoints:                 # binary segmentation of the per-frame residual, pe
   edge_s: 0.1                # the filter edge, left out beyond max_shift_s at either end
   min_search_s: 2
   min_shift_ms: 40
-  min_gain: 0.2
+  min_gain: 0.2              # NCC-selected side lags must remove this fraction of the minimum whole-segment SSE
   min_split_s: 3
   min_side_ncc: 0.7
   merge_max_step_ms: 10

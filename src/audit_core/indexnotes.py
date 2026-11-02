@@ -69,7 +69,8 @@ STEP = m('Δ<sub><i>k</i></sub> = <i>d</i><sub><i>k</i>+1</sub> + 10<sup>−3</s
 
 def split_tests_text():
     """The breakpoint search's split test, from the settings."""
-    return (f'A split counts when it removes at least {P.CP_MIN_GAIN:.0%} of its segment’s residual, the shift '
+    return ('Each candidate side selects the integer-frame shift maximizing multichannel NCC. '
+            f'A split counts when it removes at least {P.CP_MIN_GAIN:.0%} of its segment’s minimum squared residual over constant shifts, the shift '
             f'jumps by at least {P.CP_MIN_SHIFT_MS:g} ms, and each side is at least {P.CP_MIN_SPLIT_S:g} s long with '
             f'an NCC of at least {P.CP_MIN_SIDE_NCC:g} at its own best shift; shifts searched within '
             f'±{P.CP_MAX_SHIFT_S:g} s. After candidate selection, each segment’s integer-frame shift is '

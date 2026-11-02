@@ -12,7 +12,8 @@ def find_breakpoints(ins, omc, fps, sl=None, use=None):
     """Breakpoints of one pair (``ins`` matched() vs ``omc``, both (n, channels)) by
     binary_segmentation() of the per-frame squared residual summed over the channels, over the
     scored frames ``sl`` (default scored()) that are data (``use``, bool per frame; default all: the
-    others add nothing). After candidate selection, segment shifts are refitted by integer-lag NCC.
+    others add nothing). Candidate sides maximize NCC; their SSE is compared with the minimum
+    whole-segment SSE. After candidate selection, segment shifts are refitted by integer-lag NCC.
     Returns its (tests, breakpoints, segment shifts); no tests or breakpoints and
     a shift of 0 if less than MIN_SEARCH_S is left."""
     n = len(omc)
@@ -48,7 +49,7 @@ def find_breakpoints(ins, omc, fps, sl=None, use=None):
 
 
 def coarse_ncc_costs(ins, omc, fps, sl=None, use=None):
-    """NCC of integer lags on scored samples, for final coarse-lag refits."""
+    """NCC of integer lags on scored samples, for candidate sides and coarse-lag refits."""
     from .ncc_costs import NumpyNccCosts
     sl = scored(len(omc), fps) if sl is None else sl
     x, y = (np.ascontiguousarray(v.T) for v in (ins[sl], omc))
@@ -91,12 +92,13 @@ class CumulativeCosts:
 
 
 def binary_segmentation(costs, side_ncc, L, t, fps):
-    """Any number of breakpoints; ``costs`` gives the per-frame squared residual's sums over segments of the L
-    frames (at times ``t``, L + 1 values) at whole-frame shifts (CumulativeCosts, accel.residual_costs()),
+    """Any number of breakpoints; ``costs`` supplies split gains and final lags (NccBestCosts)
+    over the L frames (at times ``t``, L + 1 values),
     ``side_ncc(a, b, s)`` the NCC of [a, b) at shift s.
 
-    In a segment, the best split k gives each side its own best shift; it is a breakpoint when it
-    removes >= CP_MIN_GAIN of the segment's residual at its best constant shift, the shift jumps by >=
+    In a segment, each candidate side selects its NCC-maximizing shift. The split k with the largest
+    SSE drop is a breakpoint when it removes >= CP_MIN_GAIN of the minimum whole-segment SSE over
+    constant shifts, the shift jumps by >=
     CP_MIN_SHIFT_MS, both sides are >= CP_MIN_SPLIT_S long and both reach an NCC >= CP_MIN_SIDE_NCC at
     their best shift (a smaller residual alone can also be a waveform the shift does not explain); then
     both sides are searched again.

@@ -71,7 +71,8 @@ the Xsens reference itself is suspect; the fitted correction is still applied.
 Breakpoints and correction
 --------------------------
 The shared ones (src/audit_core, as in the PRISM / HUMAPS audits): per foot a binary segmentation of the per-frame
-squared residual (over the channels) into segments, then per segment an offset and a clock rate maximizing
+squared residual (over the channels) into segments, each candidate side choosing its lag by maximum NCC
+and each split scored against the minimum whole-segment SSE; then per segment an offset and a clock rate maximizing
 its NCC, coarse to fine; see cfg/audit_wgpd.yaml. The NCC and residual RMS are taken over the take without
 max_shift_s + edge_s at either end, the insole's data frames and the Xsens's error-free ones. The checks
 apply each foot's correction to its force (low-passed first) and fit nothing.

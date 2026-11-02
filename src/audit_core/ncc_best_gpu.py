@@ -133,6 +133,79 @@ class FusedGpuNccCosts:
             out.append(rho)
         return torch.cat(out)
 
+    def split(self, residual, center, m, a, b, k):
+        """Batched interval NCCs on the GPU; only the gain curve and winning lags leave it."""
+        from . import accel
+
+        torch = self.torch
+        width = b - a
+        kk = torch.as_tensor(np.asarray(k) - a, device="cuda")
+
+        def prefix(v):
+            return torch.nn.functional.pad(torch.cumsum(v, dim=-1), (1, 0))
+
+        def intervals(v):
+            return v[..., kk], v[..., -1:] - v[..., kk]
+
+        use = self.use[a:b] != 0
+        count = prefix(use.to(torch.float64))
+        nl, nr = intervals(count)
+        x = self.x[:, a:b]
+        sx = prefix(torch.where(use, x, 0.0))
+        sxl, sxr = intervals(sx)
+        xx = prefix(torch.where(use, (x * x).sum(dim=0), 0.0))
+        exl, exr = intervals(xx)
+        exl = exl - (sxl * sxl).sum(dim=0) / nl.clamp(min=1)
+        exr = exr - (sxr * sxr).sum(dim=0) / nr.clamp(min=1)
+        best_l = torch.full((len(k),), -torch.inf, dtype=torch.float64, device="cuda")
+        best_r = best_l.clone()
+        sl = torch.full((len(k),), center, dtype=torch.int64, device="cuda")
+        sr = sl.clone()
+        el, er = torch.zeros_like(best_l), torch.zeros_like(best_r)
+        total = torch.full((), torch.inf, dtype=torch.float64, device="cuda")
+        shifts = torch.arange(center - m, center + m + 1, device="cuda")
+        # Prefixes and candidate matrices are bounded even for long takes and wide windows.
+        chunk = max(1, accel.GPU_CHUNK_ELEMENTS // max(12 * width, 1))
+        for start in range(0, len(shifts), chunk):
+            ss = shifts[start:start + chunk]
+            idx = (self.frames[a:b][None, :] - ss[:, None]).clamp(0, self.y.shape[1] - 1)
+            yy = torch.zeros((len(ss), width), dtype=torch.float64, device="cuda")
+            xy = torch.zeros_like(yy)
+            mean_l = torch.zeros((len(ss), len(k)), dtype=torch.float64, device="cuda")
+            mean_r, cross_l, cross_r = mean_l.clone(), mean_l.clone(), mean_l.clone()
+            for c in range(x.shape[0]):
+                y = torch.where(use, self.y[c][idx], 0.0)
+                yl, yr = intervals(prefix(y))
+                mean_l += yl * yl / nl.clamp(min=1)
+                mean_r += yr * yr / nr.clamp(min=1)
+                cross_l += yl * sxl[c] / nl.clamp(min=1)
+                cross_r += yr * sxr[c] / nr.clamp(min=1)
+                yy += y * y
+                xy += torch.where(use, x[c], 0.0) * y
+            eyl, eyr = intervals(prefix(yy))
+            covl, covr = intervals(prefix(xy))
+
+            def score(cov, cross, ey, mean, ex, n):
+                den = torch.sqrt(ex.clamp(min=0) * (ey - mean).clamp(min=0))
+                rho = (cov - cross) / den
+                good = (n >= 2) & (den > 0) & torch.isfinite(rho)
+                return torch.where(good, rho.clamp(-1, 1), -torch.inf)
+
+            vl, il = score(covl, cross_l, eyl, mean_l, exl, nl).max(dim=0)
+            vr, ir = score(covr, cross_r, eyr, mean_r, exr, nr).max(dim=0)
+            C = residual._cumulative(ss, a, b)
+            total = torch.minimum(total, C[:, -1].min())
+            # Strict comparison preserves the first (lowest) lag on ties across chunks.
+            ul, ur = vl > best_l, vr > best_r
+            el = torch.where(ul, C[il, kk], el)
+            er = torch.where(ur, C[ir, -1] - C[ir, kk], er)
+            sl, sr = torch.where(ul, ss[il], sl), torch.where(ur, ss[ir], sr)
+            best_l, best_r = torch.maximum(best_l, vl), torch.maximum(best_r, vr)
+        good = torch.isfinite(best_l) & torch.isfinite(best_r) & torch.isfinite(total) & (total > 0)
+        gain = torch.where(good, 1 - (el + er) / total, -torch.inf).cpu().numpy()
+        j = int(np.argmax(gain))
+        return gain, int(sl[j]), int(sr[j]), j
+
     def best(self, center, m, a, b):
         torch = self.torch
         shifts = torch.arange(center - m, center + m + 1, device="cuda")
