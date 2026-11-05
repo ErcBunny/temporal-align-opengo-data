@@ -26,7 +26,7 @@ def coverage_sections(alignment):
     what it means, what to do); none without the file."""
     if not alignment.exists():
         return []
-    doc = json.loads(alignment.read_text())
+    doc = json.loads(alignment.read_text(encoding='utf-8'))
     if 'coverage' not in doc:
         return []
     streams, items = doc['coverage']['streams'], doc['caveats']['items']
@@ -69,12 +69,18 @@ STEP = m('Δ<sub><i>k</i></sub> = <i>d</i><sub><i>k</i>+1</sub> + 10<sup>−3</s
 
 def split_tests_text():
     """The breakpoint search's split test, from the settings."""
-    return ('Each candidate side selects the integer-frame shift maximizing multichannel NCC. '
-            f'A split counts when it removes at least {P.CP_MIN_GAIN:.0%} of its segment’s minimum squared residual over constant shifts, the shift '
-            f'jumps by at least {P.CP_MIN_SHIFT_MS:g} ms, and each side is at least {P.CP_MIN_SPLIT_S:g} s long with '
-            f'an NCC of at least {P.CP_MIN_SIDE_NCC:g} at its own best shift; shifts searched within '
-            f'±{P.CP_MAX_SHIFT_S:g} s. After candidate selection, each segment’s integer-frame shift is '
-            'refitted by maximizing multichannel NCC in the same search window.')
+    return ('The whole segment and each candidate side nominate integer lags by multichannel NCC on real '
+            'pairs, using independent sensor/reference validity and omitting only filter edges. Reference '
+            'queries may cross the numeric sensor-side boundary; endpoint copies are never scored. '
+            'For each cut, the whole nomination and split nomination freeze their common sensor samples. '
+            f'Each side needs at least {P.CP_MIN_COMMON_S:g} s of real pairs and common samples. '
+            'The constant-lag null is refitted by minimum SSE among lags covering that entire common set. '
+            f'A split needs at least {P.CP_MIN_GAIN:.0%} common-sample SSE reduction, a shift jump of '
+            f'{P.CP_MIN_SHIFT_MS:g} ms, sides spanning {P.CP_MIN_SPLIT_S:g} s and common-sample side NCC '
+            f'at least {P.CP_MIN_SIDE_NCC:g}; lag search is ±{P.CP_MAX_SHIFT_S:g} s around the inherited lag. '
+            'Different cuts may have different common samples. Final segment lags are refitted by '
+            'real-pair NCC. Fine correction freezes support in each box; reported metrics retain their scoring windows.')
+
 
 
 def merge_text(what='A breakpoint'):
@@ -83,13 +89,14 @@ def merge_text(what='A breakpoint'):
     return (f'{what} whose step is below {P.MERGE_MAX_STEP_MS:g} ms and without which the corrected NCC drops by at '
             f'most {P.MERGE_MAX_NCC_LOSS:g} is merged: a steady drift alone can pass the split tests, which give each '
             f'side a constant shift. The breakpoints left are kept only if they remove at least '
-            f'{P.MIN_MISFIT_REMOVED:.0%} of the misfit 1 - NCC of the pair as one segment.')
+            f'{P.MIN_MISFIT_REMOVED:.0%} of the misfit 1 - NCC of the pair as one segment. '
+            'A perfect one-segment fit has no misfit to remove and keeps no breakpoints.')
 
 
 def breaks_section(sensor='sensor', unit='frame', tests=None):
     """Break, Step. ``sensor``: what loses time at a negative step; ``unit``: what the residual is per;
     ``tests``: the details on how breakpoints are found (default: the split tests and the merge)."""
-    return section('Break, Step', f'number of breakpoints (binary segmentation of the per-{unit} residual) and the '
+    return section('Break, Step', 'number of breakpoints (NCC lag proposals with common-sample SSE split checks) and the '
                    'step at each in ms; with breakpoints, each further segment has a row of its own (↳ segment '
                    '<i>k</i>) with the step into it and its offset',
                    (tests or [split_tests_text(), merge_text()]) + [
@@ -131,7 +138,8 @@ def offset_rate_section(reference, sensor='sensor', sample=None, rate_note='', s
             'the breakpoints).',
             f'{m("<i>t<sub>j</sub></i>")}: {centre} over the segment’s frames, {weight} (where a small shift '
             f'changes the residual most): there a change of the rate leaves the best offset in place when {sensor} '
-            f'and {reference} have the same waveform.',
+            f'and {reference} have the same waveform. Derivatives and activity windows stay within valid '
+            'reference runs; invalid frames and isolated samples contribute no weight or activity.',
             'Segment midpoint: '
             f'{m("<i>c<sub>j</sub></i> = (<i>a<sub>j</sub></i> + <i>b<sub>j</sub></i> − 1) / (2<i>f</i><sub>s</sub>)")}, '
             'halfway between the segment’s first and last sample times; the offset there is '
@@ -140,14 +148,40 @@ def offset_rate_section(reference, sensor='sensor', sample=None, rate_note='', s
             'alignment file and search page stay the same.',
             f'The search takes the {coarse} first, then the {fine} over the smallest box around the coarse points '
             f'within {max(P.RATE_PLATEAU_TOL, P.ELLIPSE_FIT_DROP):g} of the segment’s best, a coarse step '
-            'beyond it.',
-            'The peak of each segment’s NCC over rate x offset is an ellipse (a quadratic fitted within '
-            f'{P.ELLIPSE_FIT_DROP:g} of the maximum): the area of its contour {P.RATE_PLATEAU_TOL:g} below its top '
+            f'beyond it. Coarse cells require at least {P.CP_MIN_COMMON_S:g} s of real pairs. Fine cells require '
+            'the same minimum sample count and use one fixed sensor '
+            'sample set valid throughout the box; the entire query interval must remain in one reference '
+            'valid run, and cubic interpolation never crosses gaps. Widening reselects samples and '
+            'recomputes the whole box. Final parameters, plateaus and ellipse use this same support. '
+            'Estimation excludes filter edges only. Display layers show deviations from their own maxima; '
+            'coarse and fine absolute NCC are not interchangeable. '
+            + (f'When the selected rate plateau has fewer than {P.RATE_REFINEMENT["min_points"]} contiguous '
+               f'grid points, rate steps are halved locally until enough points are present or another halving '
+               f'would fall below {P.RATE_REFINEMENT["min_step_ppm"]:g} ppm. All near-top rate basins plus '
+               'one previous row on either side are retained; only new midpoint rows are scored on the '
+               'original frozen samples. Earlier levels remain in the plot. rate_search records the final '
+               'step and support box; rate grid unresolved flags a plateau still undersampled at the limit '
+               'and its ellipse is withheld. The step floor may prevent the first halving; enabled=false '
+               'explicitly disables adaptation. Resolved denotes sampling density; a global range edge is '
+               'flagged independently. '
+               if P.RATE_REFINEMENT['enabled'] else 'Adaptive rate refinement is disabled. ')
+            + 'If new midpoint NCC is undefined, the last finite grid is retained on the same samples. '
+            'If sub-grid evaluation is undefined, its best evaluated rate/offset grid point is used. '
+            'rate refinement undefined and rate_search.failures record these fallbacks; their ellipse is '
+            'withheld, while the valid correction remains active. '
+            + 'Separate near-optimal basins are retained; '
+            'their plateau spans describe the selected peak locally and no single ellipse is reported.',
+            'Where one local quadratic describes the peak, its ellipse is fitted within '
+            f'{max(P.ELLIPSE_FIT_DROP, P.RATE_PLATEAU_TOL):g} of the maximum, using that same region for connectivity: the area of its contour {P.RATE_PLATEAU_TOL:g} below its top '
             '(ms x ppm, how large the peak is) and its tilt are in the alignment file and on the search page, with '
-            f'the plateaus (the rates and the offsets within {P.RATE_PLATEAU_TOL:g} of the best, min and max).',
-            f'* after an offset: a segment with less than {P.MIN_ACTIVE_S:g} s of motion (the reference changing by '
+            f'the selected peak’s local plateau spans (rates and offsets within {P.RATE_PLATEAU_TOL:g} of the best, min and max). '
+            'No ellipse is reported for disconnected regions, fewer than 10 near-top cells, or a quadratic without '
+            'a valid peak. Inactive segments have no completed fine search and no ellipse.',
+            f'* after an offset: an inactive segment. Motion must last at least {P.MIN_ACTIVE_S:g} s, checked first '
+            'on available sensor samples and again on fine common samples (the reference changing by '
             f'more than {P.MIN_EXCITATION:g} m/s² RMS over {P.CP_MIN_SHIFT_MS:g} ms); it has no rate and '
-            f'{inactive}.'])
+            f'{inactive}. Insufficient common samples or undefined NCC also leave a segment inactive; '
+            'fit_status records the reason.'])
 
 
 def ncc_section(over, details=(), before='as released'):
@@ -165,6 +199,9 @@ def margin_section():
                      f'{P.MARGIN_EXCLUDE_MS:g} ms</sub> <i>r</i>(<i>L</i>)') + ', smallest over the segments', [
         f"{m('<i>r</i>(<i>L</i>)')}: NCC of the corrected pair at whole-frame lag <i>L</i>, "
         f"{m('|<i>L</i>| ≤ ' + f'{P.MARGIN_RANGE_S:g} s')}; <i>L</i>* is the peak’s lag.",
+        'All lags use one fixed set of finite sensor samples per segment; each sample’s entire lag-query '
+        'interval must stay within one valid reference run. Cubic interpolation never crosses gaps. '
+        'Undefined when no segment has enough common samples or a defined peak and competing NCC.',
         'Small = another lag, e.g. a gait cycle off, fits almost as well.'])
 
 

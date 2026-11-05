@@ -70,7 +70,8 @@ def index_notes(n_takes, out_dir, alignment):
             'the pairs whose reference uses the joint).',
             f'Flags, per pair: <i>low NCC</i> (corrected NCC below {S.QUALITY_MIN_NCC:g}), <i>small margin</i> (NCC '
             f'margin below {S.QUALITY_MIN_MARGIN:g}), <i>rate at grid end</i> (a segment’s rate plateau reaches '
-            f'an end of its grid), <i>offset near search edge</i> (an offset within {S.QUALITY_SHIFT_EDGE_S:g} s of '
+            'an end of its grid), <i>offset at grid end</i> (the offset plateau reaches the correction grid end; '
+            f'the fit may be truncated), <i>offset near search edge</i> (an offset within {S.QUALITY_SHIFT_EDGE_S:g} s of '
             f'the breakpoint search’s ±{S.CP_MAX_SHIFT_S:g} s), <i>foot pose off</i> (the '
             f'skeleton’s foot stands more than {S.QUALITY_MAX_PITCH_DEV_DEG:g}° off its subject’s '
             'other takes: solved in another pose for much of the take, so the acc reference point, fixed to the '
@@ -145,10 +146,7 @@ ALIGNMENT_MODEL = {
     'feet_offset_difference_ms': "the left insole's d(t) minus the right's, median over the take: both feet share "
                                  "insoles.csv's Time column, but their content offsets differ by tens of ms in some "
                                  "takes, so each foot's own correction applies to it.",
-    'flags': 'per pair, what to look at before using its correction (the settings\' quality section): low NCC (the '
-             'corrected NCC below quality.min_ncc), small margin (ncc_peak_margin below quality.min_margin or none), '
-             'rate at grid end (an active segment\'s rate plateau reaches an end of its grid), offset near search '
-             'edge (an offset within quality.shift_edge_s of breakpoints.max_shift_s), foot pose off (the foot\'s '
+    'flags': alignfile.FLAGS + ' Additional pair flags: foot pose off (the foot\'s '
              'foot_sole_pitch_deg more than quality.max_foot_pitch_dev_deg off its subject\'s median: the skeleton\'s '
              'foot is solved in another pose for much of the take), no flat stance (the foot never stood flat and '
              'still for 1 s: foot_sole_pitch_deg is taken over the frames with the ball low however it moves, or '
@@ -222,8 +220,7 @@ def coverage():
                  'a Delsys Trigno sensor: fitted on its acc against the OMC at its segment; it checks the shared '
                  'trigger chain and the OMC side.') for site in S.IMU_SITES]
             + [s('imu.csv: ' + ', '.join(others) + '; emg.csv (all channels)', 'not corrected',
-                 'the same Delsys Trigno system, one clock, as ' + ', '.join(S.IMU_SITES) + ': a trial on '
-                 'Thigh-Back_Right agreed with Arm_Left to about 2 ms in the same takes, and the EMG comes from the '
+                 'the same Delsys Trigno system, one clock, as ' + ', '.join(S.IMU_SITES) + '. The EMG comes from the '
                  'same electrodes as the IMUs. So the correction of ' + ', '.join(S.IMU_SITES) + ' is the best '
                  'estimate for them (applied on each stream\'s own frames: IMU 148.148 Hz, EMG 1259.287 Hz), but '
                  'it is not verified sensor by sensor.'),

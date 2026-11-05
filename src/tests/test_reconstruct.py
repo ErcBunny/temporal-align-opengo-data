@@ -8,6 +8,7 @@ import importlib.util
 import json
 import os
 import sys
+import traceback
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -16,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'src'))
 
 import numpy as np
+import pytest
 
 spec = importlib.util.spec_from_file_location('reconstruct', ROOT / 'src' / 'reconstruct.py')
 rc = importlib.util.module_from_spec(spec)
@@ -28,19 +30,26 @@ DATA = {'hgom': 'data/public/hgom/researchdata', 'humaps': 'data/public/humaps',
         'wipperman': 'data/public/wipperman_digital_wearable_insole_ML'}
 
 
-def available(ds):
-    """(alignment file, its content, data dir) of a dataset, or None (skipped) without its outputs or data."""
+MISSING_DATASETS = set()
+
+
+def available(ds, required=True):
+    """Dataset inputs; missing required inputs skip the test, optional ones return None."""
     path, data = ROOT / 'audit_ws' / ds / f'{ds}_alignment.json', ROOT / DATA[ds]
     if not path.exists() or not data.exists():
+        MISSING_DATASETS.add(ds)
+        if required:
+            pytest.skip(f'{ds}: no alignment file or data')
         print(f'skipped {ds}: no alignment file or data')
         return None
-    return path, json.loads(path.read_text()), data
+    return path, json.loads(path.read_text(encoding='utf-8')), data
 
 
 def test_every_dataset_rebuilds():
     """One take per dataset (the first in its file) rebuilds: a time column and data in every stream it corrects."""
+    checked = 0
     for ds in DATA:
-        got = available(ds)
+        got = available(ds, required=False)
         if not got:
             continue
         path, align, data = got
@@ -48,7 +57,10 @@ def test_every_dataset_rebuilds():
         df = rc.rebuild(path, data, take)
         assert len(df) > 100 and df.shape[1] > 2, (ds, take, df.shape)
         assert np.isfinite(df.iloc[:, 1:].to_numpy(float)).mean() > 0.3, (ds, take)
+        checked += 1
         print(f'{ds} {take}: {len(df)} rows, {df.shape[1]} columns')
+    if not checked:
+        pytest.skip('no reconstruction datasets available')
 
 
 def test_hgom_readers():
@@ -115,7 +127,7 @@ def test_stream_ends():
         if not got:
             continue
         _, align, _ = got
-        worst = 0.0
+        worst, checked = 0.0, 0
         for name, t in list(align['takes'].items())[:200]:
             for pair, p in (t.get('pairs') or t.get('feet')).items():
                 if 'segments' not in p or 'stream_ends' not in p:
@@ -127,6 +139,8 @@ def test_stream_ends():
                 f0 = int(round(e.get('first_sample_released_s', 0.0) * fps))
                 f1 = int(round(e['last_sample_released_s'] * fps))
                 worst = max(worst, abs(times[f0] - e['first_sample_s']), abs(times[f1] - e['last_sample_s']))
+                checked += 1
+        assert checked, f'{ds}: no stream ends checked'
         assert worst < 1e-6, (ds, worst)
         print(f'{ds}: stream ends as reported (worst {worst:.1e} s)')
 
@@ -173,6 +187,7 @@ def test_imbalansense_tail():
         n += 1
         if n == 20:
             break
+    assert n, 'no ImbalanSense tail corrections checked'
     print(f'imbalansense: {n} tail corrections end both feet together')
 
 
@@ -325,8 +340,24 @@ def test_wipperman_reader_and_shifts():
 
 
 if __name__ == '__main__':
+    counts = dict(passed=0, skipped=0, failed=0, errors=0)
     for test in (test_opengo_missing_frames, test_hgom_readers, test_kedl_and_underpressure_readers,
                  test_stream_ends, test_prism_against_corpus,
                  test_imbalansense_tail, test_gaitvibe_reader, test_gaitvibe_tail, test_wipperman_reader_and_shifts,
                  test_every_dataset_rebuilds):
-        test()
+        try:
+            test()
+        except pytest.skip.Exception as exc:
+            counts['skipped'] += 1
+            print(f'skipped {test.__name__}: {exc}')
+        except AssertionError:
+            counts['failed'] += 1
+            traceback.print_exc()
+        except Exception:
+            counts['errors'] += 1
+            traceback.print_exc()
+        else:
+            counts['passed'] += 1
+    counts.update(collected=sum(counts.values()), missing_datasets=sorted(MISSING_DATASETS))
+    print('RECONSTRUCT_RESULT ' + json.dumps(counts))
+    raise SystemExit(bool(counts['failed'] or counts['errors']))

@@ -1,4 +1,6 @@
-"""Integer-lag multichannel NCC for candidate sides and segment refits.
+"""Legacy fixed-support integer-lag NCC for compatibility utilities.
+
+Current breakpoint estimation uses breakpoint_costs.BreakpointCosts.
 
 Candidate sides maximize NCC; their SSE is compared with the whole segment's minimum SSE.
 Undefined correlations are unavailable; an interval with none retains its search centre.
@@ -14,6 +16,8 @@ def _prefix(x):
 
 
 class NumpyNccCosts:
+    """Legacy fixed-support NumPy interval statistics; not the current split objective."""
+
     def __init__(self, ins_ch, omc_ch, lo, data):
         self.x = np.asarray(ins_ch, np.float64)
         self.y = np.asarray(omc_ch, np.float64)
@@ -83,7 +87,7 @@ class NumpyNccCosts:
 
 
 class NccBestCosts:
-    """NCC side lags with SSE gain, and NCC final coarse-lag refits."""
+    """Legacy NCC side lags with SSE gain and fixed-support coarse refits."""
 
     def __init__(self, residual, ncc_factory):
         self.residual, self.ncc_factory, self.ncc = residual, ncc_factory, None

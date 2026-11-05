@@ -54,10 +54,10 @@ Pairs
   differentiated the same way and low-passed at signals.ncc_lowpass_hz. The force is the insole's
   total force (N); the body weight is subjects.csv's (kg, weighed with the equipment).
 
-Every NCC (feet, Newton check) is taken over the whole time both systems cover, the sync window and the
+Every reported NCC (feet, Newton check) is taken over the whole time both systems cover, the sync window and the
 extrapolated parts alike, as officially aligned and corrected over the same rows / frames: the feet's
 up to breakpoints.edge_s (the filter edge) from the insole file's ends and edge_s + max_shift_s (the
-filter edge and the shifts the search reads Xsens at) from the Xsens recording's, whichever is the
+reported metric margin on Xsens) from the Xsens recording's, whichever is the
 inner at each end; the Newton check's up to edge_s from where both insoles reach.
 
 With methods.match_reference, the difference subplot and the NCCs take the insole acc vector low-passed
@@ -69,7 +69,8 @@ Breakpoints and correction
 --------------------------
 The shared ones (src/audit_core: the package docstring; settings in the config's breakpoints and correction
 sections), per foot, on the insole rows against Xsens at each row's officially mapped time (the rate a
-correction of the official map's). The scored rows: those whose mapped time lies breakpoints.max_shift_s +
+correction of the official map's). Estimation uses independent sensor/reference masks with filter edges
+only excluded. The rows scored for reported metrics: those whose mapped time lies breakpoints.max_shift_s +
 edge_s inside the Xsens recording, without edge_s at either end of the insole file, so the extrapolated parts
 count too. The rows the official parser filled count as data; the frames the repaired time axis puts back do
 not, here and in every fit and metric (NCC, RMS, NCC margin). The breakpoints the search finds are candidates:
@@ -94,7 +95,7 @@ Figure (top to bottom)
    corrected each insole sample against Xsens at its corrected time; 0 where the zero lag is the
    best, the y range follows the curves
 5. Correction search (a page of its own, <take>_search.html): a wide row per segment of each foot,
-   its NCC minus its maximum over the rate x offset grid with contours, the correction and its rate
+   each layer’s NCC minus its own maximum over the rate x offset grid with contours, the correction and its rate
 
 On every time subplot: the sync.csv start and stop (solid lines) and, shaded, the extrapolated parts
 outside them. Above each foot's subplot a line on its correction (per segment the offset at its
@@ -112,4 +113,21 @@ margin, RMS before / after / drop; per Newton reference the NCC before / after /
 starting point. Each column header has a histogram of the column. The alignment file
 (underpressure_alignment.json) has all it takes to build the corrected data (ALIGNMENT_MODEL) and per
 take and foot the correction with its plateaus and the metrics.
+
+Breakpoint search omits filter edges only. Sensor and reference masks are independent;
+NCC nominates whole and side lags on real pairs. Each cut freezes its whole/split common
+sensor samples, then compares split SSE with the best constant-lag SSE covering that
+entire set. Both sides need breakpoints.min_common_s of real pairs and common samples.
+Reference queries may cross the numeric sensor-side boundary. Fine correction freezes one real sample set per box, recomputing the whole box when
+widened and rejecting query intervals crossing reference gaps. Reported metrics and
+post-fit merge/misfit retain their definitions; see audit_core's method docstring.
+
+Adaptive rate refinement uses audit_core.fitting on the original frozen fine samples: sparse
+selected plateaus halve their local rate spacing, retaining all near-top basins and reusing
+existing rows. correction.rate_refinement controls the point target and step floor; rate_search
+records the actual step and stopping reason; unresolved plateaus are flagged and have no ellipse.
+Undefined midpoint/sub-grid evaluations retain a finite grid correction on the same samples,
+record rate_search.failures and the rate refinement undefined flag, and withhold the ellipse.
+Resolved describes sampling density; global range boundaries are checked separately.
+The step floor may prevent the first halving; enabled=false explicitly disables adaptation.
 """

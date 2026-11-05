@@ -48,14 +48,18 @@ def walkway_fit(sensor, ref, passes, max_shift_s):
     if len(fr) < S.WX_MIN_COVER_S * FPS:
         return None
     s0 = int(np.nanargmax(lag_nccs(sen[fr], lambda s: rf[fr - s[:, None]], np.arange(-R, R + 1)))) - R
-    corr = fitting.correct(sen, rf, [], [s0 * 1000 / FPS], FPS, rates=S.WX_RATES_PPM, use=use)
+    corr = fitting.correct(sen, rf, [], [s0 * 1000 / FPS], FPS, rates=S.WX_RATES_PPM,
+                           use=passes, ref_use=np.isfinite(ref).all(axis=1))
     tau = fitting.corrected_times(len(sen), FPS, corr)
-    rf_at = sigproc.at_times(rf, tau, FPS)
+    rf_at = sigproc.at_times(rf, tau, FPS, ref_use=np.isfinite(ref).all(axis=1))
     ok = use & np.isfinite(rf_at).all(axis=1)
     corr.update(ncc=(sigproc.ncc0(sen[use], rf[use]), sigproc.ncc0(sen[ok], rf_at[ok])),
                 rms=(sigproc.rms(sen[use], rf[use]), sigproc.rms(sen[ok], rf_at[ok])),
-                margin=fitting.peak_margin(sen, rf, corr, FPS, use=use), sen=sen, ref=rf, use=use,
+                margin=fitting.peak_margin(sen, rf, corr, FPS, use=use,
+                                           ref_use=np.isfinite(ref).all(axis=1)), sen=sen, ref=rf, use=use,
                 max_shift_s=max_shift_s)
+    corr['flags'] = [f for f in fitting.quality_flags(corr)
+                     if f in ('rate at grid end', 'offset at grid end', 'rate grid unresolved', 'rate refinement undefined')]
     return corr
 
 
@@ -92,13 +96,13 @@ def walkway_lags(fit, frames):
     return out
 
 
-def fit_foot(ins, ref, breakpoints, shifts, use0, base, xsens_ok):
+def fit_foot(ins, ref, breakpoints, shifts, sensor_data, base, xsens_ok):
     """One foot's correction (fitting.correct()) for these breakpoints and search shifts, the corrected NCC, the
     corrected times, the reference at them and the frames counted as corrected (``base``: scored insole data,
     where the Xsens is error-free at the corrected time)."""
-    corr = fitting.correct(ins, ref, breakpoints, shifts, FPS, use=use0)
+    corr = fitting.correct(ins, ref, breakpoints, shifts, FPS, use=sensor_data, ref_use=xsens_ok)
     tau = fitting.corrected_times(len(ins), FPS, corr)
-    ref_at = sigproc.at_times(ref, tau, FPS)
+    ref_at = sigproc.at_times(ref, tau, FPS, ref_use=xsens_ok)
     use = base & np.isfinite(ref_at).all(axis=1) & sigproc.valid_at(xsens_ok, tau, FPS)
     return corr, sigproc.ncc0(ins[use], ref_at[use]), tau, ref_at, use
 
@@ -121,19 +125,20 @@ def audit(data):
         s = sig[foot]
         ins, ref = s['fit'], s['fit_ref']
         use0 = scored & s['data'] & s['xsens_ok']
-        tests, breakpoints, shifts = fitting.find_breakpoints(ins, ref, FPS, use=use0)
-        fit = lambda b, d: fit_foot(ins, ref, b, d, use0, scored & s['data'], s['xsens_ok'])
+        tests, breakpoints, shifts = fitting.find_breakpoints(
+            ins, ref, FPS, use=s['data'], ref_use=s['xsens_ok'])
+        fit = lambda b, d: fit_foot(ins, ref, b, d, s['data'], scored & s['data'], s['xsens_ok'])
         breakpoints, shifts, best = fitting.merge_drift(tests, breakpoints, shifts, fit)
         breakpoints, shifts, (corr, _, tau, ref_at, use), _ = fitting.misfit_check(tests, breakpoints, shifts, best,
                                                                                  fit)
         res[foot] = dict(corr, tests=tests, breakpoints=breakpoints, tau=tau, ref_at=ref_at,
                          ncc=(sigproc.ncc0(ins[use0], ref[use0]), sigproc.ncc0(ins[use], ref_at[use])),
                          rms=(sigproc.rms(ins[use0], ref[use0]), sigproc.rms(ins[use], ref_at[use])),
-                         margin=fitting.peak_margin(ins, ref, corr, FPS, use=use0),
+                         margin=fitting.peak_margin(ins, ref, corr, FPS, use=use0, ref_use=s['xsens_ok']),
                          ncc_channels=sigproc.channel_nccs(
                              {c: sigproc.bridge_gaps(s[f'{c}_lp']) for c in sigproc.FOOT_CHANNEL_NAMES},
                              {c: sigproc.bridge_gaps(s[f'x{c}_lp']) for c in sigproc.FOOT_CHANNEL_NAMES},
-                             tau, FPS, use0, use),
+                             tau, FPS, use0, use, ref_use=s['xsens_ok']),
                          check=fitting.residual_breakpoints(ins, ref_at, use, FPS, lambda v: np.interp(v, t, tau)))
     force = {}
     for foot in FEET:
@@ -199,6 +204,9 @@ def take_flags(data, res):
         c = res['checks'][key]
         if c and c['ncc'][0] >= S.QUALITY_WALKWAY_MIN_NCC and c['ncc'][1] < c['ncc'][0] - S.QUALITY_WALKWAY_DROP:
             flags.append(f'{label} disagrees ({c["ncc"][0]:.2f} → {c["ncc"][1]:.2f})')
+    wx = res['checks'].get('walkway_xsens')
+    if wx and wx['xsens']:
+        flags.extend(f'walkway on Xsens: {f}' for f in wx['xsens']['flags'])
     splices = data['continuity']['splices']
     if splices:
         flags.append(f'Xsens spliced at {", ".join(f"{i / FPS:.2f}" for i in splices[:5])} s'
@@ -208,7 +216,8 @@ def take_flags(data, res):
 
 # Quality flags are advisory: they do not withhold a correction. They mean another lag (a stride off) fits
 # almost as well, the fit runs into its grid, or it does not fit at all.
-QUALITY_FLAGS = ('low NCC', 'small margin', 'rate at grid end', 'offset near search edge')
+QUALITY_FLAGS = ('low NCC', 'small margin', 'rate at grid end', 'offset at grid end', 'offset near search edge',
+                 'rate grid unresolved', 'rate refinement undefined')
 
 
 def common_mode(res):

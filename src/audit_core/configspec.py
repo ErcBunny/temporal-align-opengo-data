@@ -145,6 +145,7 @@ BREAKPOINTS = {
     'min_search_s': ('MIN_SEARCH_S', float),
     'min_shift_ms': ('CP_MIN_SHIFT_MS', float),
     'min_gain': ('CP_MIN_GAIN', float),
+    'min_common_s': ('CP_MIN_COMMON_S', float),
     'min_split_s': ('CP_MIN_SPLIT_S', float),
     'min_side_ncc': ('CP_MIN_SIDE_NCC', float),
     'merge_max_step_ms': ('MERGE_MAX_STEP_MS', float),
@@ -156,6 +157,8 @@ CORRECTION = {
     'rate_ppm': ('CORR_RATES_PPM', 'grid'),
     'offset_ms': ('CORR_OFFSETS_MS', 'grid'),
     'rate_plateau_tolerance': ('RATE_PLATEAU_TOL', float),
+    # The floor limits the next halving, even the first; enabled is the explicit on/off switch.
+    'rate_refinement': ('RATE_REFINEMENT', mapping(enabled=bool, min_points=int, min_step_ppm=float)),
     'ellipse_fit_drop': ('ELLIPSE_FIT_DROP', float),
     'reference_upsample': ('REFERENCE_UPSAMPLE', int),
     'peak_tie_tolerance': ('PEAK_TIE_TOL', float),
@@ -236,4 +239,11 @@ def load(path, settings_spec, run_spec):
         raise SystemExit(f'config: display.search_contours takes at most {len(CONTOUR_COLORS) - 1} levels')
     if 'QUALITY_SHIFT_EDGE_S' in settings and not 0 <= settings['QUALITY_SHIFT_EDGE_S'] < settings['CP_MAX_SHIFT_S']:
         raise SystemExit('config: quality.shift_edge_s must be within [0, breakpoints.max_shift_s)')
+    if 'CP_MIN_COMMON_S' in settings and (not np.isfinite(settings['CP_MIN_COMMON_S'])
+                                         or settings['CP_MIN_COMMON_S'] <= 0):
+        raise SystemExit('config: breakpoints.min_common_s must be finite and positive')
+    if 'RATE_REFINEMENT' in settings:
+        refine = settings['RATE_REFINEMENT']
+        if refine['min_points'] < 3 or not np.isfinite(refine['min_step_ppm']) or refine['min_step_ppm'] <= 0:
+            raise SystemExit('config: correction.rate_refinement needs min_points >= 3 and finite min_step_ppm > 0')
     return run, settings

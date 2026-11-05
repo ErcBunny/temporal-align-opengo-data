@@ -520,6 +520,9 @@ def insole_summary(r):
                 offset_spans=[None if p is None else (p[0] - 1000 * r['lag'], p[1] - 1000 * r['lag'], p[2])
                               for p in r['offset_spans']],
                 rate_spans=list(r['rate_spans']), rate_widths=list(r['rate_widths']), ellipses=list(r['ellipses']),
+                fit_status=list(r['fit_status']), fine_samples=list(r['fine_samples']),
+                rate_search=[dict(s, **({'support_offsets_ms': [v - 1000 * r['lag'] for v in s['support_offsets_ms']]}
+                                       if 'support_offsets_ms' in s else {})) for s in r['rate_search']],
                 n_frames=len(r['tau']))
 
 

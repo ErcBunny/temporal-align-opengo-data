@@ -108,12 +108,14 @@ def foot_channels(display, aligned, ref):
             np.column_stack([z(ref[c], ref[c]) for c in P.FOOT_CHANNELS]))
 
 
-def channel_nccs(aligned, ref, tau, fps, use0, use):
+def channel_nccs(aligned, ref, tau, fps, use0, use, ref_use=None):
     """Per foot channel in FOOT_CHANNEL_NAMES (fitted or not) its own NCC as released / corrected:
-    ``aligned`` (the sensor as used for alignment) and ``ref`` (the reference on the sensor's frames, no
-    NaN) map the names to 1-D series; ``tau`` the corrected times, ``use0`` / ``use`` the frames counted
-    as released / corrected."""
-    return {c: (ncc0(aligned[c][use0], ref[c][use0]), ncc0(aligned[c][use], at_times(ref[c], tau, fps)[use]))
+    ``aligned`` (the sensor as used for alignment) and ``ref`` (the reference on the sensor's frames)
+    map the names to 1-D series; gaps stay unsupported. ``tau`` the corrected times,
+    ``use0`` / ``use`` the frames counted as released / corrected; ``ref_use``
+    independently marks valid reference frames before interpolation."""
+    return {c: (ncc0(aligned[c][use0], ref[c][use0]),
+                ncc0(aligned[c][use], at_times(ref[c], tau, fps, ref_use=ref_use)[use]))
             for c in FOOT_CHANNEL_NAMES}
 
 
@@ -124,9 +126,15 @@ def interp(x, xp, fp):
     return np.column_stack([np.interp(x, xp, fp[:, k]) for k in range(fp.shape[1])])
 
 
+def breakpoint_scored(n, fps):
+    """Sensor frames available to estimation in both stages: filter edges only, no lag pre-crop."""
+    edge = int(round(P.EDGE_S * fps))
+    return slice(edge, max(edge, n - edge))
+
+
 def scored(n, fps):
-    """The frames the breakpoint search, NCC and residual are taken over: the take without
-    CP_MAX_SHIFT_S + EDGE_S at either end (shifted and filter edges)."""
+    """Default reporting window for NCC and residual: the take without
+    CP_MAX_SHIFT_S + EDGE_S at either end. Estimation uses breakpoint_scored() instead."""
     margin = int(round((P.CP_MAX_SHIFT_S + P.EDGE_S) * fps))
     return slice(margin, n - margin)
 
@@ -148,25 +156,78 @@ def rms(a, b):
     return float(np.sqrt((d ** 2).sum(axis=1).mean()))
 
 
-def at_times(x, tau, fps):
+def at_times(x, tau, fps, ref_use=None):
     """x (1-D or (n, channels), on the frame grid) at the times tau (s) by a cubic spline through its
-    frames; NaN beyond the recording. For the smooth references only (resampling a sensor's sharp samples
-    would change them). Linear interpolation would low-pass by an amount that changes with the fraction
+    valid continuous runs; NaN in gaps and beyond the recording. ``ref_use`` independently
+    marks valid reference frames, including finite placeholders used for filtering.
+    For the smooth references only (resampling a sensor's sharp samples would change them).
+    Linear interpolation would low-pass by an amount that changes with the fraction
     of a frame, which makes NCC and residual kink at sub-frame times."""
-    t = np.arange(len(x)) / fps
-    inside = (tau >= t[0]) & (tau <= t[-1])
     out = np.full((len(tau),) + x.shape[1:], np.nan)
-    out[inside] = CubicSpline(t, x, axis=0)(tau[inside])
+    if not len(x):
+        return out
+    valid = np.isfinite(x.reshape(len(x), -1)).all(axis=1)
+    if ref_use is not None:
+        valid &= ref_use
+    for a, count in runs(valid):
+        if count == 1:
+            out[tau == a / fps] = x[a]
+            continue
+        t = np.arange(a, a + count) / fps
+        inside = (tau >= t[0]) & (tau <= t[-1])
+        if inside.any():
+            out[inside] = CubicSpline(t, x[a:a + count], axis=0)(tau[inside])
     return out
 
 
 def dense_reference(x, fps):
     """x (1-D or (n, channels), on the frame grid) on a grid REFERENCE_UPSAMPLE times finer, by a cubic
-    spline through its frames, and that grid's times (s): the correction search reads it by linear
-    interpolation, which is then as good as the spline (see at_times())."""
+    spline through its frames, and that grid's times (s). This global helper assumes valid frames;
+    correction estimation uses supported_reference() to keep interpolation within valid runs."""
     t = np.arange(len(x)) / fps
     fine = np.arange((len(x) - 1) * P.REFERENCE_UPSAMPLE + 1) / (fps * P.REFERENCE_UPSAMPLE)
     return fine, CubicSpline(t, x, axis=0)(fine)
+
+
+def supported_reference(x, fps, valid):
+    """Dense cubic reference within each valid run; never interpolate through a gap.
+
+    Values outside these runs are placeholders and must not be scored. A cubic
+    uses only measurements from its own run, including at the run's endpoints.
+    """
+    u = P.REFERENCE_UPSAMPLE
+    dense = np.zeros(((len(x) - 1) * u + 1,) + x.shape[1:])
+    for a, count in runs(valid):
+        stop = a + count
+        if count == 1:
+            dense[a * u] = x[a]
+        else:
+            times = np.arange(a, stop) / fps
+            fine = np.arange(a * u, (stop - 1) * u + 1) / (fps * u)
+            dense[a * u:(stop - 1) * u + 1] = CubicSpline(times, x[a:stop], axis=0)(fine)
+    return dense
+
+
+def common_reference_support(times, tc, rates, offsets, valid, fps):
+    """Sensor samples valid throughout a rectangular offset/rate box.
+
+    The affine query's extrema are at the four corners. Its ENTIRE interval
+    must lie in a single valid reference run: valid corners alone miss holes.
+    Times and offsets are seconds and milliseconds, rates ppm, as in warp().
+    """
+    corners = np.array([times - off / 1000 - rate * 1e-6 * (times - tc)
+                        for rate in (rates[0], rates[-1])
+                        for off in (offsets[0], offsets[-1])])
+    lo, hi = corners.min(axis=0), corners.max(axis=0)
+    starts = np.flatnonzero(valid & ~np.r_[False, valid[:-1]]) / fps
+    ends = np.flatnonzero(valid & ~np.r_[valid[1:], False]) / fps
+    if not len(starts):
+        return np.zeros(len(times), bool)
+    run = np.searchsorted(starts, lo, side='right') - 1
+    # Conservative float64 roundoff guard: no gap placeholder can enter at a
+    # boundary because of a different evaluation order in an accelerator.
+    guard = 32 * np.finfo(float).eps * (np.maximum(abs(times), abs(tc)) + np.maximum(abs(lo), abs(hi)) + 1)
+    return (run >= 0) & (lo > starts[np.maximum(run, 0)] + guard) & (hi < ends[np.maximum(run, 0)] - guard)
 
 
 def bridge_gaps(x):

@@ -169,6 +169,7 @@ def build_panels(sig, met, cor):
         return dict(segs=c['segs'], fps=fi, midpoints=sg['midpoints'], cut_times=c['cut_times'],
                     breakpoints=sg['breakpoints'], offsets=c['offsets'],
                     centres=c['centres'], active=c['active'], rates=c['rates'], rate_widths=c['rate_widths'],
+                    fit_status=c['fit_status'], fine_samples=c['fine_samples'], rate_search=c['rate_search'],
                     rate_spans=c['rate_spans'], offset_spans=c['offset_spans'], ellipses=c['ellipses'],
                     ncc=(sg['ncc']['official'], sg['ncc_corr']), rms=sg['rms'],
                     margin=sg['margin'], official_rate=s['rate_ppm'],

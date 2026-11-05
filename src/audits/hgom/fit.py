@@ -613,22 +613,26 @@ def insole_master_fit(ins, phy, sync, master_start):
     scored = np.zeros(n, bool)
     scored[sigproc.scored(n, INSOLE_FPS)] = True
     use0 = scored & keep & valid_at(Tr)
+    # Physilog filter edges belong to its own recording, mapped by the sync
+    # slope to the master clock, rather than to the insole's numeric ends.
+    ref_use = valid_at(Tr) & (Tr >= pt[0] + b * S.EDGE_S) & (Tr <= pt[-1] - b * S.EDGE_S)
     t = np.arange(n) / INSOLE_FPS
 
     def fit(breakpoints, shifts):
-        corr = fitting.correct(ins_ch, ref, breakpoints, shifts, INSOLE_FPS, use=use0)
+        corr = fitting.correct(ins_ch, ref, breakpoints, shifts, INSOLE_FPS, use=keep, ref_use=ref_use)
         tau = fitting.corrected_times(n, INSOLE_FPS, corr)
-        ref_at = sigproc.at_times(ref, tau, INSOLE_FPS)
+        ref_at = sigproc.at_times(ref, tau, INSOLE_FPS, ref_use=ref_use)
         use = use0 & np.isfinite(ref_at).all(axis=1) & valid_at(T0 + tau + lag)
         return corr, sigproc.ncc0(ins_ch[use], ref_at[use]), tau, ref_at, use
 
-    tests, breakpoints, shifts = fitting.find_breakpoints(ins_ch, ref, INSOLE_FPS, use=use0)
+    tests, breakpoints, shifts = fitting.find_breakpoints(
+        ins_ch, ref, INSOLE_FPS, use=keep, ref_use=ref_use)
     breakpoints, shifts, best = fitting.merge_drift(tests, breakpoints, shifts, fit)
     breakpoints, shifts, (corr, ncc, tau, ref_at, use), _ = fitting.misfit_check(tests, breakpoints, shifts, best, fit)
     return dict(corr, tests=tests, breakpoints=breakpoints, tau=tau,
                 ncc=(sigproc.ncc0(ins_ch[use0], ref[use0]), ncc),
                 rms=(sigproc.rms(ins_ch[use0], ref[use0]), sigproc.rms(ins_ch[use], ref_at[use])),
-                margin=fitting.peak_margin(ins_ch, ref, corr, INSOLE_FPS, use=use0),
+                margin=fitting.peak_margin(ins_ch, ref, corr, INSOLE_FPS, use=use0, ref_use=ref_use),
                 check=fitting.residual_breakpoints(ins_ch, ref_at, use, INSOLE_FPS, lambda v: np.interp(v, t, tau)),
                 T0=float(T0), lag=lag, coarse_ncc=coarse_ncc, coarse_margin=coarse_margin, coarse_curve=(lags, lc),
                 offsets_abs_ms=[d - 1000 * lag for d in corr['offsets']],

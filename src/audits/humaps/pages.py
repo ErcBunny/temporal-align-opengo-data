@@ -161,7 +161,7 @@ def build_panels(data):
     ends = {name: dict(first_s=float(res[name]['tau'][0]), last_s=float(res[name]['tau'][-1]),
                        last_released_s=float(sig[f'{name}_t'][-1])) for name in fitting.pairs()}
     keys = ('segs', 'cut_times', 'breakpoints', 'offsets', 'centres', 'rates', 'rate_widths', 'rate_spans',
-            'offset_spans', 'ellipses', 'ncc', 'rms', 'margin', 'active', 'flags', 'ncc_channels', 'ball_ncc')
+            'offset_spans', 'ellipses', 'fit_status', 'fine_samples', 'rate_search', 'ncc', 'rms', 'margin', 'active', 'flags', 'ncc_channels', 'ball_ncc')
     summary = ({name: {key: res[name][key] for key in keys if key in res[name]}
                 | {'ends': ends[name], 'fps': sensor_fps(data, name)}
                 for name in fitting.pairs()}

@@ -3,53 +3,46 @@ Breakpoints and Correction sections of the package docstring."""
 
 import numpy as np
 
-from . import accel
+from . import accel, sigproc
 from . import params as P
-from .sigproc import FEET, bridge_gaps, dense_reference, interp, ncc0, scored
+from .sigproc import FEET, bridge_gaps, interp, ncc0, scored
 
 
-def find_breakpoints(ins, omc, fps, sl=None, use=None):
-    """Breakpoints of one pair (``ins`` matched() vs ``omc``, both (n, channels)) by
-    binary_segmentation() of the per-frame squared residual summed over the channels, over the
-    scored frames ``sl`` (default scored()) that are data (``use``, bool per frame; default all: the
-    others add nothing). Candidate sides maximize NCC; their SSE is compared with the minimum
-    whole-segment SSE. After candidate selection, segment shifts are refitted by integer-lag NCC.
-    Returns its (tests, breakpoints, segment shifts); no tests or breakpoints and
-    a shift of 0 if less than MIN_SEARCH_S is left."""
-    n = len(omc)
-    sl = scored(n, fps) if sl is None else sl
+def breakpoint_costs(ins, omc, fps, sl=None, use=None, ref_use=None):
+    """Real-pair lag proposals and common-sample split checks; fine correction freezes its own real-pair support."""
+    sl = sigproc.breakpoint_scored(len(ins), fps) if sl is None else sl
+    valid = np.isfinite(omc).all(axis=1)
+    edge = sigproc.breakpoint_scored(len(omc), fps)
+    valid[:edge.start] = False
+    valid[edge.stop:] = False
+    if ref_use is not None:
+        valid &= ref_use
+    x, y = (np.ascontiguousarray(v.T) for v in (ins[sl], omc))
+    return accel.breakpoint_costs(x, y, sl.start, None if use is None else use[sl], valid,
+                                 max(2, int(np.ceil(P.CP_MIN_COMMON_S * fps))))
+
+
+def find_breakpoints(ins, omc, fps, sl=None, use=None, ref_use=None):
+    """NCC lag proposals on real pairs, accepted by common-sample SSE gain.
+
+    Search samples omit filter edges only; sensor and reference masks are
+    independent. Reference queries may cross a sensor-side boundary. Each split
+    freezes the pairs valid for its NCC-nominated whole and piecewise models,
+    then refits the SSE null only among lags covering that entire sample set.
+    The side-NCC checks use the same common samples. Correction freezes support in each fine box;
+    metrics use their separately documented reporting windows.
+    """
+    sl = sigproc.breakpoint_scored(len(ins), fps) if sl is None else sl
     lo, hi = sl.start, sl.stop
     if hi - lo < P.MIN_SEARCH_S * fps:
         return [], [], [0.0]
-    frames = np.arange(lo, hi)
-    data = np.ones(hi - lo, bool) if use is None else use[lo:hi]
-    ins_ch, omc_ch = (np.ascontiguousarray(x.T) for x in (ins[lo:hi], omc))       # channel-major
-    if accel.device() == 'cuda':
-        costs = accel.residual_costs(ins_ch, omc_ch, lo, None if use is None else data)
-    else:
-        cum = {}
-
-        def cumulative(s):
-            """The shifts are whole frames: OMC at frame - s, clamped to the ends like np.interp."""
-            if s not in cum:
-                idx = np.clip(frames - s, 0, n - 1)
-                r = sum((ins_ch[c] - omc_ch[c, idx]) ** 2 for c in range(len(ins_ch)))
-                cum[s] = np.concatenate([[0], np.cumsum(r if use is None else r * data)])
-            return cum[s]
-        costs = CumulativeCosts(cumulative)
-
-    def side_ncc(a, b, s):
-        """NCC of the frames [a, b) (counted from lo) at a shift of s frames."""
-        keep = data[a:b]
-        return ncc0(ins[lo + a:lo + b][keep], omc[np.clip(frames[a:b] - s, 0, n - 1)][keep])
-
-    from .ncc_costs import NccBestCosts
-    costs = NccBestCosts(costs, lambda: coarse_ncc_costs(ins, omc, fps, sl=sl, use=use))
-    return binary_segmentation(costs, side_ncc, hi - lo, (lo + np.arange(hi - lo + 1)) / fps, fps)
+    costs = breakpoint_costs(ins, omc, fps, sl, use, ref_use)
+    return binary_segmentation(costs, costs.side_ncc, hi - lo,
+                               (lo + np.arange(hi - lo + 1)) / fps, fps)
 
 
 def coarse_ncc_costs(ins, omc, fps, sl=None, use=None):
-    """NCC of integer lags on scored samples, for candidate sides and coarse-lag refits."""
+    """Legacy fixed-support integer-lag NCC utility; current breakpoint search uses breakpoint_costs()."""
     from .ncc_costs import NumpyNccCosts
     sl = scored(len(omc), fps) if sl is None else sl
     x, y = (np.ascontiguousarray(v.T) for v in (ins[sl], omc))
@@ -58,15 +51,17 @@ def coarse_ncc_costs(ins, omc, fps, sl=None, use=None):
             else NumpyNccCosts(x, y, sl.start, data))
 
 
-def best_constant_shift(ins, omc, fps, sl=None, use=None):
-    """The whole-frame lag maximizing NCC, without any breakpoint search."""
-    sl = scored(len(omc), fps) if sl is None else sl
-    return coarse_ncc_costs(ins, omc, fps, sl=sl, use=use).best(
-        0, int(round(P.CP_MAX_SHIFT_S * fps)), 0, sl.stop-sl.start) * 1000 / fps
+def best_constant_shift(ins, omc, fps, sl=None, use=None, ref_use=None):
+    """Whole-frame NCC lag on real pairs, with the breakpoint search's minimum overlap."""
+    sl = sigproc.breakpoint_scored(len(ins), fps) if sl is None else sl
+    return breakpoint_costs(ins, omc, fps, sl, use, ref_use).best(
+        0, int(round(P.CP_MAX_SHIFT_S * fps)), 0, sl.stop - sl.start) * 1000 / fps
 
 
 class CumulativeCosts:
-    """The breakpoint search's costs (binary_segmentation()) from ``cumulative(s)``, the cumulative per-frame
+    """Legacy residual-only adapter for binary_segmentation(), used by compatibility tests.
+
+    Built from ``cumulative(s)``, the cumulative per-frame
     squared residual (L + 1 values) at a shift of s frames; accel.residual_costs() is the same on the GPU."""
 
     def __init__(self, cumulative):
@@ -92,13 +87,13 @@ class CumulativeCosts:
 
 
 def binary_segmentation(costs, side_ncc, L, t, fps):
-    """Any number of breakpoints; ``costs`` supplies split gains and final lags (NccBestCosts)
+    """Any number of breakpoints; ``costs`` supplies common-sample split gains and final lags (BreakpointCosts)
     over the L frames (at times ``t``, L + 1 values),
-    ``side_ncc(a, b, s)`` the NCC of [a, b) at shift s.
+    ``side_ncc(a, b, s)`` the selected side NCC on its common evaluation samples.
 
     In a segment, each candidate side selects its NCC-maximizing shift. The split k with the largest
-    SSE drop is a breakpoint when it removes >= CP_MIN_GAIN of the minimum whole-segment SSE over
-    constant shifts, the shift jumps by >=
+    common-sample SSE drop is a breakpoint when it removes >= CP_MIN_GAIN of the
+    minimum constant-lag SSE on that same frozen sample set, the shift jumps by >=
     CP_MIN_SHIFT_MS, both sides are >= CP_MIN_SPLIT_S long and both reach an NCC >= CP_MIN_SIDE_NCC at
     their best shift (a smaller residual alone can also be a waveform the shift does not explain); then
     both sides are searched again.
@@ -155,7 +150,9 @@ def parabolic_step(v, i):
     if i == 0 or i == len(v) - 1:
         return 0.0
     curv = v[i - 1] - 2 * v[i] + v[i + 1]
-    return 0.5 * (v[i - 1] - v[i + 1]) / curv if curv < 0 else 0.0
+    # At an edge of a nearly tied top this need not be a local maximum;
+    # tiny negative curvature otherwise permits an unbounded extrapolation.
+    return float(np.clip(0.5 * (v[i - 1] - v[i + 1]) / curv, -0.5, 0.5)) if curv < 0 else 0.0
 
 
 def peak_position(v):
@@ -206,6 +203,8 @@ def excitation(omc, fps):
     small nothing moves, and no shift can be told from another."""
     lag = max(1, int(round(P.CP_MIN_SHIFT_MS * fps / 1000)))
     e = np.zeros(len(omc))
+    if len(omc) <= lag:
+        return e
     e[lag // 2:lag // 2 + len(omc) - lag] = ((omc[lag:] - omc[:-lag]) ** 2).sum(axis=1)
     c = np.concatenate([[0], np.cumsum(e)])
     half = int(round(P.ACTIVITY_WINDOW_S * fps / 2))
@@ -214,170 +213,274 @@ def excitation(omc, fps):
     return np.sqrt((c[b] - c[a]) / (b - a))
 
 
-def correct(ins, omc, breakpoints, shifts, fps, sl=None, rates=None, use=None):
-    """One pair (``ins`` matched() vs ``omc``, both (n, channels)): per segment between the breakpoints
-    an offset, refined around the segment's breakpoint-search shift (``shifts``, ms), and a clock rate,
-    maximizing the segment's NCC on the ``rates`` (a Grid, default CORR_RATES_PPM) x CORR_OFFSETS_MS grid;
-    the rate and then, at that rate, the offset are taken at peak_position(): refined by a parabola, at
-    the middle of a top still flat after that. Each segment is fitted on its own: a breakpoint can hide
-    a small step or come with a change of the rate, so a rate shared by the segments need not fit them
-    (a short segment's rate is poorly determined: its plateau says how poorly). The reference is read at
-    the candidates' sub-frame times on dense_reference() (linear interpolation between its frames would
-    low-pass by an amount that changes with the fraction of a frame, making the NCC kink there and
-    favouring rate 0 and whole-frame offsets), and the NCC is renormalized at every candidate (the cells of each
-    round of the search in one batch, accel.cell_nccs(): on the GPU where one is available). A segment
-    with less than MIN_ACTIVE_S of excitation() above MIN_EXCITATION is inactive: it has no rate (NaN;
-    corrected_times() holds its offset) and keeps its breakpoint-search shift.
+def reference_motion(omc, fps, valid):
+    """Derivative-squared weights and excitation within each valid reference run.
 
-    Each offset holds at its segment's centre: d(t) = offset + rate * (t - tc), tc the mean time of the
-    segment's frames weighted by w(t) = sum over channels of (d omc / dt)^2, how much a small shift
-    changes the residual there: where a change of the rate leaves the best offset in place if sensor and
-    reference have the same waveform (where they do not, the peak is a little tilted). The rates and the
-    offsets are searched coarse to fine (every coarse step of their grids, then every fine step over the
-    smallest box around the coarse cells near the segment's best).
+    No difference or activity window crosses an invalid frame. A singleton has
+    no measured change; invalid frames and singletons carry zero weight/activity.
+    """
+    weights, activity = np.zeros(len(omc)), np.zeros(len(omc))
+    for a, count in sigproc.runs(valid):
+        if count < 2:
+            continue
+        stop = a + count
+        values = omc[a:stop]
+        weights[a:stop] = ((np.gradient(values, axis=0) * fps) ** 2).sum(axis=1)
+        activity[a:stop] = excitation(values, fps)
+    return weights, activity
 
-    Each segment's peak is reported as its plateaus (by plateau_span()): the rates whose best NCC is within
-    RATE_PLATEAU_TOL of the best, and the offsets whose best NCC over the rates is (so with the rate's
-    uncertainty in it, as far as the peak is tilted); and as an ellipse (peak_ellipse(): area and tilt).
-    ``sl``: the scored frames (default scored()); ``use``: which frames are data (bool per frame; default
-    all), the others left out of everything.
 
-    Returns the segments (frames) and the times of the cuts between them (s), per segment its offset (ms),
-    rate (ppm; NaN for an inactive one), centre (s; for warp()), whether it is active, its rate's plateau
-    (rate_spans: lowest, highest ppm, whether it reaches an end of the grid) and width (rate_widths, ppm;
-    inf for an inactive one), its offsets' plateau (offset_spans, ms) and its peak ellipse (ellipses; the
-    spans and ellipse None for an inactive segment), and the search, per segment: its coarse grid and fine
-    box (coarse, fine: rates, offsets in ms around the search shift, and the NCC on them, rates x offsets;
-    the coarse grid also for an inactive segment, no fine box for it) and its fine offset window
-    (offset_windows: lowest, highest ms; None for an inactive segment); and the coarse steps (rate,
-    offset)."""
+def refine_rate_grid(rr, oo, fg, score):
+    """Resolve a narrow selected rate plateau on the original frozen fine support.
+
+    Keep the bounding interval of ALL near-top rate proposals, with one existing
+    rate row beyond either end, and halve its spacing. Reuse the existing rows
+    and score only new midpoints. Endpoints outside the near-top set remain
+    outside it as the maximum rises; the retained near-top basins cannot run
+    into an artificial interior boundary. Earlier levels remain in the plot.
+    This refines nominated basins, not a guarantee against unsampled peaks.
+    ``score(rates)`` must use the original fixed samples and every offset in oo.
+    Undefined midpoint scores retain the last finite grid and record a failure;
+    they never invalidate a segment whose frozen-support grid was already valid.
+    """
+    options = P.RATE_REFINEMENT
+    initial = float(rr[1] - rr[0])
+    levels, failures = [], []
+    while True:
+        profile = fg.max(axis=1)
+        i = int(np.argmax(profile))
+        near = profile >= profile[i] - P.RATE_PLATEAU_TOL
+        a, b = i, i
+        while a > 0 and near[a - 1]:
+            a -= 1
+        while b + 1 < len(rr) and near[b + 1]:
+            b += 1
+        points = b - a + 1
+        step = float(rr[1] - rr[0])
+        if not options['enabled']:
+            status = 'disabled'
+        elif points >= options['min_points']:
+            status = 'resolved'
+        elif step / 2 < options['min_step_ppm']:
+            status = 'minimum step reached'
+        else:
+            threshold = max(P.RATE_PLATEAU_TOL, P.ELLIPSE_FIT_DROP)
+            top = np.flatnonzero(profile >= profile[i] - threshold)
+            lo, hi = max(int(top[0]) - 1, 0), min(int(top[-1]) + 1, len(rr) - 1)
+            rows = rr[lo:hi + 1]
+            mid = (rows[:-1] + rows[1:]) / 2
+            try:
+                added = score(mid)
+            except FloatingPointError:
+                added = None
+            undefined = None if added is None else int(np.count_nonzero(~np.isfinite(added)))
+            if added is None or undefined:
+                failures.append(dict(stage='midpoint', attempted_step_ppm=step / 2, undefined_cells=undefined,
+                                     reason='floating-point error' if added is None else 'nonfinite NCC'))
+                status = 'undefined midpoint NCC'
+                break
+            levels.append(dict(rates=rr, offsets=oo, grid=fg))
+            rr = np.empty(2 * len(rows) - 1)
+            rr[::2], rr[1::2] = rows, mid
+            refined = np.empty((len(rr), len(oo)))
+            refined[::2], refined[1::2] = fg[lo:hi + 1], np.clip(added, -1, 1)
+            fg = refined
+            continue
+        break
+    return rr, fg, levels, dict(initial_step_ppm=initial, final_step_ppm=step,
+                               refinements=len(levels), plateau_points=points, status=status, failures=failures)
+
+
+def correct(ins, omc, breakpoints, shifts, fps, sl=None, rates=None, use=None, ref_use=None):
+    """Per-segment offset/rate NCC, with a single objective throughout each fine box.
+
+    Coarse cells nominate a box using their own real pairs. ALL near-top coarse
+    cells (including separate peaks) contribute to its bounds. Fine cells are
+    recomputed on sensor samples whose complete query interval stays within one
+    valid reference run for every point in that box. A wider box gets a new
+    common support and a complete recomputation, never cached coarse scores or
+    scores from a different support. Final refinement stays inside this box;
+    the parameters, plateaus and ellipse use this same support.
+    Narrow rate plateaus are locally refined by refine_rate_grid() without
+    changing that support. rate_search records the actual step and stopping reason.
+
+    Sensor samples use filter edges only by default; ``sl`` overrides that
+    window, ``use`` marks real sensor samples, and ``ref_use`` independently
+    marks real reference samples. A sensor segment does not bound reference
+    queries. The reference is cubic within each valid run, never through a gap.
+    Coarse cells and fine common samples require CP_MIN_COMMON_S seconds of samples.
+    Reference derivatives and activity are computed within valid runs only.
+    Activity is checked first on sensor samples and again on the common samples.
+    Unidentifiable segments keep their search shift and have no fitted rate or
+    uncertainty. ``fit_status`` explains why; search.support records box sizes
+    and sample counts. Returns the existing correction fields and search grids
+    (rates x absolute offsets in ms), plus these diagnostics.
+    """
     n = len(omc)
     t = np.arange(n) / fps
-    sl = scored(n, fps) if sl is None else sl
+    sl = sigproc.breakpoint_scored(n, fps) if sl is None else sl
+    sensor = np.isfinite(ins).all(axis=1)
+    if use is not None:
+        sensor &= use
+    valid = np.isfinite(omc).all(axis=1)
+    if ref_use is not None:
+        valid &= ref_use
+    edge = sigproc.breakpoint_scored(n, fps)
+    valid[:edge.start], valid[edge.stop:] = False, False
     grid = P.CORR_RATES_PPM if rates is None else rates
     rates, offsets_ms = grid.values, P.CORR_OFFSETS_MS.values
     cuts = [0] + [int(round(ts * fps)) for ts, *_ in breakpoints] + [n]
     segs = list(zip(cuts, cuts[1:]))
-    w = ((np.gradient(omc, axis=0) * fps) ** 2).sum(axis=1)
-    def frames_of(a, b):
-        """The scored frames of the segment [a, b) that are data: a slice, or indices with ``use``."""
-        seg = slice(max(a, sl.start), min(b, sl.stop))
-        return seg if use is None else np.arange(seg.start, seg.stop)[use[seg]]
-
-    centres = []
-    for a, b in segs:
-        seg = frames_of(a, b)
-        ws = w[seg]
-        centres.append(float((ws * t[seg]).sum() / ws.sum()) if ws.sum() > 0 else (a + b - 1) / (2 * fps))
-    _, omc_ref = dense_reference(omc, fps)
-    ref = accel.reference(np.ascontiguousarray(omc_ref.T))            # channel-major: each channel contiguous
+    w, activity = reference_motion(omc, fps, valid)
+    moving = activity > P.MIN_EXCITATION
+    ref = accel.reference(np.ascontiguousarray(sigproc.supported_reference(omc, fps, valid).T))
     per_s = fps * P.REFERENCE_UPSAMPLE
-    # Per segment the sensor side, demeaned (channel-major), and its energy: fixed over all candidates.
-    fitted = []
-    moving = excitation(omc, fps) > P.MIN_EXCITATION
-    active = []
-    for (a, b), d0, tc in zip(segs, shifts, centres):
-        seg = frames_of(a, b)
-        x = np.ascontiguousarray((ins[seg] - ins[seg].mean(axis=0)).T)
-        fitted.append((np.ascontiguousarray(t[seg]), d0, tc, x, np.vdot(x, x)))
-        active.append(bool(moving[seg].sum() >= P.MIN_ACTIVE_S * fps))
-
-    def cell_scores(cell_rates, cols, t_seg, d0, tc, x, xx):
-        """The NCC at the cells (cell_rates[k], CORR_OFFSETS_MS[cols[k]] around the segment's breakpoint-search
-        shift d0, its mean shift, which the offset at tc keeps), in one batch (accel.cell_nccs())."""
-        return accel.cell_nccs(ref, t_seg, x, xx, cell_rates, d0 + offsets_ms[np.asarray(cols, np.intp)], tc, per_s)
-
-    # Per active segment, rates and offsets coarse to fine: every coarse step over the grids, then every fine
-    # step over the smallest box around the coarse top, a coarse step beyond either end (the top's edge lies
-    # between coarse points): its rates where its best NCC, and its offsets where its best NCC over the rates,
-    # is within the plateau tolerance or ELLIPSE_FIT_DROP of its best (its plateaus, its ellipse fit). As a
-    # safeguard each window is widened by a coarse step while that top reaches one of its ends short of the
-    # grid's. Only the coarse grid and the fine box are searched (an inactive segment's coarse grid for
-    # display only); each segment's NCC is kept per rate over all CORR_OFFSETS_MS, NaN where not searched.
-    step_r, step_o, n_o = grid.fine_step, P.CORR_OFFSETS_MS.fine_step, len(offsets_ms)
+    step_r, step_o = grid.fine_step, P.CORR_OFFSETS_MS.fine_step
     stride = int(round(grid.coarse_step / step_r))
     o_stride = int(round(P.CORR_OFFSETS_MS.coarse_step / step_o))
-    coarse_cols = np.array(sorted(set(range(0, n_o, o_stride)) | {n_o - 1}), np.intp)
-    coarse = sorted(set(range(0, len(rates), stride)) | {len(rates) - 1})
+    coarse_rows = np.array(sorted(set(range(0, len(rates), stride)) | {len(rates) - 1}), np.intp)
+    coarse_cols = np.array(sorted(set(range(0, len(offsets_ms), o_stride)) | {len(offsets_ms) - 1}), np.intp)
     threshold = max(P.RATE_PLATEAU_TOL, P.ELLIPSE_FIT_DROP)
-    span = lambda w: range(w[0], w[1] + 1)
+    min_samples = max(2, int(np.ceil(P.CP_MIN_COMMON_S * fps)))
 
-    def widen(lo, hi, v, n_grid, h):
-        """The window [lo, hi] of a grid of n_grid points, widened by h at an end the top of v (the values
-        over the window within ``threshold`` of their best) reaches, short of the grid's end."""
-        top = np.flatnonzero(v >= np.nanmax(v) - threshold)
-        return (max(lo - h, 0) if top[0] == 0 else lo, min(hi + h, n_grid - 1) if top[-1] == hi - lo else hi)
+    def box(indices, profile, length, step):
+        top = indices[profile >= profile.max() - threshold]
+        return max(int(top[0]) - step, 0), min(int(top[-1]) + step, length - 1)
 
-    def box(idx, v, n_grid, h):
-        """The window around the coarse points ``idx`` (indices into a grid of n_grid points) whose values v
-        are within ``threshold`` of their best, h beyond either end."""
-        top = np.asarray(idx)[v >= np.nanmax(v) - threshold]
-        return max(int(top[0]) - h, 0), min(int(top[-1]) + h, n_grid - 1)
+    def widen(window, profile, length, step):
+        lo, hi = window
+        top = np.flatnonzero(profile >= profile.max() - threshold)
+        return (max(lo - step, 0) if top[0] == 0 else lo,
+                min(hi + step, length - 1) if top[-1] == hi - lo else hi)
 
-    c_o = coarse_cols
-    keep = dict(coarse=[], fine=[], offset_windows=[])
-    offs, seg_rates, rate_spans, offset_spans, ellipses = [], [], [], [], []
-    for f, on in zip(fitted, active):
-        rows = {k: np.full(n_o, np.nan) for k in coarse}             # the NCC per rate index, per offset
+    keep = dict(coarse=[], fine=[], offset_windows=[], support=[], rate_levels=[])
+    offs, seg_rates, centres, active, statuses = [], [], [], [], []
+    rate_searches = []
+    rate_spans, offset_spans, ellipses = [], [], []
+    for (a, b), d0 in zip(segs, shifts):
+        fr = np.arange(max(a, sl.start, 0), min(b, sl.stop, n))
+        fr = fr[sensor[fr]]
+        ts = np.ascontiguousarray(t[fr])
+        ws = w[fr]
+        tc = float(np.dot(ws, ts) / ws.sum()) if ws.sum() else (a + b - 1) / (2 * fps)
+        centres.append(tc)                  # fixed while the fine support changes
+        cr, co = np.meshgrid(coarse_rows, coarse_cols, indexing='ij')
+        cg = accel.intersection_nccs(ref, ts, np.ascontiguousarray(ins[fr].T),
+            rates[cr.ravel()], d0 + offsets_ms[co.ravel()], tc, per_s, valid, fps, min_samples).reshape(cr.shape)
+        keep['coarse'].append(dict(rates=rates[coarse_rows], offsets=d0 + offsets_ms[coarse_cols], grid=cg))
+        history, fine, rate_span, off_span, ellipse = [], None, None, None, None
+        levels = []
+        rate_search = dict(initial_step_ppm=step_r, final_step_ppm=None, refinements=0,
+                           plateau_points=None, status='not fitted', failures=[])
+        status = 'fitted'
+        if not np.isfinite(cg).any():
+            status = 'undefined coarse NCC'
+        elif moving[fr].sum() < P.MIN_ACTIVE_S * fps:
+            status = 'too little motion'
+        else:
+            rw = box(coarse_rows, cg.max(axis=1), len(rates), stride)
+            ow = box(coarse_cols, cg.max(axis=0), len(offsets_ms), o_stride)
+            while True:
+                rr, oo = rates[rw[0]:rw[1] + 1], d0 + offsets_ms[ow[0]:ow[1] + 1]
+                common = sigproc.common_reference_support(ts, tc, rr, oo, valid, fps)
+                fixed_frames = fr[common]
+                history.append(dict(rates=(float(rr[0]), float(rr[-1])),
+                                    offsets=(float(oo[0]), float(oo[-1])),
+                                    samples=int(common.sum()), sensor_samples=int(len(fr))))
+                if common.sum() < min_samples:
+                    status = 'insufficient common samples'
+                    break
+                if moving[fixed_frames].sum() < P.MIN_ACTIVE_S * fps:
+                    status = 'too little common motion'
+                    break
+                ft = np.ascontiguousarray(ts[common])
+                x = ins[fixed_frames] - ins[fixed_frames[0]]
+                x = np.ascontiguousarray((x - x.mean(axis=0)).T)
+                xx = np.vdot(x, x)
+                r, o = np.meshgrid(rr, oo, indexing='ij')
+                fg = accel.cell_nccs(ref, ft, x, xx, r.ravel(), o.ravel(), tc, per_s).reshape(r.shape)
+                if not np.isfinite(fg).all():
+                    status = 'undefined common NCC'
+                    break
+                fg = np.clip(fg, -1, 1)
+                prof = fg.max(axis=1)
+                wider_r = widen(rw, prof, len(rates), stride)
+                wider_o = widen(ow, fg.max(axis=0), len(offsets_ms), o_stride)
+                if wider_r == rw and wider_o == ow:
+                    def score_rates(new_rates):
+                        r, o = np.meshgrid(new_rates, oo, indexing='ij')
+                        return accel.cell_nccs(ref, ft, x, xx, r.ravel(), o.ravel(), tc, per_s).reshape(r.shape)
 
-        def compute(ks, cols):
-            """The cells of the rates ``ks`` x offsets ``cols`` (indices) not searched yet, in one batch."""
-            todo = [(k, i) for k in ks for i in cols if np.isnan(rows.setdefault(k, np.full(n_o, np.nan))[i])]
-            if todo:
-                ks_, cols_ = (np.array(v, np.intp) for v in zip(*todo))
-                for k, i, v in zip(ks_, cols_, cell_scores(rates[ks_], cols_, *f)):
-                    rows[k][i] = v
-
-        compute(coarse, c_o)
-        keep['coarse'].append(dict(rates=rates[coarse], offsets=f[1] + offsets_ms[c_o],
-                                   grid=np.array([rows[k][c_o] for k in coarse])))
+                    support_rates = (float(rr[0]), float(rr[-1]))
+                    support_offsets = (float(oo[0]), float(oo[-1]))
+                    rr, fg, levels, rate_search = refine_rate_grid(rr, oo, fg, score_rates)
+                    rate_search.update(support_rates_ppm=support_rates, support_offsets_ms=support_offsets)
+                    prof = fg.max(axis=1)
+                    rate = float(np.clip(rr[0] + peak_position(prof) * rate_search['final_step_ppm'], rr[0], rr[-1]))
+                    # This entire slice is inside the support-defining box.
+                    try:
+                        at_rate = accel.cell_nccs(ref, ft, x, xx, np.full(len(oo), rate), oo, tc, per_s)
+                    except FloatingPointError:
+                        at_rate = None
+                    undefined = None if at_rate is None else int(np.count_nonzero(~np.isfinite(at_rate)))
+                    if at_rate is None or undefined:
+                        rate_search['failures'].append(dict(stage='subgrid', attempted_step_ppm=None,
+                            undefined_cells=undefined,
+                            reason='floating-point error' if at_rate is None else 'nonfinite NCC'))
+                        rate_search['status'] = 'undefined subgrid NCC'
+                        # This joint grid point has a defined score on the same frozen samples.
+                        i, j = np.unravel_index(np.argmax(fg), fg.shape)
+                        rate, offset = float(rr[i]), float(oo[j])
+                    else:
+                        offset = float(np.clip(oo[0] + peak_position(np.clip(at_rate, -1, 1)) * step_o, oo[0], oo[-1]))
+                    fine = dict(rates=rr, offsets=oo, grid=fg)
+                    rate_span = plateau_span(prof, rr)
+                    off_span = plateau_span(fg.max(axis=0), oo)
+                    ellipse = (None if rate_search['status'] == 'minimum step reached' or rate_search['failures']
+                               else peak_ellipse(fg, oo, rr))
+                    break
+                rw, ow = wider_r, wider_o  # rebuild support AND every cell next round
+        on = status == 'fitted'
+        active.append(on)
+        statuses.append(status)
         if not on:
-            keep['fine'].append(None)
-            keep['offset_windows'].append(None)
-            offs.append(f[1])                                        # the search shift
-            seg_rates.append(float('nan'))
-            rate_spans.append(None)
-            offset_spans.append(None)
-            ellipses.append(None)
-            continue
-        rw = box(coarse, np.array([np.nanmax(rows[k][c_o]) for k in coarse]), len(rates), stride)
-        ow = box(c_o, np.nanmax([rows[k][c_o] for k in coarse], axis=0), n_o, o_stride)
-        while True:
-            compute(span(rw), span(ow))
-            prof = np.array([np.nanmax(rows[k][ow[0]:ow[1] + 1]) for k in span(rw)])
-            rwider = widen(*rw, prof, len(rates), stride)
-            owider = widen(*ow, np.nanmax([rows[k][ow[0]:ow[1] + 1] for k in span(rw)], axis=0), n_o, o_stride)
-            if rwider == rw and owider == ow:
-                break
-            rw, ow = rwider, owider
-        rate = float(rates[rw[0]] + peak_position(prof) * step_r)
-        rate_span = plateau_span(prof, rates[rw[0]:rw[1] + 1])
-        fine = dict(rates=rates[rw[0]:rw[1] + 1], offsets=f[1] + offsets_ms[ow[0]:ow[1] + 1],
-                    grid=np.array([rows[k][ow[0]:ow[1] + 1] for k in span(rw)]))
-        keep['fine'].append(fine)
-        keep['offset_windows'].append((f[1] + offsets_ms[ow[0]], f[1] + offsets_ms[ow[1]]))
-        offs.append(f[1] + offsets_ms[0] + peak_position(cell_scores(np.full(n_o, rate), np.arange(n_o), *f)) * step_o)
-        seg_rates.append(rate)
+            rate_search['status'] = 'not fitted'
+        rate_searches.append(rate_search)
+        offs.append(offset if on else float(d0))
+        seg_rates.append(rate if on else float('nan'))
         rate_spans.append(rate_span)
-        offset_spans.append(plateau_span(fine['grid'].max(axis=0), fine['offsets']))
-        ellipses.append(peak_ellipse(fine['grid'], fine['offsets'], fine['rates']))
+        offset_spans.append(off_span)
+        ellipses.append(ellipse)
+        keep['fine'].append(fine)
+        keep['rate_levels'].append(levels if on else [])
+        keep['offset_windows'].append((float(fine['offsets'][0]), float(fine['offsets'][-1])) if on else None)
+        keep['support'].append(history)
     search = dict(coarse_steps=(grid.coarse_step, P.CORR_OFFSETS_MS.coarse_step), **keep)
-    return dict(segs=segs, cut_times=[a / fps for a, _ in segs[1:]], offsets=[float(d) for d in offs],
-                rates=seg_rates, centres=centres, active=active, rate_spans=rate_spans,
+    return dict(segs=segs, cut_times=[a / fps for a, _ in segs[1:]], offsets=offs,
+                rates=seg_rates, centres=centres, active=active, fit_status=statuses, rate_search=rate_searches,
+                fine_samples=[h[-1]['samples'] if h else None for h in keep['support']], rate_spans=rate_spans,
                 rate_widths=[s_[1] - s_[0] if s_ else float('inf') for s_ in rate_spans],
                 offset_spans=offset_spans, ellipses=ellipses, search=search)
 
 
 def peak_ellipse(g, offsets, rates):
     """The peak of a segment's NCC on an even grid (``rates`` x ``offsets``) as an ellipse: the quadratic
-    a x^2 + b y^2 + c x y + ... (x offset in ms, y rate in ppm) fitted to the cells within ELLIPSE_FIT_DROP of
+    a x^2 + b y^2 + c x y + ... (x offset in ms, y rate in ppm) fitted to the connected cells within
+    max(ELLIPSE_FIT_DROP, RATE_PLATEAU_TOL) of
     the maximum, and its contour RATE_PLATEAU_TOL below its top: its area (ms x ppm) and tilt (the
     correlation of offset and rate, c / (2 sqrt(a b)): how much a change of the rate moves the best offset),
-    and the contour itself (x, y: offsets and rates, closed). None with fewer than 10 cells or no peak."""
-    z = g - g.max()
+    and the contour itself (x, y: offsets and rates, closed). None with disjoint near-optimal basins, fewer than 10 cells or no peak."""
+    # A single ellipse cannot represent disjoint near-optimal basins. Preserve
+    # the landscape and report no ellipse rather than fitting across modes.
+    from scipy.ndimage import label
+    if not np.isfinite(g).any():
+        return None
+    z = g - np.max(g[np.isfinite(g)])
+    use = np.isfinite(g) & (z >= -max(P.ELLIPSE_FIT_DROP, P.RATE_PLATEAU_TOL))
+    if label(use, np.ones((3, 3)))[1] != 1:
+        return None
     i, k = np.unravel_index(np.argmax(g), g.shape)
     X, Y = np.meshgrid(offsets - offsets[k], rates - rates[i])
-    use = z >= -P.ELLIPSE_FIT_DROP
     if use.sum() < 10:
         return None
     x, y = X[use], Y[use]
@@ -395,22 +498,27 @@ def peak_ellipse(g, offsets, rates):
                 x=u[0] + offsets[k], y=u[1] + rates[i])
 
 
-def peak_margin(ins, omc, corr, fps, sl=None, use=None):
+def peak_margin(ins, omc, corr, fps, sl=None, use=None, ref_use=None):
     """The smallest NCC peak margin over the segments of a correction: per segment, its sensor samples
-    (``ins``, matched()) at their corrected times vs ``omc`` (dense_reference()) at those times
+    (``ins``, matched()) at their corrected times vs ``omc`` at those times
     shifted by every whole-frame lag within +/- MARGIN_RANGE_S, and the margin of the NCC peak over the
     highest NCC at least MARGIN_EXCLUDE_MS from the peak's lag. A small margin means another lag, e.g.
     a gait cycle off, explains the segment almost as well. Only the samples whose corrected time lies
     in the scored frames (``sl``, default scored()), with room for every lag, and that are data
-    (``use``, bool per frame; default all) count; NaN if no segment has more than 2 * MARGIN_RANGE_S of
-    them."""
+    (``use``, bool per frame; default all) count. Reference validity (``ref_use``)
+    is independent; every lag uses the same finite sensor samples whose entire
+    query interval stays in one valid reference run. NaN if no segment has more
+    than 2 * MARGIN_RANGE_S of them or a defined peak and competing NCC."""
     n, R = len(omc), int(round(P.MARGIN_RANGE_S * fps))
     excl = int(round(P.MARGIN_EXCLUDE_MS * fps / 1000))
     sl = scored(n, fps) if sl is None else sl
     tau = corrected_times(len(ins), fps, corr) * fps                 # in OMC frames
     lags = np.arange(-R, R + 1)
     U = P.REFERENCE_UPSAMPLE
-    _, dense = dense_reference(omc, fps)
+    valid = np.isfinite(omc.reshape(n, -1)).all(axis=1)
+    if ref_use is not None:
+        valid &= ref_use
+    dense = sigproc.supported_reference(omc, fps, valid)
     dense_ch = np.ascontiguousarray(dense.reshape(len(dense), -1).T)
     gpu = accel.device() == 'cuda'
     ref = accel.reference(dense_ch) if gpu else None
@@ -418,6 +526,9 @@ def peak_margin(ins, omc, corr, fps, sl=None, use=None):
     for a, b in corr['segs']:
         q = tau[a:b]
         keep = (q >= max(sl.start, R)) & (q < min(sl.stop, n - R) - 1)
+        keep &= np.isfinite(ins[a:b]).all(axis=1)
+        keep &= sigproc.common_reference_support(q / fps, 0., [0., 0.],
+                                                 lags[[0, -1]] * 1000 / fps, valid, fps)
         if use is not None:
             keep &= use[a:b]
         if keep.sum() <= 2 * R:
@@ -425,6 +536,8 @@ def peak_margin(ins, omc, corr, fps, sl=None, use=None):
         x = ins[a:b][keep]
         x = np.ascontiguousarray((x - x.mean(axis=0)).T)          # channel-major, as in correct()
         xx, m = np.vdot(x, x), x.shape[1]
+        if xx == 0:
+            continue
         if gpu:
             # each lag a cell of the correction search: rate 0, offset the lag
             r = accel.cell_nccs(ref, q[keep] / fps, x, xx, np.zeros(len(lags)), lags * 1000 / fps, 0.0, fps * U)
@@ -441,9 +554,13 @@ def peak_margin(ins, omc, corr, fps, sl=None, use=None):
                     y[c] = lo + f * (dense_ch[c, k + 1 - lag * U] - lo)
                 ys = y.sum(axis=1)
                 r[j] = np.vdot(x, y) / np.sqrt(xx * (np.vdot(y, y) - np.vdot(ys, ys) / m))
-        p = int(np.argmax(r))
-        far = np.abs(lags - lags[p]) >= excl
-        margins.append(float(r[p] - r[far].max()))
+        defined = np.isfinite(r)
+        if not defined.any():
+            continue
+        p = int(np.argmax(np.where(defined, r, -np.inf)))
+        far = defined & (np.abs(lags - lags[p]) >= excl)
+        if far.any():
+            margins.append(float(r[p] - r[far].max()))
     return min(margins) if margins else float('nan')
 
 
@@ -532,6 +649,7 @@ def misfit_check(tests, breakpoints, shifts, best, fit):
     searched around the longest segment's line at the take's centre. They are kept when they remove at least
     MIN_MISFIT_REMOVED of the misfit 1 - NCC of the one segment (a drift is taken up by the rate in either, a step
     only by the segments); otherwise the one segment is used and their tests are marked as not accepted.
+    A perfect one-segment fit has no misfit to remove and rejects the breakpoints.
     ``fit`` as in merge_drift(). Returns the breakpoints, shifts and fit used, and the check: the NCC of the one
     segment and of the segments, the misfit removed and whether they are kept (None without breakpoints)."""
     if not breakpoints:
@@ -540,9 +658,9 @@ def misfit_check(tests, breakpoints, shifts, best, fit):
     longest = max(range(len(corr['segs'])), key=lambda k: corr['segs'][k][1] - corr['segs'][k][0])
     one_shift = [line_at(corr, longest, merged_centre(corr, range(len(corr['segs']))))]
     one = fit([], one_shift)
-    removed = 1 - (1 - best[1]) / (1 - one[1])
+    removed = 0.0 if one[1] >= 1 else 1 - (1 - best[1]) / (1 - one[1])
     check = dict(single=float(one[1]), segmented=float(best[1]), removed=float(removed),
-                 kept=bool(removed >= P.MIN_MISFIT_REMOVED))
+                 kept=bool(one[1] < 1 and removed >= P.MIN_MISFIT_REMOVED))
     if check['kept']:
         return breakpoints, shifts, best, check
     for test in tests:
@@ -556,7 +674,8 @@ def residual_breakpoints(ins, ref_at, use, fps, to_time):
     frames ``use``; what it still finds, the correction did not take up (e.g. a step below the first
     search's thresholds). Returns its tests and breakpoints (time, step of the search shifts ms), their
     times by ``to_time`` (sensor time s -> the time axis they are drawn on)."""
-    tests, breakpoints, _ = find_breakpoints(ins, bridge_gaps(ref_at), fps, use=use)
+    tests, breakpoints, _ = find_breakpoints(ins, bridge_gaps(ref_at), fps, use=use,
+                                           ref_use=np.isfinite(ref_at).all(axis=1))
     return dict(tests=[[depth, to_time(tk), gain, float(to_time(tb)), gb, ok] for depth, tk, gain, tb, gb, ok in tests],
                 breakpoints=[(float(to_time(ts)), d2 - d1) for ts, d1, d2, _ in breakpoints])
 
@@ -592,7 +711,8 @@ def rates_of(name):
 def quality_flags(r):
     """The quality flags of a pair's correction ``r`` (correct() with 'ncc' and 'margin'), by the config's quality
     section: the corrected NCC or the NCC peak margin low, an active segment's rate plateau reaching an end of
-    its grid, a segment's offset within quality.shift_edge_s of the breakpoint search's range."""
+    its grid, an offset plateau reaching the correction offset grid's end, or a segment's offset
+    within quality.shift_edge_s of the breakpoint search's range."""
     flags = []
     if not r['ncc'][1] >= P.QUALITY_MIN_NCC:
         flags.append('low NCC')
@@ -600,6 +720,12 @@ def quality_flags(r):
         flags.append('small margin')
     if any(s is not None and s[2] for s in r['rate_spans']):
         flags.append('rate at grid end')
+    if any(s['status'] == 'minimum step reached' for s in r.get('rate_search', ())):
+        flags.append('rate grid unresolved')
+    if any(s.get('failures') for s in r.get('rate_search', ())):
+        flags.append('rate refinement undefined')
+    if any(s is not None and s[2] for s in r.get('offset_spans', ())):
+        flags.append('offset at grid end')
     if any(abs(d) > (P.CP_MAX_SHIFT_S - P.QUALITY_SHIFT_EDGE_S) * 1000 for d in r['offsets']):
         flags.append('offset near search edge')
     return flags

@@ -5,6 +5,7 @@ import numpy as np
 
 from audit_core import fitting, sigproc
 
+from . import settings as S
 from .settings import FEET
 from .signals import extract_signals, sensor_fps, warp_to
 
@@ -36,22 +37,33 @@ def audit(data):
         scored &= sig[f'{name}_data']
         use0 = scored & np.isfinite(ref_raw).all(axis=1) & sig[f'{name}_omc_ok']
         ref = sigproc.bridge_gaps(ref_raw)
+        # Apply filter margins on the OMC recording's own clock, before reading
+        # that independent reference-validity mask on this sensor's frame grid.
+        ref_valid = sig[f'{name}_omc_valid'].copy()
+        edge = int(round(S.EDGE_S * fps_o))
+        ref_valid[:edge] = False
+        ref_valid[len(ref_valid) - edge:] = False
+        ref_use = np.isfinite(ref_raw).all(axis=1) & sigproc.valid_at(ref_valid, np.arange(n) / fps, fps_o)
 
         def fit(breakpoints, shifts):
-            corr = fitting.correct(ins, ref, breakpoints, shifts, fps, rates=fitting.rates_of(name), use=use0)
+            corr = fitting.correct(ins, ref, breakpoints, shifts, fps, rates=fitting.rates_of(name),
+                                   use=sig[f'{name}_data'],
+                                   ref_use=ref_use)
             tau = fitting.corrected_times(n, fps, corr)
-            ref_at = sigproc.at_times(ref, tau, fps)
+            ref_at = sigproc.at_times(ref, tau, fps, ref_use=ref_use)
             use = scored & np.isfinite(ref_at).all(axis=1) & sigproc.valid_at(sig[f'{name}_omc_valid'], tau, fps_o)
             return corr, sigproc.ncc0(ins[use], ref_at[use]), tau, ref_at, use
 
-        tests, breakpoints, shifts = fitting.find_breakpoints(ins, ref, fps, use=use0)
+        tests, breakpoints, shifts = fitting.find_breakpoints(
+            ins, ref, fps, use=sig[f'{name}_data'],
+            ref_use=ref_use)
         breakpoints, shifts, best = fitting.merge_drift(tests, breakpoints, shifts, fit)
         breakpoints, shifts, (corr, _, tau, ref_at, use), _ = fitting.misfit_check(tests, breakpoints, shifts, best,
                                                                                  fit)
         res[name] = dict(corr, tests=tests, breakpoints=breakpoints, tau=tau, ref_at=ref_at, scored=scored,
                          ncc=(sigproc.ncc0(ins[use0], ref[use0]), sigproc.ncc0(ins[use], ref_at[use])),
                          rms=(sigproc.rms(ins[use0], ref[use0]), sigproc.rms(ins[use], ref_at[use])),
-                         margin=fitting.peak_margin(ins, ref, corr, fps, use=use0),
+                         margin=fitting.peak_margin(ins, ref, corr, fps, use=use0, ref_use=ref_use),
                          check=fitting.residual_breakpoints(ins, ref_at, use, fps,
                                                             lambda v: np.interp(v, np.arange(n) / fps, tau)))
         if name in FEET:
@@ -61,7 +73,7 @@ def audit(data):
                 {c: sigproc.bridge_gaps(sig[f'{name}_{c}_matched']) for c in sigproc.FOOT_CHANNEL_NAMES},
                 {c: sigproc.bridge_gaps(sig[f'{name}_{k}'])
                  for c, k in (('acc', 'ref_at0'), ('angvel', 'angvel_ref_at0'))},
-                tau, fps, use0, use)
+                tau, fps, use0, use, ref_use=ref_use)
     fps_i = data['fps']['insole']
     t_o = sig['t_omc']
     force_released, force_corrected, raw_released, raw_corrected = np.zeros((4, len(t_o)))

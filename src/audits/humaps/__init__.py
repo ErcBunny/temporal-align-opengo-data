@@ -81,7 +81,7 @@ Figure (top to bottom)
    first Newton reference): NCC max within +/- ncc_delta.maxlag_s minus NCC at zero lag,
    ncc_delta.win_s windows every ncc_delta.step_s, both sides low-passed at signals.ncc_lowpass_hz
 6. Correction search (a page of its own, <take>_search.html): a wide row per segment of each pair,
-   the segment's NCC minus its maximum over the rate x offset grid with contours
+   each layer’s NCC minus its own maximum over the rate x offset grid with contours
 On every time-axis subplot: the OMC time left out for its pairs shaded gray (lost joints with their
 margin). On the sensor, OMC and corrected curves of the feet and IMU sites, a dot at each end: the
 stream's first and last sample (the paper's single start / stop trigger would put the corrected ends on
@@ -102,4 +102,21 @@ A take's results on such a file that belongs to another take (it fits that take'
 withheld: hatched empty cells, the reason under Flags, left out of the alignment file. Each column
 header has a histogram of the column; each take links to its page and its correction-search page; the
 notes link the config copy and the alignment file.
+
+Breakpoint search omits filter edges only. Sensor and reference masks are independent;
+NCC nominates whole and side lags on real pairs. Each cut freezes its whole/split common
+sensor samples, then compares split SSE with the best constant-lag SSE covering that
+entire set. Both sides need breakpoints.min_common_s of real pairs and common samples.
+Reference queries may cross the numeric sensor-side boundary. Fine correction freezes one real sample set per box, recomputing the whole box when
+widened and rejecting query intervals crossing reference gaps. Reported metrics and
+post-fit merge/misfit retain their definitions; see audit_core's method docstring.
+
+Adaptive rate refinement uses audit_core.fitting on the original frozen fine samples: sparse
+selected plateaus halve their local rate spacing, retaining all near-top basins and reusing
+existing rows. correction.rate_refinement controls the point target and step floor; rate_search
+records the actual step and stopping reason; unresolved plateaus are flagged and have no ellipse.
+Undefined midpoint/sub-grid evaluations retain a finite grid correction on the same samples,
+record rate_search.failures and the rate refinement undefined flag, and withhold the ellipse.
+Resolved describes sampling density; global range boundaries are checked separately.
+The step floor may prevent the first halving; enabled=false explicitly disables adaptation.
 """

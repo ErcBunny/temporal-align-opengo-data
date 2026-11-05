@@ -18,9 +18,10 @@ def foot_pair(s, tx, fps):
     frame time (frame - f0) / fps, f0 the insole frame of the first (f0 <= 0). The official map is linear in
     the frame, so a shift or rate there is one of Xsens time, scaled by 1 + its rate (< 0.3%). Returns f0,
     the two series, the scored frames (per end, the inner of the insole's end less EDGE_S (its filter edge)
-    and the Xsens recording's end less EDGE_S + CP_MAX_SHIFT_S (its filter edge and the shifts the search
-    and the correction read Xsens at)), which frames are rows of the file (data; those beyond the file
-    count, never being scored), and per channel in sigproc.FOOT_CHANNEL_NAMES the two sides unstacked (1-D)."""
+    and the Xsens recording's end less EDGE_S + CP_MAX_SHIFT_S (its reported metric margin)), which frames are rows of the file (data; those beyond the file
+    count, never being scored), and per channel in sigproc.FOOT_CHANNEL_NAMES the two sides unstacked (1-D).
+    The returned scored slice is for metrics; segmentation() constructs
+    the filter-edge-only estimation window and independent reference mask."""
     n_ins, dt = len(s['t']), s['t'][1] - s['t'][0]
     fx0, fx1 = (tx[0] - s['t'][0]) / dt, (tx[-1] - s['t'][0]) / dt          # the Xsens ends, in insole frames
     f0, f1 = min(0, int(np.floor(fx0))), max(n_ins, int(np.ceil(fx1)) + 1)
@@ -36,9 +37,9 @@ def foot_pair(s, tx, fps):
     return f0, ins, omc, slice(lo, hi), data, ins_c, omc_c
 
 
-def best_constant_shift(ins, omc, fps, sl, data):
+def best_constant_shift(ins, omc, fps, sl, data, ref_use=None):
     """Whole-take coarse lag by NCC; candidate sides use NCC lags with SSE-based split gains."""
-    return fitting.best_constant_shift(ins, omc, fps, sl=sl, use=data)
+    return fitting.best_constant_shift(ins, omc, fps, sl=sl, use=data, ref_use=ref_use)
 
 
 def aligned_ncc(ins, omc, corr, fps, sl, data):
@@ -55,8 +56,8 @@ def segmentation(s, tx, fps):
     """Breakpoints and correction of one foot (``s``: sig[foot]), the breakpoints decided by the alignment
     they lead to.
 
-    Candidates come from fitting.find_breakpoints() on foot_pair() (binary segmentation of the per-row squared
-    residual at constant shifts, over the sync window and the extrapolated parts); those that only split a
+    Candidates come from fitting.find_breakpoints() on foot_pair(): binary segmentation with real-pair
+    NCC lag proposals and common-sample SSE checks, over the sync window and extrapolated parts. Candidates splitting only a
     drift are merged (fitting.merge_drift()), and those left are kept only if they remove enough of the misfit
     of the foot as one segment (fitting.misfit_check(); per segment an offset at its centre and a clock rate,
     maximizing its NCC). Each segment's offset is refined around the search shift of the stretch it
@@ -78,23 +79,30 @@ def segmentation(s, tx, fps):
     f0, ins, omc, sl, data, ins_c, omc_c = foot_pair(s, tx, fps)
     n_ins, dt = len(s['t']), s['t'][1] - s['t'][0]   # the official map is linear in the frame
     xs = lambda u: s['t'][0] + (f0 + np.asarray(u) * fps) * dt                          # frame time -> Xsens time
-    tests, candidates, shifts = fitting.find_breakpoints(ins, omc, fps, sl=sl, use=data)
+    edge = int(round(S.EDGE_S * fps))
+    frames = f0 + np.arange(len(ins))
+    fx0, fx1 = (tx[0] - s['t'][0]) / dt, (tx[-1] - s['t'][0]) / dt
+    search_sl = slice(edge - f0, n_ins - edge - f0)
+    search_data = data & (frames >= edge) & (frames < n_ins - edge)
+    search_reference = (frames >= fx0 + edge) & (frames <= fx1 - edge)
+    tests, candidates, shifts = fitting.find_breakpoints(
+        ins, omc, fps, sl=search_sl, use=search_data, ref_use=search_reference)
 
     def align(cuts, search_shifts):
-        starts = [sl.start] + cuts
+        starts = [search_sl.start] + cuts
         bps = [(c / fps,) for c in cuts]
         d0 = [search_shifts[int(np.searchsorted(cuts, a, 'right'))] for a in starts]
-        corr = fitting.correct(ins, omc, bps, d0, fps, sl=sl, use=data)
+        corr = fitting.correct(ins, omc, bps, d0, fps, sl=search_sl, use=search_data, ref_use=search_reference)
         active = np.flatnonzero(corr['active'])
         if len(active) == 0 or active.size == len(starts):
             return corr
-        # An inactive segment keeps its shift unfitted: there it continues the nearest active segment's
-        # line. The active ones are refined as before.
+        # An inactive segment holds the nearest active segment's line at its own centre.
+        # Active segments are fitted on the same objective during this second call.
         c, d, rates = corr['centres'], corr['offsets'], corr['rates']
         for k in set(range(len(starts))) - set(active):
             j = active[np.argmin(np.abs(active - k))]
             d0[k] = d[j] + rates[j] * 1e-3 * (c[k] - c[j])
-        return fitting.correct(ins, omc, bps, d0, fps, sl=sl, use=data)
+        return fitting.correct(ins, omc, bps, d0, fps, sl=search_sl, use=search_data, ref_use=search_reference)
 
     def fit(bps, search_shifts):
         seg = align([int(round(ts * fps)) for ts, *_ in bps], search_shifts)
@@ -104,7 +112,7 @@ def segmentation(s, tx, fps):
     if candidates:
         unmerged, d_left, best = fitting.merge_drift(tests, list(candidates), list(shifts), fit)
         left, _, (seg, _), check = fitting.misfit_check(tests, unmerged, d_left, best, fit)
-    corr = align([], [best_constant_shift(ins, omc, fps, sl, data)])
+    corr = align([], [best_constant_shift(ins, omc, fps, search_sl, search_data, search_reference)])
     out = dict(candidates=[(float(xs(ts)), d2 - d1) for ts, d1, d2, _ in candidates],
                merged=[float(xs(c[0])) for c in candidates if c not in unmerged],
                tests=[[depth, xs(tk), gain, float(xs(tb)), gb, ok] for depth, tk, gain, tb, gb, ok in tests],
@@ -126,7 +134,7 @@ def segmentation(s, tx, fps):
     # per insole frame (r0 = 0: all of them): its corrected Xsens time and Xsens there (NaN beyond the recording)
     tau = xs(tau_u)[-f0:-f0 + n_ins]
     seg_index = [k for k, (a, b) in enumerate(corr['segs']) if b + f0 > 0 and a + f0 < n_ins]
-    # Every cut lies in the scored frames ``sl``, inside the insole file, so every segment reaches into it:
+    # Every cut lies in the sensor estimation window ``search_sl``, inside the insole file, so each segment reaches it:
     # report.write_alignment() pairs the breakpoints with the file's segments on that.
     if seg_index != list(range(len(corr['segs']))):
         raise ValueError(f'Every correction segment must overlap the insole file: '
@@ -140,7 +148,7 @@ def segmentation(s, tx, fps):
                maps=maps, midpoints=[(a + b - 1 - 2 * f0) / (2 * fps) for a, b in segs],
                ncc_corr=out['ncc']['segmented'] if out['keep'] else out['ncc']['single'],
                rms=(sigproc.rms(ins[sl][data[sl]], omc[sl][data[sl]]), sigproc.rms(ins[use], ref_at[use])),
-               margin=fitting.peak_margin(ins, omc, corr, fps, sl=sl, use=data),
+               margin=fitting.peak_margin(ins, omc, corr, fps, sl=sl, use=data, ref_use=search_reference),
                ncc_channels=sigproc.channel_nccs(ins_c, omc_c, tau_u, fps, use0, use),
                centres_x=[float(xs(c)) for c in corr['centres']],
                segs_x=[(float(xs(a / fps)), float(xs(b / fps))) for a, b in corr['segs']],

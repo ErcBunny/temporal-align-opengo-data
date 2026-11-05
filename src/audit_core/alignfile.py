@@ -33,8 +33,11 @@ def source(dataset, get, data_dir, authors_code):
 
 FLAGS = ("per pair, what to look at before using its correction (the settings' quality section): low NCC (the corrected "
          'NCC below quality.min_ncc), small margin (ncc_peak_margin below quality.min_margin or none), rate at grid end '
-         "(an active segment's rate plateau reaches an end of its grid), offset near search edge (an offset within "
-         'quality.shift_edge_s of breakpoints.max_shift_s); empty: none.')
+         "(an active segment's rate plateau reaches an end of its grid), offset at grid end (an offset plateau "
+         'reaches the correction offset grid end, so the fit may be truncated), offset near search edge (an offset within '
+         'quality.shift_edge_s of breakpoints.max_shift_s), rate grid unresolved (too few rate plateau points '
+         'when another adaptive halving would cross correction.rate_refinement.min_step_ppm), rate refinement '
+         'undefined (undefined midpoint or sub-grid NCC; a valid frozen-support grid is retained); empty: none.')
 
 
 def num(x):
@@ -64,12 +67,21 @@ def channel_nccs_json(s):
 def segments_json(s):
     """The segments of a pair's correction (correct()): frames, centre, offset and rate with their plateaus and
     the peak ellipse."""
-    return [dict(start_frame=int(a), end_frame=int(b), centre_s=num(c), active=bool(on), offset_ms=num(d),
+    segments = [dict(start_frame=int(a), end_frame=int(b), centre_s=num(c), active=bool(on), offset_ms=num(d),
                  offset_plateau_ms=span(op), rate_ppm=num(r), rate_plateau_ppm=span(rp), rate_plateau_width_ppm=num(rw),
                  peak_ellipse=None if e is None else dict(area_ms_ppm=num(e['area']), tilt=num(e['tilt'])))
             for (a, b), c, on, d, op, r, rp, rw, e in zip(s['segs'], s['centres'], s['active'], s['offsets'],
                                                           s['offset_spans'], s['rates'], s['rate_spans'],
                                                           s['rate_widths'], s['ellipses'])]
+    for j, segment in enumerate(segments):
+        if 'fit_status' in s:
+            segment['fit_status'] = s['fit_status'][j]
+        if 'rate_search' in s:
+            segment['rate_search'] = s['rate_search'][j]
+        history = s.get('search', {}).get('support', [])
+        segment['fine_samples'] = (s['fine_samples'][j] if 'fine_samples' in s else
+                                   history[j][-1]['samples'] if history and history[j] else None)
+    return segments
 
 
 def pair_json(s, fps):
@@ -92,12 +104,60 @@ def model(reference, sensor='sensor', covered='the take'):
     sample on the ``reference`` clock, and what the segments' fields are. ``covered``: what the segments
     cover."""
     return {
+        'breakpoint_search': 'Integer-lag NCC proposals use real pairs with independent sensor/reference '
+                             'validity and filter-edge exclusion only. Each candidate freezes samples valid '
+                             'for its whole-lag nomination and piecewise nomination; gain is one minus '
+                             'piecewise SSE divided by the minimum constant-lag SSE among lags covering '
+                             'every common sample. Each side must satisfy breakpoints.min_common_s; side '
+                             'NCC is checked on those common samples. Different cuts can have different '
+                             'common samples. Reported metrics use each audit’s documented scoring window.',
+        'fine_search': 'Coarse real-pair NCC nominates a box containing all near-top proposals. Fine cells, '
+                       'the refined parameters, plateaus and ellipse use one fixed sensor sample set valid '
+                       'throughout the box. Every query interval must remain in one valid reference run; '
+                       'cubic interpolation never crosses a gap. Widening recomputes support and the whole box. '
+                       'Estimation excludes filter edges only; reported metrics use each audit’s documented window. '
+                       'Both coarse real-pair counts and fine common counts must satisfy breakpoints.min_common_s.',
+        'rate_search': 'Per segment, adaptive rate-grid diagnostics. initial_step_ppm is the configured fine step; '
+                       'final_step_ppm is the actual last grid spacing; refinements counts halvings. plateau_points '
+                       'counts contiguous rate rows around the selected profile maximum within '
+                       'correction.rate_plateau_tolerance. Status is resolved (at least rate_refinement.min_points), '
+                       'minimum step reached (another halving would fall below min_step_ppm while too few points '
+                       'remain), undefined midpoint NCC (retain the last finite grid), undefined subgrid NCC '
+                       '(use the best jointly evaluated rate/offset grid point), disabled, or not fitted. '
+                       'Resolved describes sampling density, not containment within the global rate range; '
+                       'rate at grid end is independent. min_step_ppm can prevent the first halving if it exceeds '
+                       'half the initial step; use enabled=false to disable adaptive refinement explicitly. '
+                       'failures lists unsuccessful evaluations: stage (midpoint or subgrid), attempted_step_ppm '
+                       '(null for subgrid), undefined_cells (null for a floating-point exception), and reason '
+                       '(nonfinite NCC or floating-point error). Sparse plateaus refine the bounding interval of all '
+                       'near-top rate proposals plus one old row at either end. Existing rows are reused and only '
+                       'midpoints scored. support_rates_ppm and support_offsets_ms bound the original expanded '
+                       'fine box whose common samples stay frozen during these local refinements; these bounds '
+                       'may be wider than the final plotted box. Inactive segments have no completed search. '
+                       'An unresolved rate grid or undefined refinement has no saved peak ellipse. '
+                       'Undefined coarse NCC or an undefined initial common-support grid still leaves no valid '
+                       'fine fit to retain. '
+                       'This resolves nominated peaks; '
+                       'it does not rule out peaks missed by the initial grids.',
         'correction': f"t' = t - offset_ms / 1000 - rate_ppm * 1e-6 * (t - centre_s): a sample of the {sensor} stream "
                       f"at frame i (t = i / fps) of segment j (start_frame <= i < end_frame) belongs at {reference} "
                       "time t'. offset_ms, centre_s and rate_ppm are those of its segment (rate_ppm 0 where it is "
                       f'null: an inactive segment). Positive offset_ms: the {sensor} is late.',
         'segments': f'the frames between breakpoints, in order, covering {covered}; a pair without breakpoints has one '
                     'segment.',
+        'fit_status': 'per segment: fitted (completed fine search); undefined coarse NCC (no coarse cell has '
+                      'defined NCC with the minimum real-pair count); too little motion (insufficient activity '
+                      'on available sensor samples before fine search); insufficient common samples (the fine '
+                      'box has fewer than max(2, ceil(breakpoints.min_common_s * fps)) common samples); '
+                      'too little common motion (insufficient activity on the fine common samples); '
+                      'undefined common NCC (the initial common-support fine grid is undefined). Motion duration is '
+                      'controlled by correction.min_active_s. Reference activity windows stay within valid '
+                      'continuous runs; invalid frames and isolated samples contribute no activity. '
+                      'Only fitted segments have a fitted rate.',
+        'fine_samples': 'per segment, the number of sensor samples in the last attempted frozen fine-search '
+                        'support. Null if no fine box was attempted. A count is retained even if that box '
+                        'aborted for insufficient samples, motion or defined NCC; it is not necessarily a '
+                        'completed fit. Expanding a box replaces its support and this final count.',
         'resampling': f"to put a stream on the {reference} frames, interpolate each segment's samples at their "
                       f'corrected times, within that segment only (never across a breakpoint). {reference} frames no '
                       'segment reaches have no data (a negative step loses that time; do not fill it in); where two '
@@ -107,21 +167,32 @@ def model(reference, sensor='sensor', covered='the take'):
                    'offset[j+1] + rate[j+1] * 1e-3 * (time_s - centre[j+1]) - (offset[j] + rate[j] * 1e-3 * (time_s - '
                    f'centre[j])); negative = the {sensor} lost that much time.',
         'centre_s': f"the time the segment's offset holds at, the mean time weighted by the squared {reference} "
-                    'derivative: there a change of the rate leaves the best offset in place when '
+                    'derivative, computed within valid continuous runs only (invalid frames and isolated '
+                    'samples carry zero weight): there a change of the rate leaves the best offset in place when '
                     f'{sensor} and {reference} have the same waveform.',
-        'plateaus': "per segment the peak of its fit: rate_plateau_ppm, the rates whose best NCC is within "
+        'ncc_peak_margin': 'the smallest segment peak margin over the whole-frame lags within '
+                           'correction.margin_range_s: the best NCC minus the best NCC at least '
+                           'correction.margin_exclude_ms away. Each segment uses one fixed set of finite '
+                           'sensor samples whose entire lag-query interval stays within one valid reference '
+                           'run; cubic interpolation never crosses a reference gap. Null when no segment has '
+                           'enough common samples or a defined peak and competing NCC.',
+        'plateaus': "per segment the connected plateau of the selected peak: rate_plateau_ppm, the rates whose best NCC is within "
                     "correction.rate_plateau_tolerance of the segment's best, and offset_plateau_ms, the offsets whose "
                     'best NCC over the rates is (both null: an inactive segment); at_grid_end: the plateau reaches an '
                     'end of its search grid, so it is wider.',
         'peak_ellipse': 'per segment, a quadratic fitted to its NCC near the peak (within '
-                        'correction.ellipse_fit_drop): area_ms_ppm, the area (ms x ppm) of its contour at '
+                        'max(correction.ellipse_fit_drop, correction.rate_plateau_tolerance), the same mask '
+                        'used for connectivity): area_ms_ppm, the area (ms x ppm) of its contour at '
                         'correction.rate_plateau_tolerance below its top; tilt, the correlation of offset and rate '
-                        '(how far a change of the rate moves the best offset).',
+                        '(how far a change of the rate moves the best offset); null when no single ellipse describes the peak, '
+                        'including disconnected near-optimal basins, fewer than 10 near-top grid cells or '
+                        'a quadratic without a valid peak. Inactive segments have no completed fine search '
+                        'and no ellipse.',
         'rate_ppm': 'per segment, the rate of maximum NCC of the segment, always used: each segment is fitted on its '
                     'own (a breakpoint can hide a small step or come with a change of the rate, so one rate for the '
                     "take need not fit its segments); rate_plateau_width_ppm: the width of its plateau, its "
                     "uncertainty (a short segment's is wide); null rate and width: an inactive segment.",
-        'active': 'false: the segment has too little motion to fit; it keeps its breakpoint-search shift as offset '
+        'active': 'false: insufficient motion, samples or defined NCC (see fit_status); keeps its search shift as offset '
                   'and has no rate.',
     }
 
@@ -152,6 +223,13 @@ def caveat(what, takes, meaning, advice):
 
 
 FLAG_CAVEATS = {
+    'rate grid unresolved': ('a rate plateau still has too few sampled points at the configured refinement limit.',
+                             'inspect the search and rate_search diagnostics before using its plateau; '
+                             'a smaller minimum step can resolve the nominated peak further.'),
+    'rate refinement undefined': ('new midpoint or sub-grid NCC was undefined after a finite fine grid was found; '
+                                  'the last valid grid and its frozen support are retained, with no peak ellipse.',
+                                  'inspect rate_search.failures and the sampled peak; the correction remains active '
+                                  'but its rate/offset or plateau may be less precisely resolved.'),
     'low NCC': ('the corrected sensor and reference agree poorly over the take (a poor reference, e.g. markers lost, '
                 'or the sensor misbehaving): the correction is uncertain.',
                 "check the take's page; leave it out of timing-sensitive analyses."),
@@ -163,6 +241,10 @@ FLAG_CAVEATS = {
     'rate at grid end': ('a segment\'s fitted clock rate reaches the end of its search grid: the true rate may lie '
                          'beyond, so the drift over the segment is uncertain.',
                          'trust the offset near the segment centre (centre_s) more than far from it.'),
+    'offset at grid end': ('a segment\'s offset plateau reaches the correction offset grid end: its peak or '
+                           'uncertainty may extend outside the grid, so the fit may be truncated.',
+                           'check the search page and reference quality before using the correction; a wider '
+                           'search can also introduce a different periodic peak.'),
     'offset near search edge': ('an offset lies near the end of the range the breakpoint search covers: the right one '
                                 'may lie beyond it.',
                                 "check the take's page before using it."),
@@ -190,8 +272,8 @@ def segment_caveats(pairs):
                'resample within each segment only, never across a breakpoint; leave the gap empty.'),
         caveat('inactive segments', [label for label, p in pairs
                                      if any(not s['active'] for s in p.get('segments') or ())],
-               'a segment with too little motion to fit (standing or sitting still): it keeps the breakpoint '
-               "search's offset and has no rate.",
+               'a segment without enough motion, samples or defined NCC (see fit_status): no fitted rate; '
+               "its offset uses the fallback defined in this audit's model.",
                'its timing is less precise; where nothing moves this rarely matters.'),
     ]
 
@@ -201,7 +283,7 @@ def write(path, config, sources, coverage, caveats, **doc):
     source()), what it covers (``coverage``: stream()), its caveats (caveat(); None left out) and the settings of the
     run (``config``, the YAML file) before the takes; non-finite numbers as null (finite()). reconstruct.py is copied
     next to it."""
-    with open(config) as f:
+    with open(config, encoding='utf-8') as f:
         settings = yaml.safe_load(f)
     takes = doc.pop('takes')
     head = dict(description=doc.pop('description'), sources=sources, reconstruction=RECONSTRUCTION,
@@ -209,5 +291,5 @@ def write(path, config, sources, coverage, caveats, **doc):
                 caveats=dict(about=CAVEATS, items=[c for c in caveats if c]))
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(finite(dict(head, **doc, settings=settings, takes=takes)), indent=1,
-                               ensure_ascii=False, allow_nan=False))
+                               ensure_ascii=False, allow_nan=False), encoding='utf-8')
     shutil.copyfile(RECONSTRUCT, path.parent / 'reconstruct.py')

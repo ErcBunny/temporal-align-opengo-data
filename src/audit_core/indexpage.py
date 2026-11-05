@@ -117,7 +117,7 @@ document.addEventListener('mousemove', function (e) {
 '''
 # The notes' sections open and close on their triangle only (a click on the text does nothing, so it can be
 # selected), but a link inside the line (training, calibration, the summary page) navigates; from the keyboard
-# (a click with detail 0) as before.
+# (a click with detail 0) the summary retains its native activation behavior.
 INDEX_NOTES_JS = '''
 document.querySelectorAll('.notes summary').forEach(function (s) {
   var tri = document.createElement('span');

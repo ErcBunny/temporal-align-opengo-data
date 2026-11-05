@@ -48,7 +48,8 @@ def tip(content, text):
 
 
 def inactive_text(what='the OMC foot moves', unit='m/s²'):
-    return (f'Inactive segment: {what} for less than {S.MIN_ACTIVE_S:g} s (moving: shifting its reference by '
+    return (f'Inactive segment: too few common samples, undefined NCC (fit_status), or {what} on common samples '
+            f'for less than {S.MIN_ACTIVE_S:g} s (moving: shifting its reference by '
             f'{S.CP_MIN_SHIFT_MS:g} ms changes it by more than {S.MIN_EXCITATION:g} {unit}, RMS over '
             f'{S.ACTIVITY_WINDOW_S:g} s), too little to fit a clock rate (e.g. squats: the feet stay put). No rate; '
             'the offset (*) keeps the breakpoint search’s constant shift.')

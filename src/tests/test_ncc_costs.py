@@ -1,9 +1,13 @@
 """NCC candidate-side lags and SSE gain against direct enumeration, including the shared GPU.
 
 Run with python src/tests/test_ncc_costs.py or pytest. GPU checks are skipped without CUDA/Triton.
+
+
+Requires pytest and the audit environment; see src/tests/README.md for device-separated commands.
 """
 
 import os
+import pytest
 import subprocess
 import sys
 from pathlib import Path
@@ -181,8 +185,7 @@ def test_inactive_segment_keeps_ncc_lag():
 
 def test_gpu_scores_and_chunks():
     if not accel.gpu_available():
-        print("skipped: no GPU")
-        return
+        pytest.skip('CUDA/Triton unavailable')
     worst = 0.0
     for channels in (1, 2, 3, 6):
         ins, ref, data = pair(channels, 3000)
@@ -231,8 +234,7 @@ def server_case():
     ncc = NumpyNccCosts(ins, ref, 100, data)
     with runner.gpu_server():
         if not os.environ.get("AUDIT_GPU_SERVER"):
-            print("skipped: no GPU server")
-            return
+            raise RuntimeError("CUDA shared server did not start")
         assert accel.mode() == "remote"
         residual = accel.residual_costs(ins, ref, 100, data)
 
@@ -252,6 +254,8 @@ def server_case():
 
 
 def test_gpu_server():
+    if not accel.gpu_available():
+        pytest.skip('CUDA/Triton unavailable')
     env = dict(os.environ, AUDIT_DEVICE="cuda")
     subprocess.run([sys.executable, str(Path(__file__).resolve()), "--server"], env=env, check=True)
 
@@ -260,14 +264,4 @@ if __name__ == "__main__":
     if "--server" in sys.argv:
         server_case()
     else:
-        for test in (
-            test_scores_match_direct_ncc,
-            test_undefined_ncc,
-            test_split_candidates_use_ncc,
-            test_split_degenerate,
-            test_split_ties_and_zero_sse,
-            test_inactive_segment_keeps_ncc_lag,
-            test_gpu_scores_and_chunks,
-            test_gpu_server,
-        ):
-            test()
+        raise SystemExit(pytest.main([__file__, '-q']))

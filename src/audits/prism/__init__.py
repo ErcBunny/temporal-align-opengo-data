@@ -42,8 +42,8 @@ sections), per pair: per foot and per Xsens site, the sites searched over correc
 Newton check's force sum needs common frames: each foot's force is low-passed on its own frames first, then
 interpolated; the Newton subplot draws these low-passed sums. The Newton check applies each foot's correction
 to its force, so its NCC gain is an independent check of the foot corrections. NCC and residual RMS are taken
-over the take without breakpoints.max_shift_s + breakpoints.edge_s at either end, the frames the breakpoint
-search also leaves out.
+over the take without breakpoints.max_shift_s + breakpoints.edge_s at either end.
+Breakpoint search and fine correction have separate filter-edge-only estimation masks.
 
 Figure (top to bottom)
 ----------------------
@@ -62,7 +62,7 @@ Figure (top to bottom)
    first Newton reference): NCC max within +/- ncc_delta.maxlag_s minus NCC at zero lag,
    ncc_delta.win_s windows every ncc_delta.step_s, both sides low-passed at signals.ncc_lowpass_hz first
 7. Correction search (a page of its own, <take>_search.html, linked from the take's page and the
-   index): a wide row per segment of each pair, the segment's NCC minus its maximum over the rate x
+   index): a wide row per segment of each pair, each layer’s NCC minus its own maximum over the rate x
    offset grid with contours (red: the plateau tolerance), the correction and its rate
 
 Above each pair's first subplot a line gives its correction: per segment the offset at its centre and
@@ -86,4 +86,22 @@ for the Newton check, per reference, the NCC as released / corrected / gain; per
 breakpoints, the correction, the NCC as released / corrected / gain and the NCC peak margin.
 Each column header has a histogram of the column; each take links to its page and its
 correction-search page; the notes link the config copy and the alignment file.
+
+The default estimation window for breakpoint and correction searches is edge-only.
+Breakpoint search omits filter edges only. Sensor and reference masks are independent;
+NCC nominates whole and side lags on real pairs. Each cut freezes its whole/split common
+sensor samples, then compares split SSE with the best constant-lag SSE covering that
+entire set. Both sides need breakpoints.min_common_s of real pairs and common samples.
+Reference queries may cross the numeric sensor-side boundary. Fine correction freezes one real sample set per box, recomputing the whole box when
+widened and rejecting query intervals crossing reference gaps. Reported metrics and
+post-fit merge/misfit retain their definitions; see audit_core's method docstring.
+
+Adaptive rate refinement uses audit_core.fitting on the original frozen fine samples: sparse
+selected plateaus halve their local rate spacing, retaining all near-top basins and reusing
+existing rows. correction.rate_refinement controls the point target and step floor; rate_search
+records the actual step and stopping reason; unresolved plateaus are flagged and have no ellipse.
+Undefined midpoint/sub-grid evaluations retain a finite grid correction on the same samples,
+record rate_search.failures and the rate refinement undefined flag, and withhold the ellipse.
+Resolved describes sampling density; global range boundaries are checked separately.
+The step floor may prevent the first halving; enabled=false explicitly disables adaptation.
 """

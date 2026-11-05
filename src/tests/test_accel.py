@@ -1,8 +1,12 @@
 """The GPU paths of audit_core.accel against the NumPy ones (skipped without a GPU): python src/tests/test_accel.py,
 or pytest. The cell NCCs must agree to ~1e-12; the breakpoint search's costs must pick the same shifts and split, also
-when the shifts are taken in chunks of one."""
+when the shifts are taken in chunks of one.
+
+Requires pytest and the audit environment; see src/tests/README.md for device-separated commands.
+"""
 
 import os
+import pytest
 import sys
 from pathlib import Path
 
@@ -34,8 +38,7 @@ def cells_case(rng, c, m, per_s, n_ref=None):
 
 def test_cell_nccs():
     if not gpu():
-        print('skipped: no GPU')
-        return
+        pytest.skip('CUDA/Triton unavailable')
     rng = np.random.default_rng(1)
     worst = 0.0
     for c in (1, 3, 6):
@@ -53,8 +56,7 @@ def test_cell_nccs():
 
 def test_costs():
     if not gpu():
-        print('skipped: no GPU')
-        return
+        pytest.skip('CUDA/Triton unavailable')
     rng = np.random.default_rng(2)
     n, lo, L, m = 6000, 200, 5600, 50
     omc = np.cumsum(rng.standard_normal((n, 2)), axis=0)
@@ -92,5 +94,4 @@ def test_costs():
 
 
 if __name__ == '__main__':
-    test_cell_nccs()
-    test_costs()
+    raise SystemExit(pytest.main([__file__, '-q']))

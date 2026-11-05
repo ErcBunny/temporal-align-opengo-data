@@ -9,7 +9,8 @@ Modules
 - deleva: de Leva's segment parameters (the centre of mass of the Newton check)
 - lr_refine: bounded adaptive refinement of the learned L/R timing candidates
 - fitting: the breakpoint search and the per-segment correction of a pair
-- ncc_costs: NCC candidate-side lags, SSE split gains and integer-lag NCC refits
+- breakpoint_costs: real-pair NCC lag proposals and common-sample SSE split gains
+- ncc_costs: fixed-support NCC statistics used by the legacy acceleration utilities
 - ncc_best_gpu: fused float64 sufficient statistics for those NCC refits on the GPU
 - accel: the inner loops of the breakpoint search and the correction on the GPU (PyTorch with CUDA, and Triton)
   where one is available, else NumPy; one process holds the GPU and serves the workers (AUDIT_DEVICE=cpu: NumPy)
@@ -35,27 +36,40 @@ smoothing for breakpoints, correction, NCC and residual (sigproc.matched()).
 
 Breakpoints
 -----------
-Per pair, from the per-frame squared residual (sensor minus reference, summed over the channels) by binary
-segmentation, without max_shift_s + edge_s at either end: in a segment, the best split k gives each side its
-own shift, maximizing each side's multichannel NCC. The split with the largest SSE drop is tested,
-using the minimum whole-segment SSE as the denominator. Shifts are searched within +/- max_shift_s of the segment's
-center: 0 (as released) for the whole take, then the best shift its side had in the parent's split, so
-several breakpoints can add up beyond that range. A split is a breakpoint when it removes at least min_gain
-of the segment's minimum residual energy over constant shifts, the shift jumps by at least
-min_shift_ms, both sides are at least min_split_s long and both reach an NCC of at least min_side_ncc at
-their best shift (a smaller residual can also come from a waveform mismatch the shift does not explain, and
-the residual cannot tell); then both sides are searched the same way. After the candidate search, every
-segment's integer-frame shift is refitted by maximizing its multichannel NCC in the same search window, and
-breakpoints whose neighbouring shifts differ by less than min_shift_ms are dropped. The shifts are constant
+Per pair, binary segmentation on real sensor/reference pairs, omitting edge_s at the recording ends
+but not reserving max_shift_s. Sensor and reference validity are independent; reference queries may cross
+the numeric sensor-side boundary and never score endpoint copies. Each candidate side and the whole node
+nominate integer shifts by maximum multichannel NCC within +/- max_shift_s of the inherited shift (zero
+at the root). The whole nomination and piecewise nomination define a frozen set of common sensor samples,
+with at least min_common_s on each side. The constant-shift null is refitted by minimum SSE among shifts
+covering every common sample. Gain is one minus the split SSE divided by that null SSE, on the same samples;
+the largest gain is tested against min_gain. Both sides must span min_split_s, their common-sample NCC
+must reach min_side_ncc and their shift difference must reach min_shift_ms. Recursion may accumulate shifts
+beyond the initial search radius. Each final segment is refitted by real-pair integer-lag NCC, and adjacent
+segments with less than min_shift_ms shift difference are merged. Different cuts can have different common
+samples: this gain is a within-cut model comparison, not a claim of identical support across every cut.
+
+The shifts are constant
 per segment, so a long take's steady drift alone can split it: after the correction, a breakpoint whose step
 is below merge_max_step_ms and without which the corrected NCC drops by no more than merge_max_ncc_loss is
 merged (smallest step first, the merged segment searched around its longer part's line; fitting.merge_drift()).
 The breakpoints left are kept only if they remove at least min_misfit_removed of the misfit 1 - NCC of the pair
-as one segment (fitting.misfit_check()): splitting must explain clearly more than a drift does. All of these are
+as one segment (fitting.misfit_check()): splitting must explain clearly more than a drift does. A perfect
+one-segment fit has no misfit to remove and keeps no breakpoints. All of these are
 in the config's breakpoints section.
 
 Correction
 ----------
+Estimation excludes filter edges only, using independent sensor and reference masks. Coarse proposals
+use each candidate's real pairs, with at least breakpoints.min_common_s worth of samples. The fine box
+includes all near-top coarse proposals, including distinct peaks, and freezes one sensor sample set valid throughout the box. Each query's full range must stay in
+one valid reference run, including internal gaps; cubic interpolation is per valid run. Widening the box
+reselects samples and recomputes every cell. The fine support also needs breakpoints.min_common_s worth of
+samples. Refinement stays inside that box, so parameters, plateaus
+and ellipse use the same objective. Disconnected near-optimal basins have no single ellipse;
+true multiple peaks are retained, not smoothed away. Coarse/fine display layers have their own maxima and are labelled
+accordingly. Default reported metric windows use max_shift_s + edge_s margins; UnderPressure uses its
+separately documented intersection of the two recordings’ metric windows.
 Per pair: an offset and a clock rate per segment between its breakpoints, each segment fitted on its own (a
 breakpoint can hide a small step or come with a change of the rate, so one rate for the take need not fit
 its segments), maximizing the segment's zero-lag NCC (multichannel) over the grids of the config's correction
@@ -63,18 +77,37 @@ section, the rates and the offsets coarse to fine (every coarse_step of the grid
 the smallest box around the coarse cells near the segment's best). Each offset holds at its segment's
 centre, the mean time weighted by w(t) = sum over channels of (d reference/dt)^2 (where a small shift
 changes the residual most): there a change of the rate leaves the best offset in place when sensor and
-reference have the same waveform. Offsets are searched around the segment's breakpoint-search shift. The
+reference have the same waveform. Derivatives are computed within valid reference runs only; invalid frames
+and isolated samples have zero weight. Offsets are searched around the segment's breakpoint-search shift. The
 reference is read at sub-frame times by a cubic spline (correction.reference_upsample). The fitted rate is
-always used. Each segment's peak is reported as its plateaus (the rates within
-correction.rate_plateau_tolerance of its best NCC, the offsets whose best NCC over the rates is within it; a
-short segment's rate plateau is wide, its rate poorly determined) and as an ellipse (a quadratic fitted near
-the peak, within correction.ellipse_fit_drop: the area of its contour at the plateau tolerance and its tilt,
-the correlation of offset and rate). The rate and the offset are taken at the peak, refined to sub-grid
+always used. Sparse rate plateaus trigger local step halvings (correction.rate_refinement): all near-top
+rate proposals are retained with a row of padding, existing rows are reused, and new midpoints use the
+original frozen fine samples. Refinement stops with the configured minimum plateau-point count or before
+the next halving crosses the minimum step; an unresolved grid is flagged and has no ellipse. rate_search records the actual
+step, stopping reason and support-defining box. Earlier levels remain available in the search plot.
+The step floor limits the next halving and can prevent even the first; enabled=false explicitly disables
+adaptation. Resolved describes plateau sampling density, not containment within the global rate range.
+Undefined new midpoint NCC retains the last finite grid. Undefined sub-grid NCC uses its best evaluated
+joint rate/offset point. Both keep the finite correction active, record rate_search.failures and the
+rate refinement undefined flag, and withhold its ellipse. Undefined coarse NCC or an undefined initial
+common-support grid still leaves no valid fine fit to retain.
+Each selected peak is reported by its local connected plateau spans (rates and offsets
+within correction.rate_plateau_tolerance of its best NCC; a short segment's rate plateau is wide, its rate
+poorly determined). When a single local quadratic describes the peak, its ellipse is reported too
+(fitted and checked for connectivity within max(correction.ellipse_fit_drop, correction.rate_plateau_tolerance): the area of its contour at the plateau tolerance and its tilt,
+the correlation of offset and rate). No ellipse is reported for fewer than 10 near-top cells,
+a quadratic without a valid peak, or an inactive segment without a completed fine search. The rate and the
+offset are taken at the peak, refined to sub-grid
 precision by a parabola through the best grid point and its neighbours; where grid points tie with the
 maximum (correction.peak_tie_tolerance), each end of that top is refined so, and a top still flat after
-that is taken at its middle. A segment with too little motion (correction.min_excitation, min_active_s) has
-no rate and keeps its integer-lag NCC shift. The NCC peak margin (the peak over the best NCC at least
-correction.margin_exclude_ms away) flags segments a lag a gait cycle off would fit almost as well. No sensor
+that is taken at its middle. Activity differences and RMS windows stay within valid reference runs;
+invalid frames and isolated samples contribute no activity. Activity (correction.min_excitation, min_active_s) is checked on available sensor
+samples before fine search and again on fine common samples. Insufficient motion or samples, or undefined NCC
+(fit_status), leaves no fitted rate and retains the integer-lag NCC shift (UnderPressure defines its own
+nearest-active fallback). The NCC peak margin (the peak over the best NCC at least
+correction.margin_exclude_ms away) flags segments a lag a gait cycle off would fit almost as well. Each segment's
+margin uses common finite sensor samples whose entire lag-query interval stays in one valid reference run.
+No sensor
 series is resampled: each sample keeps its value and is placed at its corrected time (drawn there, so a data
 loss shows as a gap; nothing is filled in), and the smooth reference is interpolated at those times for NCC,
 residual and NCC peak margin. After the correction, the breakpoint search runs once more on the pair as
@@ -89,7 +122,7 @@ view when scrolling) links to the previous / next take, the index and the take's
 toggles the cursor line with the values of every curve at that time (only in the subplot under the cursor),
 toggles the sensor curves between as released (off) and as used for alignment (on; display.curves sets the
 start), and holds plotly's own mode bar on its right. The correction-search page has a wide row per segment
-of each pair: the segment's NCC minus its maximum over the rate x offset grid with contours (red: the plateau
+of each pair: each layer’s NCC minus that layer’s maximum over the rate x offset grid with contours (red: the plateau
 tolerance), the correction and its rate.
 """
 

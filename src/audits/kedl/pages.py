@@ -208,7 +208,7 @@ def build_panels(sig, fits, val, start, xr, xfits):
         p['bands'] += [(a / OMC_FPS, (a + k) / OMC_FPS, OMC_LOST) for a, k in sigproc.runs(bad)]
 
     keys = ('segs', 'cut_times', 'breakpoints', 'offsets', 'centres', 'centres_q', 'rates', 'rate_widths',
-            'rate_spans', 'offset_spans', 'ellipses', 'ncc', 'rms', 'margin', 'active', 'ncc_channels')
+            'rate_spans', 'offset_spans', 'ellipses', 'fit_status', 'fine_samples', 'rate_search', 'ncc', 'rms', 'margin', 'active', 'ncc_channels')
     point = lambda f: {k: sig['feet'][f]['omc'][k] for k in ('along_m', 'below_m', 'set_on')}
     summary = {f: {k: fits[f][k] for k in keys} | {'fps': sig['feet'][f]['fps'], 'delta': sig['feet'][f]['delta'],
                                                    'n_frames': len(sig['feet'][f]['released']), 'point': point(f)}

@@ -1,0 +1,46 @@
+# Running the audit tests
+
+Activate an environment with pytest and the audit dependencies before running
+the tests. NumPy, pandas, SciPy, PyYAML and Plotly are needed by the audits;
+dataset readers also use packages such as h5py and ezc3d. CUDA checks require
+PyTorch with CUDA and Triton. Find a suitable environment among the installed
+mamba/conda environments by checking these dependencies, then activate it.
+
+Run from the repository root:
+
+```bash
+mamba env list  # or: conda env list
+# Activate a suitable environment from the list before running the commands below.
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
+AUDIT_DEVICE=cpu python -m pytest src/tests -q
+AUDIT_DEVICE=cuda python -m pytest src/tests/test_fitting.py src/tests/test_accel.py src/tests/test_ncc_costs.py src/tests/test_breakpoint_costs.py src/tests/test_breakpoint_performance.py src/tests/test_correction_search.py src/tests/test_review_edges.py -q
+AUDIT_DEVICE=cpu python src/tests/test_reconstruct.py
+```
+
+Use separate processes for the CPU and CUDA commands. For an explicitly requested
+CPU pytest session, `conftest.py` hides CUDA before collection, including from
+tests that request CUDA locally. GPU-only cases then skip. The CUDA command
+includes checks of both local kernels and the shared GPU service; if CUDA or
+Triton is unavailable, GPU-only cases skip and do not establish GPU coverage.
+An unset `AUDIT_DEVICE` permits automatic device selection and is not a CPU-only
+verification.
+
+Correction-search regressions cover sparse-plateau refinement and grid-row reuse,
+undefined midpoint/sub-grid fallbacks, global search edges, support reselection
+before refinement, and page/index diagnostics. Deterministic cell-evaluation
+checks guard unnecessary work; full-run timing belongs in release provenance,
+not hardware-dependent wall-clock assertions in unit tests.
+
+The `python src/tests/test_*.py` entry points that invoke pytest require pytest
+as well. The standalone reconstruction checks also need the original datasets
+and their generated alignment files. Unavailable dataset-specific checks use
+explicit pytest skips. The direct reconstruction entry point reports passed,
+skipped, failed and error counts plus unavailable datasets in RECONSTRUCT_RESULT;
+its multi-dataset check still tests every available dataset.
+
+For a verification record, save passed and skipped counts separately, preferably
+from pytest's JUnit XML (`--junitxml=...`), together with the exit status, explicit
+device environment, Python version and dependency versions. Do not prescribe or
+publish a machine-local environment name; select a suitable mamba/conda environment
+using its installed dependencies.
+Run logs and XML reports are local verification artifacts, not tracked files.

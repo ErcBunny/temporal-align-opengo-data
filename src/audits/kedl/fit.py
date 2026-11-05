@@ -47,22 +47,28 @@ def fit_channels(fps, rel, delta, sensor, refs, stack):
         return np.logical_and.reduce([sigproc.valid_at(refs[c][1], tau - delta, OMC_FPS) for c in names])
 
     def fit(breakpoints, shifts):
-        corr = fitting.correct(ins, ref, breakpoints, shifts, fps, use=use0)
+        corr = fitting.correct(ins, ref, breakpoints, shifts, fps, use=search_data, ref_use=search_reference)
         tau = fitting.corrected_times(n, fps, corr)
-        ref_at = sigproc.at_times(ref, tau, fps)
+        ref_at = sigproc.at_times(ref, tau, fps, ref_use=search_reference)
         use = use0 & np.isfinite(ref_at).all(axis=1) & trusted_at(tau)
         return corr, sigproc.ncc0(ins[use], ref_at[use]), tau, ref_at, use
 
-    tests, breakpoints, shifts = fitting.find_breakpoints(ins, ref, fps, use=use0)
+    search_data = np.logical_and.reduce([sensor[c][2] & np.isfinite(sensor[c][1]) for c in names])
+    search_reference = (rel >= S.EDGE_S) & (rel <= t_end - S.EDGE_S)
+    for c in names:
+        search_reference &= sigproc.valid_at(refs[c][1], rel, OMC_FPS) & np.isfinite(ref_full[c])
+    tests, breakpoints, shifts = fitting.find_breakpoints(
+        ins, ref, fps, use=search_data, ref_use=search_reference)
     breakpoints, shifts, best = fitting.merge_drift(tests, breakpoints, shifts, fit)
     breakpoints, shifts, (corr, ncc, tau, ref_at, use), _ = fitting.misfit_check(tests, breakpoints, shifts, best, fit)
     to_q = lambda v: np.interp(v, t, tau) - delta
     channels = {c: (sigproc.ncc0(aligned[c][use0], on_frames[c][use0]),
-                    sigproc.ncc0(aligned[c][use], sigproc.at_times(on_frames[c], tau, fps)[use])) for c in names}
+                    sigproc.ncc0(aligned[c][use], sigproc.at_times(
+                        on_frames[c], tau, fps, ref_use=search_reference)[use])) for c in names}
     out = dict(corr, tests=[[d, tk - delta, g, tb - delta, gb, ok] for d, tk, g, tb, gb, ok in tests],
                tau=tau - delta, ncc=(sigproc.ncc0(ins[use0], ref[use0]), ncc),
                rms=(sigproc.rms(ins[use0], ref[use0]), sigproc.rms(ins[use], ref_at[use])),
-               margin=fitting.peak_margin(ins, ref, corr, fps, use=use0),
+               margin=fitting.peak_margin(ins, ref, corr, fps, use=use0, ref_use=search_reference),
                check=fitting.residual_breakpoints(ins, ref_at, use, fps, to_q), ncc_channels=channels,
                centres_q=[c - delta for c in corr['centres']], ins=ins, shown=shown, ref0=ref, ref_at=ref_at,
                use0=use0, use=use, fps=fps)

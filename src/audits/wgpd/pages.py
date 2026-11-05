@@ -42,7 +42,8 @@ def walkway_note(wx):
         return f'walkway on the Xsens clock: both feet on the mat for less than {S.WX_MIN_COVER_S:g} s'
     passes = ', '.join(f'{lag:.0f}' for _, lag, r in wx['passes'] if r >= S.WX_PASS_MIN_NCC)
     return (f'walkway on the Xsens clock {fit["offsets"][0]:.1f} ms, {fit["rates"][0]:.0f} ppm (margin '
-            f'{fit["margin"]:.2f}, {wx["cover_s"]:.1f} s on the mat)' + (f'; per pass {passes} ms' if passes else ''))
+            f'{fit["margin"]:.2f}, {wx["cover_s"]:.1f} s on the mat)'
+            + (f'; {", ".join(fit["flags"])}' if fit['flags'] else '') + (f'; per pass {passes} ms' if passes else ''))
 
 
 def build_panels(data):
@@ -206,7 +207,7 @@ def build_panels(data):
         return dict(first_released_s=a / FPS, last_released_s=b / FPS, first_s=float(tau[a]), last_s=float(tau[b]))
 
     keys = ('segs', 'cut_times', 'breakpoints', 'offsets', 'centres', 'rates', 'rate_widths', 'rate_spans',
-            'offset_spans', 'ellipses', 'ncc', 'rms', 'margin', 'active', 'flags', 'ncc_channels')
+            'offset_spans', 'ellipses', 'fit_status', 'fine_samples', 'rate_search', 'ncc', 'rms', 'margin', 'active', 'flags', 'ncc_channels')
     nan2 = (float('nan'), float('nan'))
     checks = {key: (res['checks'][key]['ncc'] if res['checks'][key] else nan2) for key in WALKWAY_LABELS}
 
@@ -215,7 +216,9 @@ def build_panels(data):
         if wx is None:
             return None
         fit = lambda f: None if f is None else dict(
-            offset=f['offsets'][0], rate=f['rates'][0], rate_span=f['rate_spans'][0], centre=f['centres'][0],
+            offset=f['offsets'][0], offset_span=f['offset_spans'][0], rate=f['rates'][0],
+            rate_span=f['rate_spans'][0], centre=f['centres'][0], flags=f['flags'],
+            fit_status=f['fit_status'][0], fine_samples=f['fine_samples'][0], rate_search=f['rate_search'][0],
             midpoint=(sum(f['segs'][0]) - 1) / (2 * FPS),
             ncc=f['ncc'], rms=f['rms'], margin=f['margin'])
         return dict(cover_s=wx['cover_s'], stride_s=wx['stride_s'], max_shift_s=wx['max_shift_s'],

@@ -130,7 +130,7 @@ def build_panels(data):
         for name in fitting.pairs() for j, (a, b) in enumerate(res[name]['segs'])], S.SEARCH_ROW_HEIGHT)
     takefigure.breakpoint_marks(panels, {name: takefigure.marks_of(res[name]) for name in fitting.pairs()})
     keys = ('segs', 'cut_times', 'breakpoints', 'offsets', 'centres', 'rates', 'rate_widths', 'rate_spans',
-            'offset_spans', 'ellipses', 'ncc', 'rms', 'margin', 'active', 'ncc_channels')
+            'offset_spans', 'ellipses', 'fit_status', 'fine_samples', 'rate_search', 'ncc', 'rms', 'margin', 'active', 'ncc_channels')
     summary = ({name: {key: res[name][key] for key in keys if key in res[name]} | {'fps': fps}
                 for name in fitting.pairs()}
                | {'Newton': res['Newton']['ncc'], 'fps_check': res['fps_check'], 'fps': fps,

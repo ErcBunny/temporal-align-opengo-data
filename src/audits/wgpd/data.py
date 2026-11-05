@@ -140,8 +140,8 @@ def read_columns(path):
     """{column: array} of the WANTED columns a take's CSV has (not Time; float32), the orientation columns replaced
     by their deviation (orientation_deviation()). From <CACHE_DIR>/<the CSV's path under DATA_DIR>.npz when it was
     written from a CSV of the same file_key() and CACHE_VERSION; else read from the CSV (its Time column checked:
-    the 10 ms grid from 0, else raises) and cached. The CSVs carry ~350 columns, the walkway's as long strings: a
-    full run reads ~46 GB of them, the cache ~1/15 of that."""
+    the 10 ms grid from 0, else raises) and cached. Only needed columns are cached;
+    the walkway's full strings need not be retained."""
     source = np.array(file_key(path) + [CACHE_VERSION], np.int64)
     cached = S.CACHE_DIR / Path(path).relative_to(S.DATA_DIR).with_suffix('.npz') if S.CACHE_DIR else None
     if cached is not None and cached.exists():

@@ -34,4 +34,21 @@ Pairs and checks
 Both checks move each foot's force by its foot's correction; nothing is fitted.
 
 Modules in reading order: settings, data, signals, fit, pages, report.
+
+Breakpoint search omits filter edges only. Sensor and reference masks are independent;
+NCC nominates whole and side lags on real pairs. Each cut freezes its whole/split common
+sensor samples, then compares split SSE with the best constant-lag SSE covering that
+entire set. Both sides need breakpoints.min_common_s of real pairs and common samples.
+Reference queries may cross the numeric sensor-side boundary. Fine correction freezes one real sample set per box, recomputing the whole box when
+widened and rejecting query intervals crossing reference gaps. Reported metrics and
+post-fit merge/misfit retain their definitions; see audit_core's method docstring.
+
+Adaptive rate refinement uses audit_core.fitting on the original frozen fine samples: sparse
+selected plateaus halve their local rate spacing, retaining all near-top basins and reusing
+existing rows. correction.rate_refinement controls the point target and step floor; rate_search
+records the actual step and stopping reason; unresolved plateaus are flagged and have no ellipse.
+Undefined midpoint/sub-grid evaluations retain a finite grid correction on the same samples,
+record rate_search.failures and the rate refinement undefined flag, and withhold the ellipse.
+Resolved describes sampling density; global range boundaries are checked separately.
+The step floor may prevent the first halving; enabled=false explicitly disables adaptation.
 """

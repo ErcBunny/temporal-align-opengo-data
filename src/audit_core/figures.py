@@ -69,7 +69,10 @@ def coarse_steps_text(step='coarse_step', sites='Xsens sites'):
 
 def fine_steps_text(sites='Xsens sites'):
     """coarse_steps_text() of the fine steps."""
-    return coarse_steps_text('fine_step', sites)
+    text = coarse_steps_text('fine_step', sites)
+    if P.RATE_REFINEMENT['enabled']:
+        text = 'initial ' + text + '; sparse rate plateaus are adaptively refined'
+    return text
 
 
 def smoothed_like_omc():
@@ -90,6 +93,18 @@ def depth_color(name, depth):
 def released(name):
     """The light version of a pair's color, for its curve as released (the corrected one is dark)."""
     return depth_color(name, 3)
+
+
+def plot_array(values):
+    """A float32 display copy with nonfinite samples represented as gaps.
+
+    Breakpoint costs use -inf for invalid split candidates. Sending infinity
+    in Plotly's typed arrays makes a WebGL line disappear, including its finite
+    portions. NaN marks a gap instead; never mutate the estimation arrays.
+    """
+    out = np.array(values, dtype=np.float32, copy=True)
+    out[~np.isfinite(out)] = np.nan
+    return out
 
 
 def line(x, y, label, color, width=1, group=None, showlegend=True, dash=None, hover=True, ends=False, view=None):
@@ -144,11 +159,11 @@ def search_subtitles(levels, steps):
     """The correction search's title: per segment ΔNCC over the rate x offset grid, ``levels`` its contours,
     ``steps`` its coarse steps (coarse_steps_text())."""
     return ('Correction search: NCC of each segment over the rate x offset grid',
-            f'color: ΔNCC = NCC minus its maximum (clipped at -{P.SEARCH_NCC_RANGE:g}); lines: the segment\'s '
+            f'color: ΔNCC = NCC minus each layer’s own maximum (clipped at -{P.SEARCH_NCC_RANGE:g}); lines: the segment\'s '
             'offset / rate',
             f'{steps}; dotted magenta box: the fine search',
             'contours at ΔNCC = ' + ', '.join(f'-{v:g} ({c})' for v, c in zip(levels, CONTOUR_NAMES))
-            + f'; dashed cyan: the peak ellipse at -{P.RATE_PLATEAU_TOL:g}')
+            + f'; dashed cyan when available: the peak ellipse at -{P.RATE_PLATEAU_TOL:g}')
 
 
 GAP_IN_GROUP_PX = 10         # between the subplots of one group (each group starts with a title)
@@ -302,7 +317,7 @@ def heatmap_items(hm, suffix, top, length, right, group):
                                                len=length, thickness=10, tickfont=dict(size=9),
                                                tickformat=f'.{P.SEARCH_NCC_DECIMALS}f',
                                                title=dict(text='ΔNCC', side='right', font=dict(size=10))),
-                                 hovertemplate='rate %{customdata[1]:.0f} ppm<br>offset %{customdata[2]:.1f} ms<br>'
+                                 hovertemplate=(g['objective'] + '<br>' if g.get('objective') else '') + 'rate %{customdata[1]:.3f} ppm<br>offset %{customdata[2]:.1f} ms<br>'
                                                'NCC %{customdata[0]:.4f}, ΔNCC %{z:.4f}<extra></extra>',
                                  **group, **checks()))
         gx, gy = edge_lines(cell_edges(g['x']), cell_edges(g['y']), hole if lower else None)
@@ -313,7 +328,7 @@ def heatmap_items(hm, suffix, top, length, right, group):
         width, legendgroup = 2 if color == CONTOUR_COLORS[0] else 1, f'contour {i} {suffix}'
         traces.append(go.Contour(x=g['x'], y=g['y'], z=g['z'], showscale=False, showlegend=False, hoverinfo='skip',
                                  contours=dict(start=level, end=level, size=1, coloring='lines'),
-                                 line=dict(color=color, width=width, smoothing=1.3), legendgroup=legendgroup,
+                                 line=dict(color=color, width=width, smoothing=0), legendgroup=legendgroup,
                                  colorscale=[[0, color], [1, color]], **group, **checks()))
         # the legend entry (a contour trace has none of its own); a click on it shows / hides the contour. A
         # white line would not show on the legend's white: drawn gray, named white.
@@ -325,14 +340,20 @@ def heatmap_items(hm, suffix, top, length, right, group):
 
 def search_heatmap(search, j):
     """The heatmap (build_panels()) of segment j's search (correct()), rate across and offset up: its coarse
-    grid and, drawn over it, its fine box (an active segment's), as NCC minus the segment's maximum; the
+    grid and, drawn over it, its fine box (an active segment's). Each layer shows NCC minus its own
+    maximum (different supports); the
     contours (level, color, legend name) on the top layer (the fine box holds every contour level of an active
     segment, by its construction)."""
-    layers = [search['coarse'][j]] + ([search['fine'][j]] if search['fine'][j] is not None else [])
-    top = max(np.nanmax(g['grid']) for g in layers)
+    previous = search.get('rate_levels', [[] for _ in search['fine']])[j]
+    layers = [search['coarse'][j]] + previous + ([search['fine'][j]] if search['fine'][j] is not None else [])
     levels = [P.RATE_PLATEAU_TOL] + P.SEARCH_CONTOURS
     names = [f'contour: ΔNCC = -{v:g}' + (' (plateau)' if k == 0 else '') for k, v in enumerate(levels)]
-    return dict(layers=[dict(x=g['rates'], y=g['offsets'], z=(g['grid'] - top).T, ncc=g['grid'].T) for g in layers],
+    return dict(layers=[dict(x=g['rates'], y=g['offsets'],
+                            z=(g['grid'] - np.max(g['grid'][np.isfinite(g['grid'])])).T
+                              if np.isfinite(g['grid']).any() else np.full(g['grid'].T.shape, np.nan),
+                            ncc=g['grid'].T,
+                            objective=('coarse proposal; own maximum' if i == 0 else 'fixed samples; fine maximum'))
+                        for i, g in enumerate(layers)],
                 zmin=-P.SEARCH_NCC_RANGE, contours=list(zip([-v for v in levels], CONTOUR_COLORS, names)))
 
 
@@ -340,18 +361,22 @@ def fine_window_marks(search, j):
     """Segment j's search row (correct()): the view its grid opens with (rates, offsets: lowest, highest; None
     for all) and the outline of its fine box (lines, build_panels(): a rectangle around its cells, rate across;
     none without a fine box). The view is each fine window and a coarse step beyond either end, within the
-    grid searched, so the boundary to the coarse cells is in view (all of the grid without a fine box)."""
+    grid searched, so the boundary to the coarse cells is in view (all of the grid without a fine box).
+    Adaptively refined boxes use a local margin instead: 10% of their span or two final rate steps."""
     rv, ov, outline = None, None, []
     (r_step, o_step), box, rates = search['coarse_steps'], search['fine'][j], search['coarse'][j]['rates']
     if box is not None:
+        if search.get('rate_levels', [[] for _ in search['fine']])[j]:
+            r_step = max(2 * (box['rates'][1] - box['rates'][0]), .1 * np.ptp(box['rates']))
         rv = (max(box['rates'][0] - r_step, rates[0]), min(box['rates'][-1] + r_step, rates[-1]))
     w, offsets = search['offset_windows'][j], search['coarse'][j]['offsets']
     if w is not None:
         ov = (max(w[0] - o_step, offsets[0]), min(w[1] + o_step, offsets[-1]))
     if box is not None:
         (x0, x1), (y0, y1) = cell_edges(box['rates'])[[0, -1]], cell_edges(box['offsets'])[[0, -1]]
-        label = (f'fine search [{box["rates"][0]:.0f}, {box["rates"][-1]:.0f}] ppm × '
-                 f'[{box["offsets"][0]:.1f}, {box["offsets"][-1]:.1f}] ms')
+        label = (f'fine search [{box["rates"][0]:g}, {box["rates"][-1]:g}] ppm × '
+                 f'[{box["offsets"][0]:.1f}, {box["offsets"][-1]:.1f}] ms; '
+                 f'rate step {box["rates"][1] - box["rates"][0]:g} ppm')
         outline = [line([x0, x1, x1, x0, x0], [y0, y0, y1, y1, y0], label, FINE_WINDOW_COLOR, width=1.5, dash='dot',
                         hover=False)]
     return (rv, ov), outline
@@ -509,7 +534,7 @@ def render_plotly(panels, title=None, view=None):
             legendgroup = ln['group'] or (f'ends {suffix} {i}' if ln['ends'] else None)
             # a curve of one view: the toolbar's toggle finds it by its meta
             in_view = dict(meta=ln['view'], visible=ln['view'] == view) if ln['view'] and view else {}
-            fig.add_trace(scatter(x=np.asarray(ln['x'], np.float32), y=np.asarray(ln['y'], np.float32),
+            fig.add_trace(scatter(x=plot_array(ln['x']), y=plot_array(ln['y']),
                                   mode='lines', name=ln['label'],
                                   line=dict(color=ln['color'], width=ln['width'], dash=ln['dash']),
                                   legendgroup=legendgroup, showlegend=ln['showlegend'],

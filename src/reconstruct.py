@@ -5,6 +5,14 @@ next to every alignment file (<dataset>_alignment.json) and is meant to be read 
 function, rebuild_<dataset>(), that states which files it reads, how it puts their samples on frames and how it
 applies the correction; the two shared steps are segment_times() and resample().
 
+For the six reference-based audits with segment mappings (hgom, humaps, kedl, prism, underpressure, wgpd),
+the model.breakpoint_search and model.fine_search descriptions and the breakpoints.min_common_s setting document
+how the audit estimated its segments. Reconstruction applies the saved segment mappings; it does not rerun that search.
+Per-segment rate_search records adaptive grid spacing, plateau sampling and the original frozen support box.
+These diagnostics and the rate-grid quality flag do not alter reconstruction: only the saved final mapping is applied.
+rate_search.failures explains undefined midpoint/sub-grid evaluations and the retained valid grid. These fallbacks
+also use the saved final offset_ms and rate_ppm; reconstruction never attempts to repeat the failed search.
+
     python reconstruct.py ALIGNMENT_JSON DATA_DIR TAKE [--recording NAME] [--out FILE.csv]
     python reconstruct.py ALIGNMENT_JSON --list            # the takes in the file
 
@@ -76,14 +84,18 @@ def resample(values, times, seg, grid):
     for k in np.unique(seg[seg >= 0]):
         idx = np.flatnonzero(seg == k)
         tt = times[idx]
-        inside = np.flatnonzero((grid >= tt[0]) & (grid <= tt[-1]))
+        # Origin/offset subtraction can put an endpoint a few ulps away from
+        # its identical output-grid time. Include that sample without extrapolation.
+        eps = 32 * np.finfo(float).eps * max(1.0, np.max(np.abs(tt)))
+        inside = np.flatnonzero((grid >= tt[0] - eps) & (grid <= tt[-1] + eps))
+        query = np.clip(grid[inside], tt[0], tt[-1])
         for c in range(values.shape[1]):
             v = values[idx, c]
             ok = np.isfinite(v)
             if ok.sum() < 2:
                 continue
-            near = np.interp(grid[inside], tt, ok.astype(float)) > 1 - 1e-9
-            out[inside[near], c] = np.interp(grid[inside[near]], tt[ok], v[ok])
+            near = np.interp(query, tt, ok.astype(float)) > 1 - 1e-9
+            out[inside[near], c] = np.interp(query[near], tt[ok], v[ok])
     return out
 
 
@@ -470,7 +482,7 @@ def dataset_of(path):
 def rebuild(alignment, data_dir, take, recording=None):
     """The take's corrected data (a DataFrame) from the alignment file at ``alignment`` and the dataset at
     ``data_dir``."""
-    align = json.loads(Path(alignment).read_text())
+    align = json.loads(Path(alignment).read_text(encoding='utf-8'))
     if take not in align['takes']:
         raise SystemExit(f'{take}: not in {alignment} (--list shows the takes)')
     return REBUILD[dataset_of(alignment)](align, Path(data_dir), take, recording=recording)
@@ -486,7 +498,7 @@ def main(argv=None):
     p.add_argument('--list', action='store_true', help='list the takes in the alignment file')
     a = p.parse_args(argv)
     if a.list:
-        print('\n'.join(json.loads(Path(a.alignment).read_text())['takes']))
+        print('\n'.join(json.loads(Path(a.alignment).read_text(encoding='utf-8'))['takes']))
         return
     if not (a.data_dir and a.take):
         p.error('give DATA_DIR and TAKE (or --list)')

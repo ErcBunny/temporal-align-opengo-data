@@ -50,7 +50,8 @@ def percentile_ylim(p):
 
 def split_tests(p, name, tests, tag=''):
     """One pair's split tests (fitting.find_breakpoints()) on a breakpoint-search panel: a curve per test,
-    lighter = deeper, and a dot at its best split (filled: accepted)."""
+    lighter = deeper, and a dot at its best split (filled: accepted). Invalid
+    split gains remain nonfinite here; the renderer shows those samples as gaps."""
     depths = set()
     for depth, tk, gain, tb, gb, ok in tests:
         color = figures.depth_color(name, depth)
@@ -81,14 +82,26 @@ def segment_row_title(label, corr, j, start_s, end_s, centre_s):
     """The title of a correction-search row: the pair, the segment and its time span, where its offset holds,
     its peak ellipse, and whether it is inactive."""
     e = corr['ellipses'][j]
+    history = corr.get('search', {}).get('support', [])
+    support = ''
+    if history and history[j]:
+        count = history[j][-1]['samples']
+        support_label = 'fixed support' if corr['active'][j] else 'last attempted support'
+        support = f'; {support_label}: {count} sample' + ('' if count == 1 else 's')
+    diagnostic = corr.get('rate_search', [None] * len(corr['segs']))[j]
+    rate_grid = (f'; rate grid {diagnostic["final_step_ppm"]:g} ppm, '
+                 f'{diagnostic["plateau_points"]} plateau points; {diagnostic["status"]}'
+                 if diagnostic and diagnostic['final_step_ppm'] is not None else '')
     return (f'{label}, segment {j + 1} of {len(corr["segs"])}: {start_s:.1f} to {end_s:.1f} s, offset at '
             f'{centre_s:.1f} s' + (f'; peak ellipse {e["area"]:.0f} ms x ppm, tilt {e["tilt"]:.2f}' if e else '')
+            + support + rate_grid
             + inactive_note(corr, j))
 
 
 def inactive_note(corr, j):
     """', inactive: ...' for an inactive segment of a correction, else ''."""
-    return '' if corr['active'][j] else ', inactive: no rate, keeps its search shift'
+    return '' if corr['active'][j] else (', inactive: ' + corr.get('fit_status', ['unidentified'] * len(corr['active']))[j]
+                                        + '; no fitted rate')
 
 
 def search_rows(panels, rows, row_height, steps=None):

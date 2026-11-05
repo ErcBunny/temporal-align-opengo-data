@@ -72,7 +72,7 @@ Breakpoints and correction
 --------------------------
 The shared ones (src/audit_core, as in the PRISM / HUMAPS audits): per foot a binary segmentation of the per-frame
 squared residual (over the channels) into segments, each candidate side choosing its lag by maximum NCC
-and each split scored against the minimum whole-segment SSE; then per segment an offset and a clock rate maximizing
+and each split checked against the minimum feasible constant-lag SSE on common samples; then per segment an offset and a clock rate maximizing
 its NCC, coarse to fine; see cfg/audit_wgpd.yaml. The NCC and residual RMS are taken over the take without
 max_shift_s + edge_s at either end, the insole's data frames and the Xsens's error-free ones. The checks
 apply each foot's correction to its force (low-passed first) and fit nothing.
@@ -101,4 +101,21 @@ corrected foot stays in the column histograms. The takes not audited are listed 
 alignment file (wgpd_alignment.json) has all it takes to build the corrected data (ALIGNMENT_MODEL), per take its
 status and per foot the correction with its plateaus and the metrics, and the checks. A take page with quality
 flags has a banner explaining that the correction is still applied.
+
+Breakpoint search omits filter edges only. Sensor and reference masks are independent;
+NCC nominates whole and side lags on real pairs. Each cut freezes its whole/split common
+sensor samples, then compares split SSE with the best constant-lag SSE covering that
+entire set. Both sides need breakpoints.min_common_s of real pairs and common samples.
+Reference queries may cross the numeric sensor-side boundary. Fine correction freezes one real sample set per box, recomputing the whole box when
+widened and rejecting query intervals crossing reference gaps. Reported metrics and
+post-fit merge/misfit retain their definitions; see audit_core's method docstring.
+
+Adaptive rate refinement uses audit_core.fitting on the original frozen fine samples: sparse
+selected plateaus halve their local rate spacing, retaining all near-top basins and reusing
+existing rows. correction.rate_refinement controls the point target and step floor; rate_search
+records the actual step and stopping reason; unresolved plateaus are flagged and have no ellipse.
+Undefined midpoint/sub-grid evaluations retain a finite grid correction on the same samples,
+record rate_search.failures and the rate refinement undefined flag, and withhold the ellipse.
+Resolved describes sampling density; global range boundaries are checked separately.
+The step floor may prevent the first halving; enabled=false explicitly disables adaptation.
 """

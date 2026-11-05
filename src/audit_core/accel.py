@@ -1,17 +1,16 @@
-"""The inner loops of the breakpoint search and the correction (fitting) on the GPU where one is available, else
-with NumPy (the results agree to ~1e-12, up to the rare tie the summation order breaks the other way): the NCC of a
-segment at a batch of (rate, offset) cells (a fused Triton kernel, float64: one pass over the frames, nothing but
-its partial sums in GPU memory), and the breakpoint search's residuals at a window of whole-frame shifts (PyTorch,
-in chunks of shifts). Candidate-side lags maximize NCC using batched interval moments; final coarse lags
-maximize NCC using fused float64 sufficient statistics
-(ncc_best_gpu); their contexts reuse the residual search's input tensors and its server connection.
+"""CPU, local CUDA and shared CUDA implementations of audit fitting objectives.
 
-One process holds the GPU (a CUDA context alone takes ~0.6 GB): an audit's main() runs its worker pool inside
-runner.gpu_server(), which starts serve() in a process of its own (spawned: neither the main process nor the
-workers, forked from it, initialize CUDA) and tells the workers where it listens (AUDIT_GPU_SERVER); the workers
-send it their batches (the arrays of a segment once) and get the results back. Without the server (a script calling
-fitting directly), a process uses the GPU itself. Without a GPU, PyTorch or Triton, or with AUDIT_DEVICE=cpu, NumPy
-does it all."""
+BreakpointCosts supplies real-pair NCC lag proposals and common-sample SSE split
+checks. Coarse correction cells use their own real pairs with a minimum count;
+fine cells use fixed common samples. CUDA kernels accumulate float64 moments.
+Moment workspaces are batched, but breakpoint prefix storage still grows with
+node length, lag count and channels. Residual-only and fixed-support NCC adapters
+are legacy utilities; current segmentation uses breakpoint_costs().
+
+An audit creates its workers inside runner.gpu_server(), so one spawned process
+owns CUDA and workers submit batches. Direct fitting calls can use local CUDA.
+Without CUDA, PyTorch or Triton, or with AUDIT_DEVICE=cpu, fitting uses NumPy.
+"""
 
 import importlib.util
 import itertools
@@ -25,6 +24,8 @@ import numpy as np
 GPU_CHUNK_ELEMENTS = 2 ** 22
 # The frames each GPU program of the cell kernel sums over.
 CELL_BLOCK = 1024
+# Bound temporary cell moments independently of recording length or grid width.
+CELL_MOMENT_ELEMENTS = 2 ** 22
 # The references and residual searches the server keeps per worker (the latest; a worker uses one at a time).
 SERVER_KEEP = 2
 
@@ -87,9 +88,23 @@ def cell_nccs(ref, t_seg, x, xx, rates_ppm, offsets_ms, tc, per_s):
     return _cell_nccs_numpy(ref, t_seg, x, xx, rates_ppm, offsets_ms, tc, per_s)
 
 
+def intersection_nccs(ref, t_seg, x, rates, offsets, tc, per_s, ref_use, fps, min_count=2):
+    """Coarse proposals only: every candidate uses its own real reference pairs."""
+    from . import correction_costs as costs
+    if mode() == 'remote':
+        return client().call('intersection_cells', ref.key, t_seg, x, rates, offsets, tc,
+                             per_s, ref_use, fps, min_count)
+    fn = costs.cuda_scores if mode() == 'local' else costs.numpy_scores
+    return fn(ref, t_seg, x, None, rates, offsets, tc, per_s,
+              min_count=min_count, ref_use=ref_use, ref_fps=fps)
+
+
 def residual_costs(ins_ch, omc_ch, lo, data):
-    """The breakpoint search's costs on the GPU (or the server's): an object with split() and best() as
-    fitting.CumulativeCosts; see GpuCosts. On the CPU, fitting.CumulativeCosts is the one."""
+    """Legacy residual-only GPU adapter with split()/best(); see GpuCosts.
+
+    Current breakpoint estimation uses breakpoint_costs(), including independent
+    reference validity. The CPU compatibility adapter is fitting.CumulativeCosts.
+    """
     if mode() == 'cpu':
         raise RuntimeError('residual_costs() runs on the GPU; on the CPU use fitting.CumulativeCosts')
     if mode() == 'remote':
@@ -98,7 +113,7 @@ def residual_costs(ins_ch, omc_ch, lo, data):
 
 
 def correlation_costs(ins_ch, omc_ch, lo, data):
-    """Best-only NCC coarse-lag selection on the shared GPU."""
+    """Legacy fixed-support NCC coarse-lag selection on the shared GPU."""
     from .ncc_costs import GpuNccCosts
     if mode() == 'remote':
         return _RemoteCosts(client().call('ncc_best_costs', ins_ch, omc_ch, lo, data))
@@ -113,6 +128,15 @@ def correlation_for_residual(residual):
     if isinstance(residual, _RemoteCosts):
         return _RemoteNccBest(residual.key)
     return GpuNccCosts.from_residual(residual)
+
+
+def breakpoint_costs(ins_ch, omc_ch, lo, data, ref_use, min_count):
+    """Real-pair proposals and common-sample SSE checks, on CPU or the one shared GPU."""
+    from .breakpoint_costs import BreakpointCosts
+    args = (ins_ch, omc_ch, lo, data, ref_use, min_count)
+    if mode() == 'remote':
+        return _RemoteBreakpointCosts(client().call('breakpoint_costs', *args))
+    return BreakpointCosts(*args, cuda=mode() == 'local')
 
 
 # --- NumPy ---
@@ -131,6 +155,7 @@ def _cell_nccs_numpy(ref, t_seg, x, xx, rates_ppm, offsets_ms, tc, per_s):
         for k in range(len(y)):
             lo = ref[k, i]
             y[k] = lo + f * (ref[k, i + 1] - lo)
+        y -= y[:, :1]  # anchor before moments: large channel DC must not erase variance
         ys = y.sum(axis=1)
         out[p] = np.vdot(x, y) / np.sqrt(xx * (np.vdot(y, y) - np.vdot(ys, ys) / m))
     return out
@@ -157,7 +182,7 @@ def _cell_kernel():
 
         # tc and per_s float64: Triton binds a Python float as float32 unless told otherwise (7 digits: t - tc and
         # the position on the dense grid would lose the sub-sample fraction)
-        @triton.jit
+        @triton.jit(do_not_specialize=['m', 'L', 'nblk', 'last'])
         def cells(t_ptr, x_ptr, ref_ptr, rate_ptr, off_ptr, part_ptr, m, L, nblk, tc: tl.float64, per_s: tl.float64,
                   last, C: tl.constexpr, BLOCK: tl.constexpr):
             p = tl.program_id(0)
@@ -169,13 +194,21 @@ def _cell_kernel():
             pos = tl.minimum(tl.maximum(pos, 0.0), last)
             i = tl.minimum(pos.to(tl.int64), last - 1)
             f = pos - i.to(tl.float64)
+            t0 = tl.load(t_ptr)
+            pos0 = (t0 - tl.load(off_ptr + p) / 1000.0 - tl.load(rate_ptr + p) * 1e-6 * (t0 - tc)) * per_s
+            pos0 = tl.minimum(tl.maximum(pos0, 0.0), last)
+            i0 = tl.minimum(pos0.to(tl.int64), last - 1)
+            f0 = pos0 - i0.to(tl.float64)
             sxy = tl.zeros([BLOCK], dtype=tl.float64)
             syy = tl.zeros([BLOCK], dtype=tl.float64)
             out = part_ptr + (p * nblk + b) * (2 + C)
             for c in tl.static_range(C):
                 lo = tl.load(ref_ptr + c * L + i, mask=mask, other=0.0)
                 hi = tl.load(ref_ptr + c * L + i + 1, mask=mask, other=0.0)
-                y = tl.where(mask, lo + f * (hi - lo), 0.0)
+                a0 = tl.load(ref_ptr + c * L + i0)
+                b0 = tl.load(ref_ptr + c * L + i0 + 1)
+                anchor = a0 + f0 * (b0 - a0)
+                y = tl.where(mask, lo + f * (hi - lo) - anchor, 0.0)
                 sxy += tl.load(x_ptr + c * m + j, mask=mask, other=0.0) * y
                 syy += y * y
                 tl.store(out + 2 + c, tl.sum(y, axis=0))
@@ -190,17 +223,21 @@ def _cell_nccs_cuda(ref, t_seg, x, xx, rates_ppm, offsets_ms, tc, per_s):
     import torch
     c, m = x.shape
     L = ref.shape[1]
-    rates, offs = _gpu(np.asarray(rates_ppm, np.float64)), _gpu(np.asarray(offsets_ms, np.float64))
+    rates, offs = _gpu(rates_ppm), _gpu(offsets_ms)
     nblk = -(-m // CELL_BLOCK)
+    batch = max(1, CELL_MOMENT_ELEMENTS // max(nblk * (2 + c), 1))
+    if len(rates) > batch:
+        return np.concatenate([_cell_nccs_cuda(ref, t_seg, x, xx, rates[a:a + batch],
+            offs[a:a + batch], tc, per_s) for a in range(0, len(rates), batch)])
     part = torch.empty((len(rates), nblk, 2 + c), dtype=torch.float64, device='cuda')
     _cell_kernel()[(len(rates), nblk)](_gpu(t_seg), _gpu(x), ref, rates, offs, part, m, L, nblk, float(tc),
-                                       float(per_s), L - 1, C=c, BLOCK=CELL_BLOCK)
+                                       float(per_s), L - 1, C=c, BLOCK=CELL_BLOCK, enable_fp_fusion=False)
     s = part.sum(dim=1)
     return (s[:, 0] / torch.sqrt(xx * (s[:, 1] - (s[:, 2:] ** 2).sum(dim=1) / m))).cpu().numpy()
 
 
 class GpuCosts:
-    """The breakpoint search's costs (fitting.binary_segmentation()) on the GPU: the sensor ``ins_ch`` (channels,
+    """Legacy residual-only GPU costs for compatibility callers: ``ins_ch`` (channels,
     L frames from ``lo``) against ``omc_ch`` (channels, n frames) at frame - s for whole-frame shifts s (clamped to
     the ends), the per-frame squared residual summed over the channels and weighted by ``data`` (bool per frame or
     None), its sums over a segment's frames taken chunk by chunk of shifts; only the results leave the GPU."""
@@ -278,6 +315,16 @@ class _RemoteCosts:
 
     def best(self, center, m, a, b):
         return client().call('best', self.key, center, m, a, b)
+
+
+class _RemoteBreakpointCosts(_RemoteCosts):
+    """Common-sample breakpoint context on the shared server."""
+
+    def side_ncc(self, a, b, shift):
+        return client().call('breakpoint_side_ncc', self.key, a, b, shift)
+
+    def scores(self, shifts, a, b):
+        return client().call('breakpoint_scores', self.key, np.asarray(shifts), a, b)
 
 
 class _RemoteNccBest:
@@ -361,6 +408,14 @@ def serve(address, authkey, ready):
                         from .ncc_costs import GpuNccCosts
                         out = next(keys)
                         held[out] = GpuNccCosts(*args)
+                    elif op == 'breakpoint_costs':
+                        from .breakpoint_costs import BreakpointCosts
+                        out = next(keys)
+                        held[out] = BreakpointCosts(*args, cuda=True)
+                    elif op == 'breakpoint_side_ncc':
+                        out = held[args[0]].side_ncc(*args[1:])
+                    elif op == 'breakpoint_scores':
+                        out = held[args[0]].scores(*args[1:])
                     elif op in ('ncc_best_on_residual', 'ncc_split_on_residual'):
                         from .ncc_costs import GpuNccCosts
                         residual = held[args[0]]
@@ -370,6 +425,11 @@ def serve(address, authkey, ready):
                             out = residual._ncc_best.split(residual, *args[1:])
                         else:
                             out = residual._ncc_best.best(*args[1:])
+                    elif op == 'intersection_cells':
+                        from .correction_costs import cuda_scores
+                        key, times, x, rates, offsets, tc, per_s, valid, fps, min_count = args
+                        out = cuda_scores(held[key], _gpu(times), _gpu(x), None, rates, offsets,
+                                          tc, per_s, min_count=min_count, ref_use=_gpu(valid), ref_fps=fps)
                     elif op == 'cells':
                         key, arrays, *rest = args
                         if arrays is not None:

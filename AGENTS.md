@@ -41,6 +41,22 @@ against the audits' own readers and outputs).
 
 ## Documentation consistency
 
+- The six reference-audit notes (hgom, humaps, kedl, prism, underpressure, wgpd) describe the current
+  method and qualitative findings only. Keep measured results, counts, quantiles, model scores, timing,
+  speedup, memory and numerical-parity measurements out of these notes. Citation identifiers, hardware
+  specifications, field definitions and configured method thresholds may remain. Do not retain claims
+  whose quantitative evidence exists only in exploratory outputs, or narrate internal implementation versions.
+- Generate all six reference-audit releases sequentially from one fixed final source/configuration state;
+  do not edit generating inputs during that batch. Keep local run logs out of distributed releases.
+- Define saved segment diagnostics and quality flags in the alignment metadata as well as the relevant
+  generators. Distinguish the estimation window from the reporting window, sensor validity from reference
+  validity, and a search-grid boundary from the breakpoint search radius.
+- Exercise CPU, local CUDA and shared CUDA paths when available. GPU-only tests must explicitly skip when
+  CUDA is unavailable, so a passing CPU run cannot imply GPU coverage.
+- Verification records separate passed, skipped, failed and error counts, record the explicit device
+  environment and interpreter/dependency versions, and identify the tested source state. Release provenance
+  records each dataset's actual sequence and UTC start/end times. Keep only the current release's records
+  in its metadata directory; archive superseded records and raw logs outside distributed outputs.
 - Keep the paper index, audit notes, package docstrings, configuration, report/page generators and alignment
   metadata consistent when a change affects them. Update the generating source for generated descriptions;
   do not fix only a rendered output. Check affected names, years, titles, dataset IDs, counts, scope and links.
@@ -63,6 +79,15 @@ A commit the agent makes always carries its co-author: the message ends with a b
     Co-authored-by: Cursor <cursoragent@cursor.com>
     Co-authored-by: DeepSeek Harness <noreply@deepseek.com>
 
+## Test environment
+
+Find a suitable installed mamba/conda environment providing pytest and the audit dependencies; do not
+prescribe or publish a machine-local environment name, or assume the shell's default Python has the
+dependencies. See `src/tests/README.md` for selection, activation and CPU/CUDA commands. Pytest-based direct
+script entry points also require pytest. Run CPU and CUDA checks in separate processes with `AUDIT_DEVICE`
+set explicitly. An explicit CPU pytest session hides CUDA before collection, so GPU-only tests skip even
+on a GPU host; the CUDA run verifies those paths separately.
+
 ## Parallel jobs: limit BLAS threads
 
 The audits run one worker process per physical core (`run.jobs` in the config). NumPy's BLAS starts a thread per
@@ -81,8 +106,8 @@ Use vectorized operations and parallel computing to speed up scripts whenever po
 ## GPU
 
 The breakpoint search's and the correction's inner loops run on the GPU when PyTorch (with CUDA) and Triton are
-installed (`audit_core/accel.py`; the results agree with NumPy's to ~1e-12). One process holds the GPU: the audits
-create their worker pool inside `runner.gpu_server()`, and the workers send it their batches. A CUDA context alone
-takes ~0.6 GB of GPU memory, so ad-hoc scripts that run a process pool over `fitting` should do the same (wrap the
-pool in `runner.gpu_server()`); a process that calls `fitting` without the server uses the GPU itself.
+installed (`audit_core/accel.py`). One process holds the GPU: the audits create their worker pool inside
+`runner.gpu_server()`, and the workers send it their batches. Each CUDA context consumes GPU memory, so ad-hoc
+scripts that run a process pool over `fitting` should do the same (wrap the pool in `runner.gpu_server()`); a
+process that calls `fitting` without the server uses the GPU itself.
 `AUDIT_DEVICE=cpu` forces NumPy (e.g. to compare the two).

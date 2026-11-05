@@ -24,6 +24,7 @@ EDGE_S: float
 MIN_SEARCH_S: float
 CP_MIN_SHIFT_MS: float
 CP_MIN_GAIN: float
+CP_MIN_COMMON_S: float
 CP_MIN_SPLIT_S: float
 CP_MIN_SIDE_NCC: float
 MERGE_MAX_STEP_MS: float
@@ -34,6 +35,7 @@ SITE_RATES_PPM: tuple    # configspec.Grid
 CORR_OFFSETS_MS: tuple   # configspec.Grid
 PEAK_TIE_TOL: float
 RATE_PLATEAU_TOL: float
+RATE_REFINEMENT: dict   # adaptive rate grid: enabled, min_points, min_step_ppm
 ELLIPSE_FIT_DROP: float
 REFERENCE_UPSAMPLE: int
 MIN_EXCITATION: float

@@ -49,12 +49,12 @@ def index_notes(n_takes, skipped, out_dir, alignment):
             'Xsens', 'insole', 'an insole sample at <i>t</i> (its time as aligned by the authors)',
             'The rate is a correction of the clock rate the authors’ alignment implies. '
             'The index midpoint uses the insole file’s segment bounds, excluding virtual fitting padding.',
-            inactive='holds the offset of the nearest active segment’s line at its centre'),
+            inactive='holds the nearest active segment’s line at its centre, or its integer-lag shift if no segment is active'),
         indexnotes.ncc_section(
             'over the rows of the file (not the frames the repaired time axis puts back) in the time both cover (sync '
             f'window and extrapolated parts) up to {S.EDGE_S:g} s from the insole file’s ends and '
-            f'{S.EDGE_S + S.CP_MAX_SHIFT_S:g} s from the Xsens recording’s (filter edges; room for the shifts '
-            'the search reads Xsens at), the inner at each end', [f'The insole side {sensor}.'],
+            f'{S.EDGE_S + S.CP_MAX_SHIFT_S:g} s from the Xsens recording’s (the reported metric margin), '
+            'the inner at each end', [f'The insole side {sensor}.'],
             before='as aligned by the authors'),
         indexnotes.margin_section(),
         indexnotes.rms_section(f'RMS of {indexpage.fitted_difference_html("Xsens")} in m/s², insole {sensor}, '
@@ -105,8 +105,8 @@ ALIGNMENT_MODEL = {
                 'used: each segment is fitted on its own; rate_plateau_width_ppm: the width of its plateau, its '
                 'uncertainty (a short segment\'s is wide); clock_rate_ppm: the insole clock against Xsens in the '
                 'segment, official_rate_ppm - rate_ppm; null: an inactive segment.',
-    'active': 'false: the segment has too little motion to fit; it has no rate and holds the offset of the nearest '
-              'active segment\'s line at its centre.',
+    'active': 'false: insufficient motion, samples or defined NCC (fit_status); no fitted rate. Holds the nearest '
+              'active segment\'s line at its centre, or the integer-lag shift if no segment is active.',
     'metrics': 'ncc: zero-lag NCC of the insole acc magnitude vs the Xsens acc magnitude at the insole IMU, '
                'officially aligned / corrected, over the rows of the file in the time both cover (sync window and '
                'extrapolated parts); ncc_officially_aligned_by_part: officially aligned, over the rows inside / '
@@ -178,7 +178,8 @@ def write_alignment(path, results, skipped, config):
         segments = []
         for (a, b), k, (intercept, slope) in zip(s['insole_segs'], s['seg_index'], s['maps']):
             segments.append(dict(start_frame=int(a), end_frame=int(b), centre_s=num(s['centres_x'][k]),
-                                 active=bool(s['active'][k]), offset_ms=num(s['offsets'][k]),
+                                 active=bool(s['active'][k]), fit_status=s['fit_status'][k],
+                                 fine_samples=s['fine_samples'][k], rate_search=s['rate_search'][k], offset_ms=num(s['offsets'][k]),
                                  offset_plateau_ms=span(s['offset_spans'][k]), rate_ppm=num(s['rates'][k]),
                                  rate_plateau_ppm=span(s['rate_spans'][k]),
                                  rate_plateau_width_ppm=num(s['rate_widths'][k]),
