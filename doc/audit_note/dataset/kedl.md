@@ -1,5 +1,9 @@
 # KEDL（Wang 2023）
 
+鞋垫 acc 默认使用 `methods.insole_acc_signal: vqf_world`（offlineVQF 世界系逐轴滤波后取模），
+可选 `mahony_world` 或 `body`（鞋垫系逐轴滤波后取模）；均保留重力，角速度和参照端处理不变。
+配置、依赖和发布字段见[鞋垫加速度信号选择](../insole_acc_signals.md)。
+
 来源：Wang, Basu, Durandau & Sartori 2023，Wearable Technologies，DOI 10.1017/wtc.2023.7；[Zenodo 数据入口](https://doi.org/10.5281/zenodo.6457662)，无需注册。解压得到并列的 `Processed_data/` 与 `Raw_data/`，`DATA_DIR` 指向 `Processed_data/`。处理代码为 BioMechPro（`src/public/BioMechPro`），系统搭建说明在 `HuaweiWang/WearableMeasurementSystem`。论文为 CC BY 4.0，数据记录未明确数据许可证；视频另行发布，不纳入时序审计。
 
 ## 1. 传感器、字段与读取

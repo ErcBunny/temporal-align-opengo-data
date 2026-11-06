@@ -337,10 +337,13 @@ def test_hgom_reference_edges_follow_physilog_record():
     ins = dict(t=t, acc=vec(t), gyr=vec(t+.2), compared=np.ones(n, bool))
     phy = dict(acc=vec(np.arange(m)/fps+5), gyr=vec(np.arange(m)/fps+5.2),
                fps=fps, compared=np.ones(m, bool))
-    def magnitudes(a, g, fps):
+    roles = []
+    def magnitudes(a, g, fps, *, insole=False):
+        roles.append(insole)
         return dict(acc=np.linalg.norm(a,axis=1), acc_m=np.linalg.norm(a,axis=1),
                     angvel=np.linalg.norm(g,axis=1), angvel_m=np.linalg.norm(g,axis=1))
     def inspect(*args, **kwargs):
+        assert roles == [True, False]
         valid = kwargs['ref_use']
         assert not valid[:510].any()
         assert valid[511:1489].all()

@@ -5,6 +5,11 @@ Newton check and the treadmill; the Xsens suit on the QTM clock, one correction 
 against the OMC segments, each sensor also aligned on its own (the suit's internal timeline); as interactive pages, an
 index and an alignment file.
 
+Insole acceleration for alignment is selected by methods.insole_acc_signal: vqf_world (default,
+offlineVQF 6D), mahony_world (Mahony IMU, k_P=1, k_I=0.3), or body (component filtering then norm).
+World methods rotate raw acceleration before the existing component filter and norm; gravity is
+retained. Reference IMUs, other sensor sites and angular-speed processing keep their existing paths.
+
 Data
 ----
 Processed_data/Subj<nn>/ (the .qtm and .mvn in Raw_data are proprietary): Insole/<trial>.txt (the insoles' per-sample

@@ -6,6 +6,7 @@ Modules
 - params: the tunable settings the shared code reads (P.NAME), set from the audit's config (apply())
 - configspec: config types, the sections every audit has, load()
 - sigproc: filters, OMC-style derivatives, the feet's channels, NCC and residual, NCC delta
+- inertial: selectable insole acc magnitude (offlineVQF world frame by default, Mahony world frame, or body frame)
 - deleva: de Leva's segment parameters (the centre of mass of the Newton check)
 - lr_refine: bounded adaptive refinement of the learned L/R timing candidates
 - fitting: the breakpoint search and the per-segment correction of a pair
@@ -33,6 +34,9 @@ the reference at the site. A reference derived from positions (OMC) is different
 central difference per differentiation, its frame steps passed through a Hampel filter first
 (sigproc.hampel_steps(): a glitch of the fit drops out); with methods.match_omc the sensor side gets the same
 smoothing for breakpoints, correction, NCC and residual (sigproc.matched()).
+methods.insole_acc_signal selects the insole acceleration: vqf_world (default), mahony_world, or body.
+The world methods estimate orientation from raw acc and gyro, rotate acc, apply the dataset component filter,
+then take its magnitude with gravity retained. Reference IMUs and angular-speed processing are unchanged.
 
 Breakpoints
 -----------

@@ -10,6 +10,10 @@ the model.breakpoint_search and model.fine_search descriptions and the breakpoin
 how the audit estimated its segments. Reconstruction applies the saved segment mappings; it does not rerun that search.
 Per-segment rate_search records adaptive grid spacing, plateau sampling and the original frozen support box.
 These diagnostics and the rate-grid quality flag do not alter reconstruction: only the saved final mapping is applied.
+model.insole_acc_signal records the insole acceleration method used to estimate those mappings
+(offlineVQF world frame, Mahony world frame, or body-frame component filtering before the norm).
+Reconstruction preserves the released sensor values and coordinates and applies the saved time mappings;
+it does not estimate orientation and does not require VQF or AHRS.
 rate_search.failures explains undefined midpoint/sub-grid evaluations and the retained valid grid. These fallbacks
 also use the saved final offset_ms and rate_ppm; reconstruction never attempts to repeat the failed search.
 

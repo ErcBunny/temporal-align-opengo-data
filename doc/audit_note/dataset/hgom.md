@@ -1,5 +1,9 @@
 # Grouvel 2023（hgom）
 
+鞋垫 acc 默认使用 `methods.insole_acc_signal: vqf_world`（offlineVQF 世界系逐轴滤波后取模），
+可选 `mahony_world` 或 `body`（鞋垫系逐轴滤波后取模）；均保留重力，角速度和参照端处理不变。
+配置、依赖和发布字段见[鞋垫加速度信号选择](../insole_acc_signals.md)。
+
 来源：Grouvel et al. 2023，Scientific Data，DOI 10.1038/s41597-023-02077-3。数据集为 Yareta 的 “Human gait and other movements – markers / inertial sensors / pressure insoles / force plates”（DOI 10.26037/yareta:xkxgaw6ewjdhfntdhtj7upepxy），公开下载，CC BY 4.0。`DATA_DIR` 为包含 `PXX_S01/RAW_DATA/` 的解压根目录。数据说明为随数据发布的 Supplementary File；作者 Matlab 预处理代码在 `gitlab.unige.ch/KLab`，同步脚本未发布。
 
 ## 1. 传感器、字段与读取

@@ -1,5 +1,9 @@
 # UnderPressure
 
+鞋垫 acc 默认使用 `methods.insole_acc_signal: vqf_world`（offlineVQF 世界系逐轴滤波后取模），
+可选 `mahony_world` 或 `body`（鞋垫系逐轴滤波后取模）；均保留重力，角速度和参照端处理不变。
+配置、依赖和发布字段见[鞋垫加速度信号选择](../insole_acc_signals.md)。
+
 来源：Mourot et al. 2022，CGF / SCA，DOI 10.1111/cgf.14635。原始文件由 [作者项目](https://github.com/InterDigitalInc/UnderPressure) 提供下载入口，无需注册，CC BY-NC-SA 4.0；另有 Recherche Data Gouv 数据记录（DOI 10.57745/FYXKXY）。`DATA_DIR` 包含 `moticon.txt/`、`xsens.mvnx/` 和 `sync.csv/`。审计使用可直接解析的 MVNX，不依赖私有 `.mvn` 或 FBX。
 
 ## 1. 传感器、字段与读取

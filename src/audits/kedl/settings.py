@@ -67,6 +67,7 @@ SETTINGS = {
         'flat_max_angvel': ('FLAT_MAX_ANGVEL', float),
     },
     'methods': {
+        **configspec.INSOLE_ACC,
         'match_omc': ('MATCH_OMC', bool),
         'foot_channels': ('FOOT_CHANNELS', configspec.subset_of(*sigproc.FOOT_CHANNEL_NAMES)),
         'clip_margin_s': ('CLIP_MARGIN_S', float),

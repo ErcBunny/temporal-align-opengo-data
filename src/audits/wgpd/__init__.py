@@ -4,6 +4,11 @@ walkway on the Xsens clock, quality flags per take and foot, validated by
 the ProtoKinetics walkway and the Newton check; one interactive plotly page per take, an index of the per-take
 results and an alignment file (the audit note: doc/audit_note/dataset/wgpd.md).
 
+Insole acceleration for alignment is selected by methods.insole_acc_signal: vqf_world (default,
+offlineVQF 6D), mahony_world (Mahony IMU, k_P=1, k_I=0.3), or body (component filtering then norm).
+World methods rotate raw acceleration before the existing component filter and norm; gravity is
+retained. Reference IMUs, other sensor sites and angular-speed processing keep their existing paths.
+
 On a page (see src/audit_core for the controls): the bar's curves toggle switches the IMU curves of both sides
 (their differences too) between as released (off) and low-passed as used for alignment (on), the checks'
 curves with them (off: unfiltered, on: low-passed as their NCC compares them).

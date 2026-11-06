@@ -12,6 +12,7 @@ GLITCH_SIGMAS: float
 GLITCH_WINDOW_S: float
 MATCH_OMC: bool
 FOOT_CHANNELS: list
+INSOLE_ACC_SIGNAL = 'vqf_world'
 IMU_LOWPASS_HZ: float
 NCC_LP_HZ: float
 NCC_LP_ORDER: int

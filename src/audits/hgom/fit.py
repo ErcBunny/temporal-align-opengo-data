@@ -581,7 +581,7 @@ def insole_master_fit(ins, phy, sync, master_start):
     T = T0 + np.arange(n) / INSOLE_FPS
     keep = held & ins['compared'][j]
     m = magnitudes(np.where(keep[:, None], ins['acc'][j], np.nan), np.where(keep[:, None], ins['gyr'][j], np.nan),
-                   INSOLE_FPS)
+                   INSOLE_FPS, insole=True)
     pt = master_start + a + b * np.arange(len(phy['acc'])) / phy['fps']
     mp = magnitudes(phy['acc'], phy['gyr'], phy['fps'])
     pok = phy['compared'] & np.isfinite(mp['acc_m'])

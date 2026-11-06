@@ -1,5 +1,9 @@
 # PRISM
 
+鞋垫 acc 默认使用 `methods.insole_acc_signal: vqf_world`（offlineVQF 世界系逐轴滤波后取模），
+可选 `mahony_world` 或 `body`（鞋垫系逐轴滤波后取模）；均保留重力，角速度和参照端处理不变。
+配置、依赖和发布字段见[鞋垫加速度信号选择](../insole_acc_signals.md)。
+
 来源：Hori et al. 2026，GRIP，CVPR，补充材料中的 PRISM 数据集说明。填表申请下载，无 DOI。`DATA_DIR` 为解压后的 pkl 数据根目录。作者仓库为 `src/public/PRISM`（数据说明、`data_viewer.py`）和 `src/public/GRIP`（下游方法）。
 
 ## 1. 传感器、字段与读取

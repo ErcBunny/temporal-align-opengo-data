@@ -4,6 +4,7 @@ one worker process."""
 import numpy as np
 
 from audit_core import figures, pageshell, sigproc, takefigure
+from audit_core.inertial import acceleration_description
 
 from . import settings as S
 from .settings import FEET, NEWTON_REFS, OUTSIDE, apply_settings
@@ -18,8 +19,9 @@ SVG_MAX_POINTS = 5000
 
 def aligned_how():
     """How the insole curves the breakpoint search, the correction, the NCC and the residual use are smoothed."""
-    return (f'low-passed like the Xsens position ({S.XSENS_LP_HZ:g} Hz filtfilt x2)' if S.MATCH_REFERENCE
-            else 'as read, unfiltered')
+    smoothing = (f'low-passed like the Xsens position ({S.XSENS_LP_HZ:g} Hz filtfilt x2)' if S.MATCH_REFERENCE
+                 else 'unfiltered')
+    return smoothing + '; insole acc: ' + acceleration_description()
 
 
 def build_panels(sig, met, cor):

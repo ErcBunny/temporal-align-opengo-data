@@ -10,6 +10,7 @@ import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 
 from . import params as P
+from .inertial import acceleration_description
 from .sigproc import FOOT_CHANNEL_SYMBOLS
 
 # The views of a page's view toggle (off, on): the sensor curves as released, or as the breakpoint search,
@@ -79,8 +80,9 @@ def smoothed_like_omc():
     """How the sensor curves the breakpoint search, the correction, the NCC and the residual use are smoothed,
     in an audit against OMC (methods.match_omc: as the OMC acc, sigproc.match_omc())."""
     n = P.OMC_CENTRAL_DIFFS
-    return (f'smoothed like OMC ({P.OMC_LP_HZ:g} Hz filtfilt + central-difference smoothing, x{n} for the acc, '
-            'x1 for the angular velocity)' if P.MATCH_OMC else 'as released, unfiltered')
+    smoothing = (f'smoothed like OMC ({P.OMC_LP_HZ:g} Hz filtfilt + central-difference smoothing, x{n} for the acc, '
+                 'x1 for the angular velocity)' if P.MATCH_OMC else 'unfiltered')
+    return smoothing + '; insole acc: ' + acceleration_description()
 
 
 def depth_color(name, depth):

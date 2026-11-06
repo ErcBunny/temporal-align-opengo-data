@@ -4,6 +4,7 @@ one worker process."""
 import numpy as np
 
 from audit_core import figures, fitting, pageshell, sigproc, takefigure
+from audit_core.inertial import acceleration_description
 
 from . import settings as S
 from .settings import FEET, FPS, NEWTON_REFS, SIDE, WALKWAY, WALKWAY_LABELS, apply_settings
@@ -22,8 +23,9 @@ MANUAL_TAKE_FLAGS = {
 
 def aligned_how():
     """How the curves the breakpoint search, the correction, the NCC and the residual use are smoothed."""
-    return (f'both sides low-passed at {S.FIT_LP_HZ:g} Hz (the magnitude of the low-passed vectors)' if S.FIT_LP_HZ > 0
-            else 'as released, unfiltered')
+    smoothing = (f'both sides component-filtered at {S.FIT_LP_HZ:g} Hz before the magnitude' if S.FIT_LP_HZ > 0
+                 else 'unfiltered')
+    return smoothing + '; insole acc: ' + acceleration_description()
 
 
 def page_curve_toggle():

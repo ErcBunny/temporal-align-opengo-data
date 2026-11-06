@@ -1,5 +1,9 @@
 # WearGait-PD
 
+鞋垫 acc 默认使用 `methods.insole_acc_signal: vqf_world`（offlineVQF 世界系逐轴滤波后取模），
+可选 `mahony_world` 或 `body`（鞋垫系逐轴滤波后取模）；均保留重力，角速度和参照端处理不变。
+配置、依赖和发布字段见[鞋垫加速度信号选择](../insole_acc_signals.md)。
+
 来源：Anderson et al. 2026，Scientific Data，[Synapse syn52540892](https://doi.org/10.7303/syn52540892)，注册后下载，CC BY 4.0。站点为 Johns Hopkins Outpatient Center（`NLS`）、Bayview（`HC`）和 Seattle（`WPD`/`WHC`）。`DATA_DIR` 包含作者发布的横断面与纵向目录；纵向访视 `s1` 中与横断面逐字节重复的任务文件去重，访视 `s2` 保留独立编号。作者 MATLAB 质控代码随数据发布，导入与对齐脚本未发布。
 
 ## 1. 传感器、字段与读取

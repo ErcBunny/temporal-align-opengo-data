@@ -48,6 +48,7 @@ SETTINGS = {
         'splice_min_sensors': ('SPLICE_MIN_SENSORS', int),
     },
     'methods': {
+        **configspec.INSOLE_ACC,
         'fit_lowpass_hz': ('FIT_LP_HZ', float),
         'fit_lowpass_order': ('FIT_LP_ORDER', int),
         'foot_channels': ('FOOT_CHANNELS', configspec.subset_of(*sigproc.FOOT_CHANNEL_NAMES)),

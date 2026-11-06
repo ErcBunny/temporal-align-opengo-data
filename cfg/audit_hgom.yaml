@@ -46,6 +46,7 @@ physilog:            # the .BIN samples are int16; the header's per-sensor calib
   gyro_lsb_per_dps: 16.4
 
 methods:
+  insole_acc_signal: vqf_world  # vqf_world (offlineVQF), mahony_world, body: rotate if selected, filter XYZ, then norm
   match_omc: true            # the smoothing above (false: as recorded)
   foot_channels: [acc, angvel]  # what an insole is fitted on against its foot Physilog, any of acc (|acc|) and
                                 # angvel (|angular velocity|); several: each standardized, one multichannel NCC

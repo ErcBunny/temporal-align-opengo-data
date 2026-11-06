@@ -43,4 +43,16 @@ from pytest's JUnit XML (`--junitxml=...`), together with the exit status, expli
 device environment, Python version and dependency versions. Do not prescribe or
 publish a machine-local environment name; select a suitable mamba/conda environment
 using its installed dependencies.
+
+The six reference-based audits default to `methods.insole_acc_signal: vqf_world`.
+Install their orientation dependencies in the selected environment:
+
+```bash
+python -m pip install -r src/requirements-inertial.txt
+```
+
+`vqf_world` uses offlineVQF 6D; `mahony_world` uses the AHRS Mahony IMU filter.
+`body` retains component filtering followed by the norm and requires neither
+orientation package. The selection affects only the insole acceleration used for
+alignment. See [insole acceleration signals](../../doc/audit_note/insole_acc_signals.md).
 Run logs and XML reports are local verification artifacts, not tracked files.

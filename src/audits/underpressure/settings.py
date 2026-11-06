@@ -36,6 +36,7 @@ SETTINGS = {
         'foot_point': ('FOOT_POINT', float),
     },
     'methods': {
+        **configspec.INSOLE_ACC,
         'match_reference': ('MATCH_REFERENCE', bool),
         'foot_channels': ('FOOT_CHANNELS', configspec.subset_of(*sigproc.FOOT_CHANNEL_NAMES)),
     },

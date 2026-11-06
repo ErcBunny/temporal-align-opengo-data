@@ -128,6 +128,9 @@ def read_sections(cfg, spec):
 CONSTANTS = {
     'g': ('G', float),
 }
+INSOLE_ACC = {
+    'insole_acc_signal': ('INSOLE_ACC_SIGNAL', one_of('vqf_world', 'mahony_world', 'body')),
+}
 SIGNALS = {
     'imu_lowpass_hz': ('IMU_LOWPASS_HZ', float),
     'imu_lowpass_order': ('IMU_LOWPASS_ORDER', int),

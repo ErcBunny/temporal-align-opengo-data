@@ -6,7 +6,7 @@ pelvis)."""
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from audit_core import deleva, sigproc
+from audit_core import deleva, inertial, sigproc
 
 from . import settings as S
 from .settings import DELEVA_MARKERS, FEET, INSOLE_FPS, OMC_FPS, PELVIS_MARKERS, SIDE, XSENS_FPS, XSENS_SEGMENTS
@@ -222,13 +222,13 @@ def xsens_signals(mv, markers, auth):
 
 def imu_channels(acc, gyr, data):
     """|acc| (m/s^2) and |angular velocity| (rad/s) of an insole's frames as displayed (signals.imu_lowpass_hz, 0:
-    as recorded) and as used for alignment ('_m': sigproc.matched(), the vectors low-passed, then their magnitudes);
+    as recorded) and as used for alignment ('_m': selected insole acc and matched gyro magnitudes);
     NaN where not ``data`` (bridged for the filters)."""
     acc, gyr = sigproc.bridge_gaps(acc), sigproc.bridge_gaps(gyr)
     shown = ((lambda x: sigproc.lowpass(x, INSOLE_FPS, S.IMU_LOWPASS_HZ, S.IMU_LOWPASS_ORDER)) if S.IMU_LOWPASS_HZ > 0
              else (lambda x: x))
     out = dict(acc=np.linalg.norm(shown(acc), axis=1), angvel=np.linalg.norm(shown(gyr), axis=1),
-               acc_m=np.linalg.norm(sigproc.matched(acc, INSOLE_FPS), axis=1),
+               acc_m=inertial.insole_acc_magnitude(acc, gyr, INSOLE_FPS, lambda a: sigproc.matched(a, INSOLE_FPS)),
                angvel_m=np.linalg.norm(sigproc.matched(gyr, INSOLE_FPS, 1), axis=1))
     return {k: np.where(data, v, np.nan) for k, v in out.items()}
 

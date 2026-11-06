@@ -55,6 +55,7 @@ omc:                 # the OMC reference acc: the second derivative of the skele
   glitch_window_s: 0.04
 
 methods:
+  insole_acc_signal: vqf_world  # vqf_world (offlineVQF), mahony_world, body: rotate if selected, filter XYZ, then norm
   match_omc: true            # smooth the sensor side (insole / IMU acc magnitude) like the OMC acc before
                              # breakpoints, correction, NCC and RMS, so the two sides have the same bandwidth
   imu_sites: [Arm_Left]      # Delsys sites audited against OMC, any of the 16 in src/audits/humaps/settings.py (Arm_*,

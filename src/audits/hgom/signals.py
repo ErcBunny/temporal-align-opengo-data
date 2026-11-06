@@ -3,7 +3,7 @@ recordings for display as their minimum and maximum per bin."""
 
 import numpy as np
 
-from audit_core import sigproc
+from audit_core import inertial, sigproc
 
 from . import settings as S
 from .settings import FEET, SIDE
@@ -11,22 +11,23 @@ from .settings import FEET, SIDE
 
 def smoothing_text():
     """What the alignment's sensor curves are (methods.match_omc, the smoothing section)."""
-    if not S.MATCH_OMC:
-        return 'as recorded'
     k = S.OMC_CENTRAL_DIFFS
-    return (f'low-passed: |acc| of the acc vector after a {S.OMC_LP_HZ:g} Hz zero-phase Butterworth (order '
-            f'{S.OMC_LP_ORDER}) and the 3-point kernel [1, 4, 1] / 6, each {k} times; |ω| of the gyro vector after '
-            'each once')
+    smoothing = (f'low-passed: |acc| of the acc vector after a {S.OMC_LP_HZ:g} Hz zero-phase Butterworth (order '
+                 f'{S.OMC_LP_ORDER}) and the 3-point kernel [1, 4, 1] / 6, each {k} times; |ω| of the gyro vector '
+                 'after each once' if S.MATCH_OMC else 'unfiltered')
+    return smoothing + '; insole acc: ' + inertial.acceleration_description()
 
 
-def magnitudes(acc_g, gyr_dps, fps):
+def magnitudes(acc_g, gyr_dps, fps, *, insole=False):
     """|acc| (m/s^2) and |angular velocity| (rad/s) of a sensor's samples as recorded and as used for alignment
     (sigproc.matched(), smoothing_text(); the samples taken as uniform at ``fps``, NaN frames bridged for the
-    filters and NaN again after)."""
+    filters and NaN again after). ``insole=True`` selects methods.insole_acc_signal;
+    Physilog references retain their body-frame component filtering."""
     bad = ~np.isfinite(acc_g).all(axis=1) | ~np.isfinite(gyr_dps).all(axis=1)
     acc, gyr = sigproc.bridge_gaps(acc_g) * S.G, np.deg2rad(sigproc.bridge_gaps(gyr_dps))
     out = dict(acc=np.linalg.norm(acc, axis=1), angvel=np.linalg.norm(gyr, axis=1),
-               acc_m=np.linalg.norm(sigproc.matched(acc, fps), axis=1),
+               acc_m=(inertial.insole_acc_magnitude(acc, gyr, fps, lambda a: sigproc.matched(a, fps)) if insole
+                      else np.linalg.norm(sigproc.matched(acc, fps), axis=1)),
                angvel_m=np.linalg.norm(sigproc.matched(gyr, fps, 1), axis=1))
     return {k: np.where(bad, np.nan, v) for k, v in out.items()}
 

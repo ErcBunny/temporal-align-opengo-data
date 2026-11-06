@@ -28,6 +28,7 @@ SETTINGS = {
         'glitch_window_s': ('GLITCH_WINDOW_S', float),
     },
     'methods': {
+        **configspec.INSOLE_ACC,
         'match_omc': ('MATCH_OMC', bool),
         'xsens_sites': ('XSENS_SITES', configspec.subset_of(*XSENS)),
         'foot_channels': ('FOOT_CHANNELS', configspec.subset_of(*sigproc.FOOT_CHANNEL_NAMES)),

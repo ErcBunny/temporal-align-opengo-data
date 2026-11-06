@@ -44,6 +44,7 @@ omc:                 # the OMC foot references (128 Hz): per differentiation a z
   flat_max_angvel: 0.5       # ... and its OMC |angular velocity| is below this (rad/s)
 
 methods:
+  insole_acc_signal: vqf_world  # vqf_world (offlineVQF), mahony_world, body: rotate if selected, filter XYZ, then norm
   match_omc: true            # the insole acc and gyro smoothed like the OMC acc (false: as recorded)
   foot_channels: [acc, angvel]   # what a foot is fitted on: |acc| and |angular velocity|, each standardized, one
                                  # multichannel NCC

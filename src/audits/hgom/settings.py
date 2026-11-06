@@ -46,6 +46,7 @@ SETTINGS = {
         'gyro_lsb_per_dps': ('PHYSILOG_GYR_LSB_PER_DPS', float),
     },
     'methods': {
+        **configspec.INSOLE_ACC,
         'match_omc': ('MATCH_OMC', bool),
         'foot_channels': ('FOOT_CHANNELS', configspec.subset_of(*sigproc.FOOT_CHANNEL_NAMES)),
         'foot_point_m': ('FOOT_POINT_M', float),

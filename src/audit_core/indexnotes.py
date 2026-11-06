@@ -7,6 +7,7 @@ import json
 
 from . import figures
 from . import params as P
+from .inertial import acceleration_description
 
 
 def m(x):
@@ -54,7 +55,13 @@ def notes_html(title, n_takes, out_dir, alignment, sections):
         file = f'<a href="{alignment.resolve().relative_to(out_dir.resolve()).as_posix()}">{alignment.name}</a>'
     except ValueError:
         file = str(alignment)
-    sections = coverage_sections(alignment) + list(sections)
+    sections = coverage_sections(alignment) + [section('Insole acceleration', acceleration_description(), [
+        'Selected by methods.insole_acc_signal: vqf_world (default), mahony_world, or body. '
+        'World-frame methods rotate the raw insole acceleration before the dataset component filter and norm; '
+        'body filters the recorded components before the norm. Gravity is retained. '
+        'This selection affects the insole acceleration used for alignment; reference IMUs and angular speed '
+        'keep their existing processing. The released-curves view keeps the original sensor magnitudes.'
+    ])] + list(sections)
     return (f'<h3>{title} ({n_takes} takes) <span class="sub">· settings: <a href="config.yaml">config.yaml</a> · '
             f'alignment file (all it takes to build the aligned data): {file} · search: a take’s correction '
             'search (NCC over offset x rate) · click a column header to sort · click a triangle below for '

@@ -1,6 +1,11 @@
 """Audit the PRISM time alignment against the optical motion capture (OMC) reference, one interactive
 plotly page per take plus an index of the per-take results (the audit note: doc/audit_note/dataset/prism.md).
 
+Insole acceleration for alignment is selected by methods.insole_acc_signal: vqf_world (default,
+offlineVQF 6D), mahony_world (Mahony IMU, k_P=1, k_I=0.3), or body (component filtering then norm).
+World methods rotate raw acceleration before the existing component filter and norm; gravity is
+retained. Reference IMUs, other sensor sites and angular-speed processing keep their existing paths.
+
 On a page (see audit_core for the controls): the bar's curves toggle switches the sensor curves of the feet and
 Xsens sites (their differences, always against the filtered OMC reference, and NCC delta too) between as released
 (off) and as used for alignment (on: the smoothing of methods.match_omc), the Newton check's curves with them (off:

@@ -50,6 +50,7 @@ omc:                 # how PRISM derived the OMC acc (src/public/PRISM/data_view
   glitch_window_s: 0.04
 
 methods:
+  insole_acc_signal: vqf_world  # vqf_world (offlineVQF), mahony_world, body: rotate if selected, filter XYZ, then norm
   match_omc: true            # smooth the sensor side like the OMC acc before breakpoints, correction, NCC and RMS
   xsens_sites: [Pelvis]      # Xsens sites audited against OMC, any of Pelvis, L_Knee, R_Knee
   foot_channels: [acc, angvel]  # what a foot is fitted on, any of acc (|acc|) and angvel (|angular velocity|);

@@ -41,6 +41,7 @@ xsens:               # the Xsens reference acc: second derivative of positions (
                      # jogging (within 0.003 of it from 43% to 57% of the foot length)
 
 methods:
+  insole_acc_signal: vqf_world  # vqf_world (offlineVQF), mahony_world, body: rotate if selected, filter XYZ, then norm
   match_reference: true      # low-pass the insole acc like the Xsens position (the xsens filtfilt twice) for the
                              # difference subplot and the NCCs
   foot_channels: [acc, angvel]  # what a foot is fitted on, any of acc (|acc|) and angvel (|angular velocity|);

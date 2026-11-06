@@ -95,6 +95,7 @@ SETTINGS = {
         'glitch_window_s': ('GLITCH_WINDOW_S', float),
     },
     'methods': {
+        **configspec.INSOLE_ACC,
         'match_omc': ('MATCH_OMC', bool),
         'imu_sites': ('IMU_SITES', configspec.subset_of(*ALL_IMU_SITES)),
         'foot_channels': ('FOOT_CHANNELS', configspec.subset_of(*sigproc.FOOT_CHANNEL_NAMES)),

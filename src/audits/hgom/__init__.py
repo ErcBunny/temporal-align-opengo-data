@@ -3,6 +3,11 @@
 interactive plotly page, an index of the sessions and an alignment file (hgom_alignment.json: all it takes to put
 every stream on the QTM clock).
 
+Insole acceleration for alignment is selected by methods.insole_acc_signal: vqf_world (default,
+offlineVQF 6D), mahony_world (Mahony IMU, k_P=1, k_I=0.3), or body (component filtering then norm).
+World methods rotate raw acceleration before the existing component filter and norm; gravity is
+retained. Reference IMUs, other sensor sites and angular-speed processing keep their existing paths.
+
 Data
 ----
 Per session PXX_S01, from RAW_DATA only:

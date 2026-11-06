@@ -3,7 +3,7 @@
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from audit_core import deleva, figures, sigproc
+from audit_core import deleva, figures, inertial, sigproc
 
 from . import settings as S
 from .settings import FEET, NEWTON_REFS, SIDES
@@ -154,7 +154,8 @@ def extract(files, weight, sex):
         gyr = np.deg2rad(ins[side]['gyr'])
         sig[foot] = dict(
             t=t, acc=np.linalg.norm(displayed(acc), axis=1) * S.G,
-            acc_matched=np.linalg.norm(matched(acc, fi), axis=1) * S.G, xsens_acc=ref, ref_at=at_times(ref, tx, t),
+            acc_matched=inertial.insole_acc_magnitude(acc * S.G, gyr, fi, lambda a: matched(a, fi)),
+            xsens_acc=ref, ref_at=at_times(ref, tx, t),
             angvel=np.linalg.norm(displayed(gyr), axis=1), angvel_matched=np.linalg.norm(matched(gyr, fi, 1), axis=1),
             xsens_angvel=angular_speed(mv['q'][:, seg], fx),
             force=force, filled=ins[side]['filled'], data=ins['data'], sync_frames=(i0, i1),

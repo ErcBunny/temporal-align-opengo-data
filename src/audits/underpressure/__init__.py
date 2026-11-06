@@ -3,6 +3,11 @@ authors' alignment with the official parser's time-axis bug fixed: breakpoints a
 validated by the Newton check, one interactive plotly page per take, an index of the per-take results
 and an alignment file (the audit note: doc/audit_note/dataset/underpressure.md).
 
+Insole acceleration for alignment is selected by methods.insole_acc_signal: vqf_world (default,
+offlineVQF 6D), mahony_world (Mahony IMU, k_P=1, k_I=0.3), or body (component filtering then norm).
+World methods rotate raw acceleration before the existing component filter and norm; gravity is
+retained. Reference IMUs, other sensor sites and angular-speed processing keep their existing paths.
+
 On a page (see src/audit_core for the controls): the bar's curves toggle switches the insole curves (their
 differences and NCC delta too) between as read (off) and as used for alignment (on: methods.match_reference's
 low-pass), the Newton check's curves with them (off: unfiltered, on: low-passed as its NCC compares them).

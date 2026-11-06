@@ -1,5 +1,9 @@
 # HUMAPS-4D
 
+鞋垫 acc 默认使用 `methods.insole_acc_signal: vqf_world`（offlineVQF 世界系逐轴滤波后取模），
+可选 `mahony_world` 或 `body`（鞋垫系逐轴滤波后取模）；均保留重力，角速度和参照端处理不变。
+配置、依赖和发布字段见[鞋垫加速度信号选择](../insole_acc_signals.md)。
+
 来源：Dabrowski et al. 2026，CVPR，[项目网站](https://humaps4d.wp.imt.fr/)。签署数据使用协议并经人工审核后下载，仅限非商业科研与教学，无数据集 DOI。`DATA_DIR` 为包含 `Pressure/`、`IMU/`、`Motion_Capture/` 和 `Measures/` 的解压根目录；设备位置参考随数据发布的 `Informations/Sensors.png`。
 
 ## 1. 传感器、字段与读取

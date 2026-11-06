@@ -10,6 +10,7 @@ import numpy as np
 import yaml
 
 from .fitting import breakpoint_steps, quality_flags
+from .inertial import acceleration_metadata
 
 RECONSTRUCT = Path(__file__).resolve().parents[1] / 'reconstruct.py'
 RECONSTRUCTION = ('reconstruct.py, next to this file: a standalone example (Python with NumPy and pandas; h5py for '
@@ -285,6 +286,9 @@ def write(path, config, sources, coverage, caveats, **doc):
     next to it."""
     with open(config, encoding='utf-8') as f:
         settings = yaml.safe_load(f)
+    method = settings.get('methods', {}).get('insole_acc_signal')
+    if method is not None:
+        doc['model'] = dict(doc['model'], insole_acc_signal=acceleration_metadata(method))
     takes = doc.pop('takes')
     head = dict(description=doc.pop('description'), sources=sources, reconstruction=RECONSTRUCTION,
                 coverage=dict(about=COVERAGE, streams=coverage),

@@ -3,7 +3,7 @@
 import numpy as np
 from scipy.fft import next_fast_len
 
-from audit_core import fitting, sigproc
+from audit_core import fitting, inertial, sigproc
 
 from . import settings as S
 from .settings import FEET, FPS
@@ -32,7 +32,8 @@ def fit_magnitude(v, ok):
 
 def extract(data):
     """Per foot its signals: ``acc`` / ``angvel`` the insole magnitudes as displayed and ``acc_lp`` /
-    ``angvel_lp`` as used for alignment (fit_magnitude()), NaN off the insole's data; ``xacc`` / ``xangvel``
+    ``angvel_lp`` as used for alignment (inertial.insole_acc_magnitude() for acc, fit_magnitude() for gyro),
+    NaN off the insole's data; ``xacc`` / ``xangvel``
     and ``xacc_lp`` / ``xangvel_lp`` the Xsens DorsalFoot's, NaN off its error-free frames; ``fit`` /
     ``fit_ref`` the channels the fits use (sigproc.foot_channels(), standardized over each side's own frames, then
     bridged: no NaN) and ``fit_display`` the insole's as displayed; and the data masks."""
@@ -42,9 +43,14 @@ def extract(data):
         has, ok = f['data'], f['xsens_ok']
         norm = lambda v, mask: np.where(mask, np.linalg.norm(displayed(np.where(mask[:, None], v, np.nan)), axis=1),
                                         np.nan)
+        acc = sigproc.bridge_gaps(np.where(has[:, None], f['acc'], np.nan))
+        gyr = sigproc.bridge_gaps(np.where(has[:, None], f['gyr'], np.nan))
+        smooth = ((lambda a: sigproc.lowpass(a, FPS, S.FIT_LP_HZ, S.FIT_LP_ORDER))
+                  if S.FIT_LP_HZ > 0 else (lambda a: a))
+        insole_acc = inertial.insole_acc_magnitude(acc, gyr, FPS, smooth)
         s = dict(data=has, xsens_ok=ok,
                  acc=norm(f['acc'], has), angvel=norm(f['gyr'], has),
-                 acc_lp=fit_magnitude(f['acc'], has), angvel_lp=fit_magnitude(f['gyr'], has),
+                 acc_lp=np.where(has, insole_acc, np.nan), angvel_lp=fit_magnitude(f['gyr'], has),
                  xacc=norm(f['xacc'], ok), xangvel=norm(f['xgyr'], ok),
                  xacc_lp=fit_magnitude(f['xacc'], ok), xangvel_lp=fit_magnitude(f['xgyr'], ok))
         channels = sigproc.foot_channels({c: s[c] for c in sigproc.FOOT_CHANNEL_NAMES},

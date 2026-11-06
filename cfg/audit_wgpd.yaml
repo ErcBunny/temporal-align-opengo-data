@@ -48,6 +48,7 @@ xsens:                       # Xsens samples beyond the MTw's measuring range (1
                              # than splice_min_deg in one frame (one site alone can be an Euler-angle artefact)
 
 methods:
+  insole_acc_signal: vqf_world  # vqf_world (offlineVQF), mahony_world, body: rotate if selected, filter XYZ, then norm
   fit_lowpass_hz: 10         # zero-phase low-pass of both sides' acc and gyro vectors before the magnitudes the
   fit_lowpass_order: 4       # breakpoint search, correction, NCC and residual use: both are IMUs, with different
                              # on-board filtering and impact peaks (a magnitude taken before the low-pass would

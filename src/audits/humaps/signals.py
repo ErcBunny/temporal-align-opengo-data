@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from audit_core import deleva, figures, fitting, sigproc
+from audit_core import deleva, figures, fitting, inertial, sigproc
 
 from . import settings as S
 from .settings import ALL_IMU_SITES, FEET, FOOT_SIDES, JOINT_NAMES, NEWTON_LABELS, OMC_FPS, site_joints
@@ -155,7 +155,9 @@ def extract_signals(data):
         sig[f'{foot}_ref_released'] = np.linalg.norm(sigproc.omc_derivative(point, fps_o, robust=False) + gravity,
                                                      axis=1)
         display = np.linalg.norm(displayed(acc, fps), axis=1) * S.G
-        matched_v = np.linalg.norm(sigproc.matched(acc, fps), axis=1) * S.G
+        matched_v = inertial.insole_acc_magnitude(
+            acc * S.G, np.deg2rad(sigproc.bridge_gaps(data['insoles']['feet'][foot]['gyr'])), fps,
+            lambda a: sigproc.matched(a, fps))
         sig[f'{foot}_acc'] = np.where(data_mask, display, np.nan)
         sig[f'{foot}_acc_matched'] = np.where(data_mask, matched_v, np.nan)
         gyr = np.deg2rad(sigproc.bridge_gaps(data['insoles']['feet'][foot]['gyr']))

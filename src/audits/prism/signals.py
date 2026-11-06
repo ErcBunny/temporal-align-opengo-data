@@ -3,7 +3,7 @@
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from audit_core import figures, sigproc
+from audit_core import figures, inertial, sigproc
 
 from . import settings as S
 from .smpl import centre_of_mass
@@ -29,7 +29,9 @@ def extract_signals(data):
     for foot in sigproc.FEET:
         acc = imu[foot]['acc_local_raw'].astype(np.float64)
         sig[f'{foot}_insole_acc'] = np.linalg.norm(displayed(acc), axis=1) * S.G
-        sig[f'{foot}_insole_acc_matched'] = np.linalg.norm(sigproc.matched(acc, fps), axis=1) * S.G
+        sig[f'{foot}_insole_acc_matched'] = inertial.insole_acc_magnitude(
+            acc * S.G, np.deg2rad(imu[foot]['gyr_local_raw'].astype(np.float64)), fps,
+            lambda a: sigproc.matched(a, fps))
         sig[f'{foot}_smpl_acc'] = np.linalg.norm(sigproc.omc_derivative(imu_gt[foot]['pos_world'], fps) + gravity,
                                                  axis=1)
         sig[f'{foot}_smpl_acc_released'] = np.linalg.norm(imu_gt[foot]['acc_world'] + gravity, axis=1)
