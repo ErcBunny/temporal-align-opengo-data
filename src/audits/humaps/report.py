@@ -60,6 +60,7 @@ def index_notes(n_takes, out_dir, alignment):
                                                      figures.fine_steps_text('IMU sites'))),
         indexnotes.ncc_section(f'over the take without {S.CP_MAX_SHIFT_S + S.EDGE_S:g} s at either end',
                                [f'The sensor side {sensor}.']),
+        indexnotes.ncc_delta_section(S.NCC_MAX_GAP_S),
         indexnotes.margin_section(),
         indexnotes.rms_section(f'RMS of {indexpage.fitted_difference_html("OMC")} in m/s², sensor {sensor}, '
                                'over the same frames as the NCC (feet only).'),

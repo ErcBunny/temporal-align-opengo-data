@@ -67,6 +67,7 @@ ncc_delta:                   # the windowed NCC delta subplot
   win_s: 10                  # window length
   step_s: 1                  # stride between windows (<= win_s)
   maxlag_s: 1                # lag search range, +/- (< win_s)
+  max_gap_s: 0.1              # internal gaps up to 100 ms interpolated for NCC delta only
 
 breakpoints:                 # real-pair NCC proposals and common-sample SSE split checks, per pair
   max_shift_s: 0.5           # shift search range, +/- around each segment's center (the parent split's shift)

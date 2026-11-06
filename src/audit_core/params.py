@@ -19,6 +19,7 @@ NCC_LP_ORDER: int
 NCC_WIN_S: float
 NCC_STEP_S: float
 NCC_MAXLAG_S: float
+NCC_MAX_GAP_S: float
 # breakpoints and correction (fitting)
 CP_MAX_SHIFT_S: float
 EDGE_S: float

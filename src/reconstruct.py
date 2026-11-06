@@ -12,6 +12,8 @@ Per-segment rate_search records adaptive grid spacing, plateau sampling and the 
 These diagnostics and the rate-grid quality flag do not alter reconstruction: only the saved final mapping is applied.
 model.insole_acc_signal records the insole acceleration method used to estimate those mappings
 (offlineVQF world frame, Mahony world frame, or body-frame component filtering before the norm).
+model.ncc_delta, when present, describes display-only gap interpolation and shading;
+these diagnostic windows do not change the saved time mappings or missing-data reconstruction.
 Reconstruction preserves the released sensor values and coordinates and applies the saved time mappings;
 it does not estimate orientation and does not require VQF or AHRS.
 rate_search.failures explains undefined midpoint/sub-grid evaluations and the retained valid grid. These fallbacks
@@ -233,7 +235,8 @@ def rebuild_underpressure(align, data_dir, take, **_):
     """``data_dir``/<subj>-insoles/<subj>/moticon.txt/<take>.txt: each row at frame round((time - time[0]) * fps_insole)
     (the rows the file misses come back as frames without data; the official parser closes them up, which is a bug).
     Each foot's columns ('left ...', 'right ...') at Xsens time by its segments' exact lines (xsens_time_s), onto the
-    Xsens frames (frame / fps_xsens, from the MVNX's first normal frame)."""
+    Xsens frames (frame / fps_xsens, from the MVNX's first normal frame). Original missing cells stay NaN;
+    the audit's imu_data mask and ncc_delta.max_gap_s govern its diagnostic only, not reconstruction."""
     t = align['takes'][take]
     subj, name = take.split('/')
     df = text_export(Path(data_dir) / f'{subj}-insoles' / subj / 'moticon.txt' / f'{name}.txt')

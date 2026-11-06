@@ -165,21 +165,19 @@ def build_panels(sig, fits, val, start, xr, xfits):
     for key, r, delta in ([(f, fits[f], sig['feet'][f]['delta']) for f in fitted]
                           + ([(XSENS, xr, xs['delta'])] if xr else [])):
         fps = r['fps']
-        ref_at = sigproc.bridge_gaps(r['ref_at'])
-        (c, d), (_, d_al) = (sigproc.sliding_ncc(r[k], r['ref0'], fps) for k in ('shown', 'ins'))
-        (c2, d2), (_, d2_al) = (sigproc.sliding_ncc(r[k], ref_at, fps) for k in ('shown', 'ins'))
+        diagnostic = lambda x, ref, ok: sigproc.sliding_ncc_with_gaps(
+            x, ref, fps, S.NCC_MAX_GAP_S, r['ncc_sensor_valid'], ok)
+        (c, d), (_, d_al) = (diagnostic(r[k], r['ref0'], r['ncc_ref_valid0']) for k in ('shown', 'ins'))
+        (c2, d2), (_, d2_al) = (diagnostic(r[k], r['ref_at'], r['ncc_ref_valid']) for k in ('shown', 'ins'))
         takefigure.ncc_delta_curves(p, key, figures.PAIR_LABELS[key], (c - delta, d, d_al),
                                     (np.interp(c2 * fps, np.arange(len(r['tau'])), r['tau']), d2, d2_al))
     first = next((r for r in NEWTON_REFS if r in nw['refs']), None)
     if first:
-        ok = np.isfinite(nw['released']) & np.isfinite(nw['corrected'])
-        if ok.sum() > OMC_FPS * (S.NCC_WIN_S + 1):
-            a, b = np.flatnonzero(ok)[[0, -1]]
-            sl = slice(a, b + 1)
-            curves = [sigproc.sliding_ncc(sigproc.bridge_gaps(nw[k][sl]), nw['refs'][first][0][sl], OMC_FPS)
-                      for k in ('released', 'corrected')]
-            takefigure.ncc_delta_curves(p, 'Force', f'force sum vs {figures.NEWTON_LABELS[first]}',
-                                        (t_q[a] + curves[0][0], curves[0][1]), (t_q[a] + curves[1][0], curves[1][1]))
+        curves = [sigproc.sliding_ncc_with_gaps(nw[k], nw['refs'][first][0], OMC_FPS,
+                   S.NCC_MAX_GAP_S, valid_b=sig['newton'][first][1])
+                  for k in ('released_raw', 'corrected_raw')]
+        takefigure.ncc_delta_curves(p, 'Force', f'force sum vs {figures.NEWTON_LABELS[first]}', *curves)
+    takefigure.ncc_delta_gap_bands(p, S.NCC_MAX_GAP_S)
     takefigure.ncc_delta_range(p)
 
     qtm_time = lambda f, k: k / sig['feet'][f]['fps'] - sig['feet'][f]['delta']

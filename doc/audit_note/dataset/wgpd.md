@@ -6,6 +6,11 @@
 
 来源：Anderson et al. 2026，Scientific Data，[Synapse syn52540892](https://doi.org/10.7303/syn52540892)，注册后下载，CC BY 4.0。站点为 Johns Hopkins Outpatient Center（`NLS`）、Bayview（`HC`）和 Seattle（`WPD`/`WHC`）。`DATA_DIR` 包含作者发布的横断面与纵向目录；纵向访视 `s1` 中与横断面逐字节重复的任务文件去重，访视 `s2` 保留独立编号。作者 MATLAB 质控代码随数据发布，导入与对齐脚本未发布。
 
+NCC delta 使用共享缺样处理：`ncc_delta.max_gap_s` 默认 0.1 s，只插值内部小缺口；
+保留原始传感器与参照的有效性掩码，大缺口和缺失端点不填。诊断低通在有效连续段内运行，
+无法计算的窗口断线，灰色 shading 标出这些窗口中心的并集，其他有效曲线仍显示。
+Force 诊断从原始总力开始；此规则不改变拟合、正式 NCC/RMS、validation 分数或重建。
+
 ## 1. 传感器、字段与读取
 
 | 设备 | 位置 | 设备原始测量 | 作者处理后的派生量 |

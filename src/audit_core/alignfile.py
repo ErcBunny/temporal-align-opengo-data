@@ -289,6 +289,15 @@ def write(path, config, sources, coverage, caveats, **doc):
     method = settings.get('methods', {}).get('insole_acc_signal')
     if method is not None:
         doc['model'] = dict(doc['model'], insole_acc_signal=acceleration_metadata(method))
+    if 'ncc_delta' in settings:
+        doc['model'] = dict(doc['model'], ncc_delta=(
+            'Windowed timing diagnostic only. ncc_delta.max_gap_s bounds interpolation of internal missing '
+            'runs (missing frames / diagnostic fps). Original sensor and reference validity is retained. '
+            'Larger gaps and missing recording ends remain unsupported; no diagnostic low-pass crosses them. '
+            'A window touching unsupported samples has undefined delta and its line breaks. Gray shading '
+            'marks the union of unavailable window-centre intervals across the plotted comparisons. '
+            'Force sums use raw values and are low-passed once per supported run. This does not alter '
+            'fitting, reported NCC/RMS, validation scores or reconstruction maps.'))
     takes = doc.pop('takes')
     head = dict(description=doc.pop('description'), sources=sources, reconstruction=RECONSTRUCTION,
                 coverage=dict(about=COVERAGE, streams=coverage),

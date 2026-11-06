@@ -116,6 +116,10 @@ def test_kedl_and_underpressure_readers():
         frame = rc.frames_by_time(df['time'], align['takes'][take]['fps_insole'])
         ref = read_insole(f)
         assert np.array_equal(frame, ref['row_of'])
+        for side in ('left', 'right'):
+            cols = [f'{side} acceleration {c}[g]' for c in 'XYZ'] + [f'{side} angular {c}[dps]' for c in 'XYZ']
+            raw = rc.on_frames(frame, df[cols].to_numpy(float))
+            np.testing.assert_array_equal(ref[side]['imu_data'], np.isfinite(raw).all(axis=1))
         print(f'underpressure {take}: the repaired axis as the audit\'s')
 
 

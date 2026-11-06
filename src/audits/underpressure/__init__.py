@@ -135,4 +135,11 @@ Undefined midpoint/sub-grid evaluations retain a finite grid correction on the s
 record rate_search.failures and the rate refinement undefined flag, and withhold the ellipse.
 Resolved describes sampling density; global range boundaries are checked separately.
 The step floor may prevent the first halving; enabled=false explicitly disables adaptation.
+
+NCC delta uses the shared bounded-gap diagnostic: ncc_delta.max_gap_s (default 0.1 s)
+permits internal short-gap interpolation only. Original sensor/reference masks survive
+processing fills; larger gaps and missing ends remain unsupported. Low-pass filtering
+runs within supported spans. Undefined window values break the existing lines; gray
+bands mark the union of unavailable window-centre intervals. Force diagnostics start
+from raw sums. Fitting, reported metrics, validation and reconstruction are unchanged.
 """

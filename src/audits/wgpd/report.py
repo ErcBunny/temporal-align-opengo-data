@@ -93,6 +93,7 @@ def index_notes(n_takes, skipped, out_dir, alignment):
                                        '(Seattle 11, JHOC 13, Bayview 10 samples) and no rate.'),
         indexnotes.ncc_section(f'over the take without {S.CP_MAX_SHIFT_S + S.EDGE_S:g} s at either end, the '
                                'insole’s data frames and the Xsens’s error-free ones'),
+        indexnotes.ncc_delta_section(S.NCC_MAX_GAP_S),
         indexnotes.margin_section(),
         indexnotes.rms_section(
             'RMS of the fitted channels’ difference (insole minus Xsens'

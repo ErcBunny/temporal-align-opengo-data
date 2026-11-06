@@ -6,6 +6,11 @@
 
 来源：Wang, Basu, Durandau & Sartori 2023，Wearable Technologies，DOI 10.1017/wtc.2023.7；[Zenodo 数据入口](https://doi.org/10.5281/zenodo.6457662)，无需注册。解压得到并列的 `Processed_data/` 与 `Raw_data/`，`DATA_DIR` 指向 `Processed_data/`。处理代码为 BioMechPro（`src/public/BioMechPro`），系统搭建说明在 `HuaweiWang/WearableMeasurementSystem`。论文为 CC BY 4.0，数据记录未明确数据许可证；视频另行发布，不纳入时序审计。
 
+NCC delta 使用共享缺样处理：`ncc_delta.max_gap_s` 默认 0.1 s，只插值内部小缺口；
+保留原始传感器与参照的有效性掩码，大缺口和缺失端点不填。诊断低通在有效连续段内运行，
+无法计算的窗口断线，灰色 shading 标出这些窗口中心的并集，其他有效曲线仍显示。
+Force 诊断从原始总力开始；此规则不改变拟合、正式 NCC/RMS、validation 分数或重建。
+
 ## 1. 传感器、字段与读取
 
 | 设备 | 位置 | 设备原始测量 | 作者处理后的派生量 |

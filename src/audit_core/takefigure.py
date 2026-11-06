@@ -164,5 +164,37 @@ def ncc_delta_curves(p, key, label, released, corrected):
 def ncc_delta_range(p):
     """The NCC delta panel's reference line at 1 and a y range that always shows it."""
     p['hlines'].append(dict(y=1, color=figures.GRAY, ls='solid', width=1.5))
-    top = max(np.nanmax(np.concatenate([ln['y'] for ln in p['lines']])), 1)
+    values = np.concatenate([ln['y'] for ln in p['lines']]) if p['lines'] else np.array([])
+    top = np.max(values[np.isfinite(values)], initial=1)
     p['ylim'] = (-0.03, 1.05 * top)
+
+
+def ncc_delta_gap_bands(p, max_gap_s):
+    """Shade unsupported window-centre intervals using the existing band style.
+
+    The union covers both placements and both curve views. Other comparisons may
+    remain defined inside a shaded band; their lines are kept. No point markers
+    or changes to curve colors, widths or view switching are introduced.
+    """
+    from .sigproc import runs
+
+    intervals = []
+    half_step = P.NCC_STEP_S / 2
+    for line in p['lines']:
+        x, y = np.asarray(line['x']), np.asarray(line['y'])
+        for start, count in runs(~np.isfinite(y)):
+            if np.isfinite(x[start]) and np.isfinite(x[start + count - 1]):
+                intervals.append((float(x[start] - half_step), float(x[start + count - 1] + half_step)))
+    merged = []
+    for start, end in sorted(intervals):
+        if merged and start <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(end, merged[-1][1]))
+        else:
+            merged.append((start, end))
+    figures.PAIR_COLORS['NCC unavailable'] = figures.GRAY
+    p['bands'] += [(a, b, 'NCC unavailable') for a, b in merged]
+    p['note'] = (f'Internal gaps ≤{max_gap_s * 1000:g} ms interpolated for this diagnostic only; '
+                 'gray: at least one comparison has no supported window (larger gap or recording edge). '
+                 'Affected lines break; shading covers window centres, not just the missing samples.')
+    if not any(np.isfinite(line['y']).any() for line in p['lines']):
+        p['note'] += ' No full supported NCC windows.'

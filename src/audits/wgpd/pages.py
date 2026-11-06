@@ -160,15 +160,18 @@ def build_panels(data):
     p = takefigure.ncc_delta_panel(panels, FEET)
     for foot in FEET:
         s, r = sig[foot], res[foot]
-        c_, delta = sigproc.sliding_ncc(s['fit'], sigproc.bridge_gaps(r['ref_at']), FPS)
+        ref_ok = sigproc.valid_on_grid(s['xsens_ok'], t, r['tau'])
+        c_, delta = sigproc.sliding_ncc_with_gaps(s['fit'], r['ref_at'], FPS,
+                                                S.NCC_MAX_GAP_S, s['data'], ref_ok)
         takefigure.ncc_delta_curves(p, foot, figures.PAIR_LABELS[foot],
-                                    sigproc.sliding_ncc(s['fit'], s['fit_ref'], FPS),
+                                    sigproc.sliding_ncc_with_gaps(s['fit'], s['fit_ref'], FPS,
+                                                                S.NCC_MAX_GAP_S, s['data'], s['xsens_ok']),
                                     (np.interp(c_, t, r['tau']), delta))
     if c is not None:
-        ref = sigproc.bridge_gaps(c['lp'])
         takefigure.ncc_delta_curves(p, 'Force', 'force sum vs L4/L5',
-                                    *(sigproc.sliding_ncc(sigproc.bridge_gaps(y), ref, FPS)
-                                      for y in (total['lp'], total['lp_corrected'])))
+                                    *(sigproc.sliding_ncc_with_gaps(y, c['raw'], FPS, S.NCC_MAX_GAP_S)
+                                      for y in (total['raw'], total['raw_corrected'])))
+    takefigure.ncc_delta_gap_bands(p, S.NCC_MAX_GAP_S)
     takefigure.ncc_delta_range(p)
 
     # Correction search: a wide row per segment of each foot; then the walkway on the Xsens clock's

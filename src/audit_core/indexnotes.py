@@ -199,6 +199,17 @@ def ncc_section(over, details=(), before='as released'):
                    + ' in %', [f'Zero-lag NCC {before} and corrected, {over}.', *details])
 
 
+def ncc_delta_section(max_gap_s):
+    """The shared diagnostic gap policy; independent of reported alignment metrics."""
+    return section('NCC delta', 'windowed timing diagnostic', [
+        f'Internal missing runs up to {max_gap_s * 1000:g} ms may be interpolated for this diagnostic only. '
+        'Original sensor and reference validity is retained, including values filled earlier for processing. '
+        'Larger gaps and missing recording ends remain unsupported; filtering does not cross them. '
+        'Windows touching unsupported samples have undefined delta and their lines break. '
+        'Gray shading marks the union of unavailable window-centre intervals across the plotted comparisons; '
+        'other valid lines remain. Fitting, reported NCC/RMS, validation scores and reconstruction are unchanged.'])
+
+
 def margin_section():
     """NCC margin (fitting.peak_margin())."""
     return section('NCC margin',

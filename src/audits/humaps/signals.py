@@ -231,9 +231,20 @@ def ncc_pairs(sig, res):
     out = {foot: (figures.PAIR_LABELS[foot], *(sig[f'{foot}_{k}'] for k in ('fit_display', 'fit', 'fit_ref')), fps_i)
            for foot in FEET}
     ref = S.NEWTON_REFS[0]
-    out['Force'] = (f'force sum vs {NEWTON_LABELS[ref]}', res['Newton']['force_released'], None,
+    out['Force'] = (f'force sum vs {NEWTON_LABELS[ref]}', res['Newton']['raw_released'], None,
                     sig['newton_refs'][ref], fps_o)
     for site in S.IMU_SITES:
         out[site] = (figures.PAIR_LABELS[site], sig[f'{site}_acc'], sig[f'{site}_acc_matched'], sig[f'{site}_ref_at0'],
                      fps_m)
     return out
+
+
+def ncc_force_valid(sig, res):
+    """Original force support on the Newton grid, at both placements (diagnostic only)."""
+    t = sig['t_omc']
+    before, after = np.ones((2, len(t)), bool)
+    for foot in FEET:
+        valid = np.isfinite(sig[f'{foot}_force']) & sig[f'{foot}_data']
+        before &= sigproc.valid_on_grid(valid, sig[f'{foot}_t'], t)
+        after &= warp_to(valid.astype(float), sig['fps']['insole'], res[foot], t) > 1 - 1e-9
+    return before, after

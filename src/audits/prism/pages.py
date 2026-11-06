@@ -113,16 +113,21 @@ def build_panels(data):
     p = takefigure.ncc_delta_panel(panels, fitting.pairs())
     for key, (label, a, a_aligned, b) in ncc_pairs(sig).items():
         if key == 'Force':
-            corrected = sigproc.bridge_gaps(res['Newton']['force_lp'])
-            takefigure.ncc_delta_curves(p, key, label, sigproc.sliding_ncc(a, b, fps),
-                                        sigproc.sliding_ncc(corrected, b, fps))
+            corrected = res['Newton']['raw_corrected']
+            takefigure.ncc_delta_curves(p, key, label,
+                sigproc.sliding_ncc_with_gaps(a, b, fps, S.NCC_MAX_GAP_S),
+                sigproc.sliding_ncc_with_gaps(corrected, b, fps, S.NCC_MAX_GAP_S))
             continue
-        ref_at = sigproc.bridge_gaps(res[key]['ref_at'])
-        (c, delta), (_, delta_aligned) = sigproc.sliding_ncc(a, b, fps), sigproc.sliding_ncc(a_aligned, b, fps)
-        (c2, delta2), (_, delta2_aligned) = (sigproc.sliding_ncc(x, ref_at, fps) for x in (a, a_aligned))
+        valid = (np.isfinite(data['imu'][key]['acc_local_raw']).all(axis=1)
+                 & np.isfinite(data['imu'][key]['gyr_local_raw']).all(axis=1)) if key in sigproc.FEET else None
+        diagnostic = lambda x, ref: sigproc.sliding_ncc_with_gaps(
+            x, ref, fps, S.NCC_MAX_GAP_S, valid_a=valid)
+        (c, delta), (_, delta_aligned) = (diagnostic(x, b) for x in (a, a_aligned))
+        (c2, delta2), (_, delta2_aligned) = (diagnostic(x, res[key]['ref_at']) for x in (a, a_aligned))
         # window centres at their corrected times
         takefigure.ncc_delta_curves(p, key, label, (c, delta, delta_aligned),
                                     (np.interp(c2, t, res[key]['tau']), delta2, delta2_aligned))
+    takefigure.ncc_delta_gap_bands(p, S.NCC_MAX_GAP_S)
     takefigure.ncc_delta_range(p)
 
     takefigure.search_rows(panels, [(res[name], j, takefigure.segment_row_title(

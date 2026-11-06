@@ -6,6 +6,11 @@
 
 来源：Hori et al. 2026，GRIP，CVPR，补充材料中的 PRISM 数据集说明。填表申请下载，无 DOI。`DATA_DIR` 为解压后的 pkl 数据根目录。作者仓库为 `src/public/PRISM`（数据说明、`data_viewer.py`）和 `src/public/GRIP`（下游方法）。
 
+NCC delta 使用共享缺样处理：`ncc_delta.max_gap_s` 默认 0.1 s，只插值内部小缺口；
+保留原始传感器与参照的有效性掩码，大缺口和缺失端点不填。诊断低通在有效连续段内运行，
+无法计算的窗口断线，灰色 shading 标出这些窗口中心的并集，其他有效曲线仍显示。
+Force 诊断从原始总力开始；此规则不改变拟合、正式 NCC/RMS、validation 分数或重建。
+
 ## 1. 传感器、字段与读取
 
 | 设备 | 位置 | 设备原始测量 | 作者处理后的派生量 |

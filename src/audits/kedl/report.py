@@ -216,6 +216,7 @@ def index_notes(n_takes, skipped, out_dir, alignment):
         indexnotes.ncc_section(f'over the insole frames with data whose time lies {S.CP_MAX_SHIFT_S + S.EDGE_S:g} s '
                                'inside the QTM recording, the OMC foot trusted there (no marker missing within '
                                f'{S.OMC_DROPOUT_MARGIN_S:g} s)', before='at the authors’ placement'),
+        indexnotes.ncc_delta_section(S.NCC_MAX_GAP_S),
         indexnotes.margin_section(),
         indexnotes.rms_section(f'RMS of {indexpage.fitted_difference_html("OMC")} in m/s², over the same frames as the '
                                'NCC.'),

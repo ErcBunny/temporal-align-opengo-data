@@ -6,6 +6,11 @@
 
 来源：Dabrowski et al. 2026，CVPR，[项目网站](https://humaps4d.wp.imt.fr/)。签署数据使用协议并经人工审核后下载，仅限非商业科研与教学，无数据集 DOI。`DATA_DIR` 为包含 `Pressure/`、`IMU/`、`Motion_Capture/` 和 `Measures/` 的解压根目录；设备位置参考随数据发布的 `Informations/Sensors.png`。
 
+NCC delta 使用共享缺样处理：`ncc_delta.max_gap_s` 默认 0.1 s，只插值内部小缺口；
+保留原始传感器与参照的有效性掩码，大缺口和缺失端点不填。诊断低通在有效连续段内运行，
+无法计算的窗口断线，灰色 shading 标出这些窗口中心的并集，其他有效曲线仍显示。
+Force 诊断从原始总力开始；此规则不改变拟合、正式 NCC/RMS、validation 分数或重建。
+
 ## 1. 传感器、字段与读取
 
 | 设备 | 位置 | 设备原始测量 | 作者处理后的派生量 |

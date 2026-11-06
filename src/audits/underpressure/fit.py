@@ -175,7 +175,7 @@ def correction(sig):
     frame the repaired axis put back) and per reference its NCC (newton_nccs(), over the same frames as officially
     aligned). Nothing is fitted here: an independent check of the foot corrections."""
     tx, fi = sig['t_xsens'], sig['fps_insole']
-    forces, raw = [], []
+    forces, raw, diagnostic = [], [], []
     for foot in FEET:
         sg = sig[foot]['seg']
         rows = slice(sg['r0'], sg['r0'] + len(sg['tau']))
@@ -183,5 +183,9 @@ def correction(sig):
         lp = on_frames(tx, sg['tau'], sigproc.lowpass(sig[foot]['force'], fi)[rows], sg['segs'])
         forces.append(np.where(on_rows, lp, np.nan))
         raw.append(on_frames(tx, sg['tau'], sig[foot]['force'][rows], sg['segs']))
+        valid = ~sig[foot]['filled'][rows]
+        supported = on_frames(tx, sg['tau'], valid.astype(float), sg['segs']) > 1 - 1e-9
+        diagnostic.append(np.where(supported, raw[-1], np.nan))
     force_sum = forces[0] + forces[1]
-    return dict(force_sum_lp=force_sum, force_sum_raw=raw[0] + raw[1], newton_ncc=newton_nccs(sig, force_sum))
+    return dict(force_sum_lp=force_sum, force_sum_raw=raw[0] + raw[1],
+                force_sum_diagnostic=diagnostic[0] + diagnostic[1], newton_ncc=newton_nccs(sig, force_sum))

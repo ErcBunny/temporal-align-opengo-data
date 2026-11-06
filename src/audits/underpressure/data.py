@@ -78,7 +78,7 @@ def read_insole(path):
     missing from the file (the time jumping by more than one step) come back as empty frames; the empty
     cells, those frames included, filled by linear interpolation (fill_missing()). Returns per side
     (left, right) the acc (n, 3) in g, the gyro (n, 3) in deg/s, the total force (n,) in N and which frames
-    were empty (filled);
+    had empty force cells (filled) and which held all six original IMU components (imu_data);
     the frame rate; the frame of each row of the file (row_of: to take the authors' sync rows to the
     frames); which frames are rows of the file (data: the others only keep the axis continuous); and the
     gaps as (row of the file after it, its frame, frames put back)."""
@@ -101,13 +101,14 @@ def read_insole(path):
     def column(names):
         x = np.full((n, len(names)), np.nan)
         x[row_of] = df[names].to_numpy(np.float64)
-        return np.column_stack([fill_missing(c) for c in x.T])
+        return np.column_stack([fill_missing(c) for c in x.T]), np.isfinite(x).all(axis=1)
 
     for side in ('left', 'right'):
         force = np.full(n, np.nan)
         force[row_of] = df[f'{side} total force[N]'].to_numpy(np.float64)
-        out[side] = dict(acc=column([f'{side} acceleration {c}[g]' for c in 'XYZ']),
-                         gyr=column([f'{side} angular {c}[dps]' for c in 'XYZ']),
+        acc, acc_ok = column([f'{side} acceleration {c}[g]' for c in 'XYZ'])
+        gyr, gyr_ok = column([f'{side} angular {c}[dps]' for c in 'XYZ'])
+        out[side] = dict(acc=acc, gyr=gyr, imu_data=acc_ok & gyr_ok,
                          force=fill_missing(force), filled=~np.isfinite(force))
     return out
 

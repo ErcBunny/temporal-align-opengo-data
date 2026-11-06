@@ -73,6 +73,14 @@ def fit_channels(fps, rel, delta, sensor, refs, stack):
                centres_q=[c - delta for c in corr['centres']], ins=ins, shown=shown, ref0=ref, ref_at=ref_at,
                use0=use0, use=use, fps=fps)
     out['breakpoints'] = [(float(to_q(c)), s) for c, s in zip(corr['cut_times'], fitting.breakpoint_steps(corr))]
+    # Plotting support before the fit's gap filling, without its scoring margins.
+    out['ncc_sensor_valid'] = search_data.copy()
+    out['ncc_ref_valid0'] = np.logical_and.reduce([
+        sigproc.valid_on_grid(refs[c][1], np.arange(len(refs[c][0])) / OMC_FPS, rel)
+        & np.isfinite(ref_full[c]) for c in names])
+    out['ncc_ref_valid'] = np.logical_and.reduce([
+        sigproc.valid_on_grid(refs[c][1], np.arange(len(refs[c][0])) / OMC_FPS, tau - delta)
+        for c in names])
     return out
 
 

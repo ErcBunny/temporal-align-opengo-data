@@ -13,7 +13,7 @@ mamba env list  # or: conda env list
 # Activate a suitable environment from the list before running the commands below.
 export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
 AUDIT_DEVICE=cpu python -m pytest src/tests -q
-AUDIT_DEVICE=cuda python -m pytest src/tests/test_fitting.py src/tests/test_accel.py src/tests/test_ncc_costs.py src/tests/test_breakpoint_costs.py src/tests/test_breakpoint_performance.py src/tests/test_correction_search.py src/tests/test_review_edges.py -q
+AUDIT_DEVICE=cuda python -m pytest src/tests/test_fitting.py src/tests/test_accel.py src/tests/test_ncc_costs.py src/tests/test_breakpoint_costs.py src/tests/test_breakpoint_performance.py src/tests/test_correction_search.py src/tests/test_review_edges.py src/tests/test_ncc_gaps.py -q
 AUDIT_DEVICE=cpu python src/tests/test_reconstruct.py
 ```
 
@@ -56,3 +56,11 @@ python -m pip install -r src/requirements-inertial.txt
 orientation package. The selection affects only the insole acceleration used for
 alignment. See [insole acceleration signals](../../doc/audit_note/insole_acc_signals.md).
 Run logs and XML reports are local verification artifacts, not tracked files.
+
+`test_ncc_gaps.py` verifies bounded interpolation for the shared NCC delta
+diagnostic: exact dense-input parity, the configured short-gap limit, unfilled
+recording edges, no diagnostic low-pass across long gaps, global window stride,
+all-missing/short records, and gray missing-window shading with the existing line
+style. Cross-dataset checks cover the shared configuration and original support
+through processing fills and grid changes. `ncc_delta.max_gap_s` affects this
+diagnostic only, not fitting or metrics.

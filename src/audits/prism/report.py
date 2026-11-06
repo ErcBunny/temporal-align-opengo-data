@@ -34,6 +34,7 @@ def index_notes(n_takes, out_dir, alignment):
         indexnotes.offset_rate_section('OMC'),
         indexnotes.ncc_section(f'over the take without {S.CP_MAX_SHIFT_S + S.EDGE_S:g} s at either end',
                                [f'The sensor side {sensor}; Xsens NCC is multichannel over x / y / z.']),
+        indexnotes.ncc_delta_section(S.NCC_MAX_GAP_S),
         indexnotes.margin_section(),
         indexnotes.rms_section(f'RMS of {indexpage.fitted_difference_html("OMC")} in m/s², insole {sensor}, over '
                                'the same frames as the NCC.'),

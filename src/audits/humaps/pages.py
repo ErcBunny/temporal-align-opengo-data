@@ -8,7 +8,7 @@ from audit_core import figures, fitting, pageshell, sigproc, takefigure
 from . import settings as S
 from .settings import FEET, NEWTON_LABELS, apply_settings, site_joints
 from .data import SENSOR_FILES, load_take
-from .signals import ncc_pairs, sensor_fps
+from .signals import ncc_force_valid, ncc_pairs, sensor_fps
 from .fit import audit
 
 
@@ -123,18 +123,31 @@ def build_panels(data):
     # NCC delta: the force sum low-passed in both views (one curve), the pairs a curve per view
     p = takefigure.ncc_delta_panel(panels, fitting.pairs())
     for key, (label, a, a_aligned, b, fps) in ncc_pairs(sig, res).items():
-        b = sigproc.bridge_gaps(b)
         if key == 'Force':
-            corrected = sigproc.bridge_gaps(res['Newton']['force_lp'])
-            takefigure.ncc_delta_curves(p, key, label, sigproc.sliding_ncc(sigproc.bridge_gaps(a), b, fps),
-                                        sigproc.sliding_ncc(corrected, b, fps))
+            before, after = ncc_force_valid(sig, res)
+            ref_valid = sig['newton_valid'][S.NEWTON_REFS[0]]
+            takefigure.ncc_delta_curves(p, key, label,
+                sigproc.sliding_ncc_with_gaps(a, b, fps, S.NCC_MAX_GAP_S, before, ref_valid),
+                sigproc.sliding_ncc_with_gaps(res['Newton']['raw_corrected'], b, fps,
+                                            S.NCC_MAX_GAP_S, after, ref_valid))
             continue
-        a, a_aligned, ref_at = (sigproc.bridge_gaps(x) for x in (a, a_aligned, res[key]['ref_at']))
-        (c, delta), (_, delta_aligned) = sigproc.sliding_ncc(a, b, fps), sigproc.sliding_ncc(a_aligned, b, fps)
-        (c2, delta2), (_, delta2_aligned) = (sigproc.sliding_ncc(x, ref_at, fps) for x in (a, a_aligned))
+        valid = sig[f'{key}_data'].copy()
+        if key in FEET:
+            raw = data['insoles']['feet'][key]
+            valid &= np.isfinite(raw['acc']).all(axis=1) & np.isfinite(raw['gyr']).all(axis=1)
+        else:
+            valid &= np.isfinite(data['imu']['acc'][key]).all(axis=1)
+        ref_valid = sig[f'{key}_omc_valid']
+        before = sigproc.valid_on_grid(ref_valid, t_o, sig[f'{key}_t'])
+        after = sigproc.valid_on_grid(ref_valid, t_o, res[key]['tau'])
+        diagnostic = lambda x, ref, ok: sigproc.sliding_ncc_with_gaps(
+            x, ref, fps, S.NCC_MAX_GAP_S, valid, ok)
+        (c, delta), (_, delta_aligned) = (diagnostic(x, b, before) for x in (a, a_aligned))
+        (c2, delta2), (_, delta2_aligned) = (diagnostic(x, res[key]['ref_at'], after) for x in (a, a_aligned))
         # window centres at their corrected times
         takefigure.ncc_delta_curves(p, key, label, (c, delta, delta_aligned),
                                     (np.interp(c2, sig[f'{key}_t'], res[key]['tau']), delta2, delta2_aligned))
+    takefigure.ncc_delta_gap_bands(p, S.NCC_MAX_GAP_S)
     takefigure.ncc_delta_range(p)
 
     rows = []

@@ -158,7 +158,8 @@ def extract(files, weight, sex):
             xsens_acc=ref, ref_at=at_times(ref, tx, t),
             angvel=np.linalg.norm(displayed(gyr), axis=1), angvel_matched=np.linalg.norm(matched(gyr, fi, 1), axis=1),
             xsens_angvel=angular_speed(mv['q'][:, seg], fx),
-            force=force, filled=ins[side]['filled'], data=ins['data'], sync_frames=(i0, i1),
+            force=force, filled=ins[side]['filled'], data=ins['data'], imu_data=ins[side]['imu_data'],
+            sync_frames=(i0, i1),
             rate_ppm=((m1 - m0) / fx / ((i1 - i0) / fi) - 1) * 1e6)
         on_rows = np.interp(tx, t, ins['data'].astype(float)) > 1 - 1e-9
         force_lp.append(np.where(on_rows, np.interp(tx, t, sigproc.lowpass(force, fi), left=np.nan, right=np.nan),
@@ -218,11 +219,16 @@ def ncc_delta_pairs(sig):
     lo = max(tx[0], *(sig[f]['t'][0] for f in FEET))
     hi = min(tx[-1], *(sig[f]['t'][-1] for f in FEET))
     grid = lo + np.arange(int(np.floor((hi - lo) * fi)) + 1) / fi
-    on_grid = lambda foot, key, t: {c: np.interp(grid, t, sig[foot][key.format(c)]) for c in sigproc.FOOT_CHANNEL_NAMES}
+    def on_grid(foot, key, t):
+        valid = (sigproc.valid_on_grid(sig[foot]['imu_data'], t, grid) if key != 'xsens_{}'
+                 else np.ones(len(grid), bool))
+        return {c: np.where(valid, np.interp(grid, t, sig[foot][key.format(c)]), np.nan)
+                for c in sigproc.FOOT_CHANNEL_NAMES}
     out = {foot: (figures.PAIR_LABELS[foot], *sigproc.foot_channels(on_grid(foot, '{}', sig[foot]['t']),
                                                                     on_grid(foot, '{}_matched', sig[foot]['t']),
                                                                     on_grid(foot, 'xsens_{}', tx))) for foot in FEET}
-    force = sum(np.interp(grid, sig[f]['t'], sig[f]['force']) for f in FEET)
+    force = sum(np.where(sigproc.valid_on_grid(~sig[f]['filled'], sig[f]['t'], grid),
+                          np.interp(grid, sig[f]['t'], sig[f]['force']), np.nan) for f in FEET)
     ref = NEWTON_REFS[0]
     out['Force'] = (f'force sum vs {figures.NEWTON_LABELS[ref]}', force, None,
                     np.interp(grid, tx, sig['newton_refs'][ref]))

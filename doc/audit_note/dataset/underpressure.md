@@ -6,6 +6,11 @@
 
 来源：Mourot et al. 2022，CGF / SCA，DOI 10.1111/cgf.14635。原始文件由 [作者项目](https://github.com/InterDigitalInc/UnderPressure) 提供下载入口，无需注册，CC BY-NC-SA 4.0；另有 Recherche Data Gouv 数据记录（DOI 10.57745/FYXKXY）。`DATA_DIR` 包含 `moticon.txt/`、`xsens.mvnx/` 和 `sync.csv/`。审计使用可直接解析的 MVNX，不依赖私有 `.mvn` 或 FBX。
 
+NCC delta 使用共享缺样处理：`ncc_delta.max_gap_s` 默认 0.1 s，只插值内部小缺口；
+保留原始传感器与参照的有效性掩码，大缺口和缺失端点不填。诊断低通在有效连续段内运行，
+无法计算的窗口断线，灰色 shading 标出这些窗口中心的并集，其他有效曲线仍显示。
+Force 诊断从原始总力开始；此规则不改变拟合、正式 NCC/RMS、validation 分数或重建。
+
 ## 1. 传感器、字段与读取
 
 | 设备 | 位置 | 设备原始测量 | 作者处理后的派生量 |

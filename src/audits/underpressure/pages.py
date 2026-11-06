@@ -124,25 +124,29 @@ def build_panels(sig, met, cor):
     pairs, grid = ncc_delta_pairs(sig)
     for key, (label, a, a_aligned, b) in pairs.items():
         if key == 'Force':          # low-passed here in both views: one curve
-            c, delta = sigproc.sliding_ncc(a, b, fi)
-            c2, delta2 = sigproc.sliding_ncc(np.interp(grid, tx, sigproc.bridge_gaps(cor['force_sum_lp'])), b, fi)
+            c, delta = sigproc.sliding_ncc_with_gaps(a, b, fi, S.NCC_MAX_GAP_S)
+            c2, delta2 = sigproc.sliding_ncc_with_gaps(
+                np.interp(grid, tx, cor['force_sum_diagnostic']), b, fi, S.NCC_MAX_GAP_S)
             takefigure.ncc_delta_curves(p, key, label, (grid[0] + c, delta), (grid[0] + c2, delta2))
             continue
-        (c, delta), (_, delta_aligned) = sigproc.sliding_ncc(a, b, fi), sigproc.sliding_ncc(a_aligned, b, fi)
+        (c, delta), (_, delta_aligned) = (sigproc.sliding_ncc_with_gaps(x, b, fi, S.NCC_MAX_GAP_S)
+                                         for x in (a, a_aligned))
         sg = sig[key]['seg']
-        inside = np.flatnonzero(np.isfinite(sg['ref_at']))                   # the frames Xsens reaches
-        rows = slice(inside[0], inside[-1] + 1)
+        rows = slice(sg['r0'], sg['r0'] + len(sg['tau']))
         s = sig[key]
         a, a_aligned, ref_at = sigproc.foot_channels(
             *({c: s[f'{c}{v}'][rows] for c in sigproc.FOOT_CHANNEL_NAMES} for v in ('', '_matched')),
-            {c: sigproc.bridge_gaps(at_times(s[f'xsens_{c}'], tx, sg['tau'])[rows])
+            {c: at_times(s[f'xsens_{c}'], tx, sg['tau'])
              for c in sigproc.FOOT_CHANNEL_NAMES})
-        (c2, delta2), (_, delta2_aligned) = (sigproc.sliding_ncc(x, ref_at, fi) for x in (a, a_aligned))
+        (c2, delta2), (_, delta2_aligned) = (sigproc.sliding_ncc_with_gaps(
+            x, ref_at, fi, S.NCC_MAX_GAP_S, valid_a=s['imu_data'][rows]) for x in (a, a_aligned))
         # window centres at corrected times
-        c2 = np.interp(c2 * fi + rows.start, np.arange(len(sg['tau'])), sg['tau'])
+        c2 = np.interp(c2 * fi, np.arange(len(sg['tau'])), sg['tau'])
         takefigure.ncc_delta_curves(p, key, label, (grid[0] + c, delta, delta_aligned), (c2, delta2, delta2_aligned))
     # aligned pairs stay at a few hundredths: the range follows the curves (at least 0.1)
-    top = max(np.nanmax(np.concatenate([ln['y'] for ln in p['lines']])), 0.1 / 1.1)
+    takefigure.ncc_delta_gap_bands(p, S.NCC_MAX_GAP_S)
+    values = np.concatenate([ln['y'] for ln in p['lines']])
+    top = np.max(values[np.isfinite(values)], initial=0.1 / 1.1)
     p['ylim'] = (0, 1.1 * top)
 
     # A candidate that was not kept is dotted, on the breakpoint search only.

@@ -141,6 +141,7 @@ NCC_DELTA = {
     'win_s': ('NCC_WIN_S', float),
     'step_s': ('NCC_STEP_S', float),
     'maxlag_s': ('NCC_MAXLAG_S', float),
+    'max_gap_s': ('NCC_MAX_GAP_S', float),
 }
 BREAKPOINTS = {
     'max_shift_s': ('CP_MAX_SHIFT_S', float),
@@ -238,6 +239,9 @@ def load(path, settings_spec, run_spec):
         raise SystemExit('config: ncc_delta.step_s must not exceed ncc_delta.win_s')
     if 'NCC_WIN_S' in settings and settings['NCC_MAXLAG_S'] >= settings['NCC_WIN_S']:
         raise SystemExit('config: ncc_delta.maxlag_s must be shorter than ncc_delta.win_s')
+    if 'NCC_MAX_GAP_S' in settings and (not np.isfinite(settings['NCC_MAX_GAP_S'])
+                                       or not 0 <= settings['NCC_MAX_GAP_S'] < settings['NCC_WIN_S']):
+        raise SystemExit('config: ncc_delta.max_gap_s must be finite, nonnegative and shorter than win_s')
     if 'SEARCH_CONTOURS' in settings and len(settings['SEARCH_CONTOURS']) > len(CONTOUR_COLORS) - 1:
         raise SystemExit(f'config: display.search_contours takes at most {len(CONTOUR_COLORS) - 1} levels')
     if 'QUALITY_SHIFT_EDGE_S' in settings and not 0 <= settings['QUALITY_SHIFT_EDGE_S'] < settings['CP_MAX_SHIFT_S']:

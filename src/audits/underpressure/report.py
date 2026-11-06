@@ -56,6 +56,7 @@ def index_notes(n_takes, skipped, out_dir, alignment):
             f'{S.EDGE_S + S.CP_MAX_SHIFT_S:g} s from the Xsens recording’s (the reported metric margin), '
             'the inner at each end', [f'The insole side {sensor}.'],
             before='as aligned by the authors'),
+        indexnotes.ncc_delta_section(S.NCC_MAX_GAP_S),
         indexnotes.margin_section(),
         indexnotes.rms_section(f'RMS of {indexpage.fitted_difference_html("Xsens")} in m/s², insole {sensor}, '
                                'over the same rows as the NCC.'),

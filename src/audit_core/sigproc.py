@@ -243,17 +243,18 @@ def bridge_gaps(x):
     return y.reshape(x.shape)
 
 
-def sliding_ncc(a, b, fps):
+def sliding_ncc(a, b, fps, start_frame=0):
     """Over NCC_WIN_S windows every NCC_STEP_S: window center time (s) and NCC delta (NCC max within
     +/-NCC_MAXLAG_S minus NCC at zero lag).
 
     ``a`` and ``b`` are 1-D, or (n, channels) for a multichannel NCC: each channel is demeaned, both
     sides are scaled by their total (all-channel) energy, and the per-channel correlations are summed.
     That weights each channel by its variance and stays within [-1, 1]; unlike a magnitude it does not
-    rectify zero-mean transients."""
+    rectify zero-mean transients. ``start_frame`` keeps a global window stride
+    when this calculation is restricted to a supported continuous run."""
     a, b = (lowpass(x, fps).reshape(len(x), -1) for x in (a, b))
     win, step, maxlag = (int(round(x * fps)) for x in (P.NCC_WIN_S, P.NCC_STEP_S, P.NCC_MAXLAG_S))
-    starts = np.arange(0, len(a) - win + 1, step)
+    starts = np.arange(start_frame, len(a) - win + 1, step)
     lags = np.arange(-maxlag, maxlag + 1)
 
     def windows(x):
@@ -269,10 +270,69 @@ def sliding_ncc(a, b, fps):
     return (starts + win / 2) / fps, r.max(axis=1) - r[:, maxlag]
 
 
+def sliding_ncc_with_gaps(a, b, fps, max_gap_s, valid_a=None, valid_b=None):
+    """Windowed NCC delta with bounded, internal-only interpolation.
+
+    A gap lasts its number of missing frames divided by fps. Only internal gaps
+    no longer than max_gap_s are interpolated; recording ends are never held.
+    Low-pass filtering and NCC operate separately inside each supported run.
+    Window centres retain the recording's original stride. A window intersecting
+    an unsupported run has NaN delta, including for all-missing or short inputs.
+    Original arrays and validity masks are not modified.
+    """
+    if not np.isfinite(max_gap_s) or max_gap_s < 0:
+        raise ValueError('max_gap_s must be finite and nonnegative')
+    if len(a) != len(b):
+        raise ValueError('NCC diagnostic inputs must share a frame grid')
+    n = len(a)
+    win, step = (int(round(x * fps)) for x in (P.NCC_WIN_S, P.NCC_STEP_S))
+    starts = np.arange(0, max(0, n - win + 1), step)
+    centres = (starts + win / 2) / fps
+    delta = np.full(len(starts), np.nan)
+
+    def bounded(x, valid):
+        y = np.asarray(x, dtype=float).copy()
+        keep = np.isfinite(y.reshape(n, -1)).all(axis=1)
+        if valid is not None:
+            keep &= np.asarray(valid, dtype=bool)
+        y[~keep] = np.nan
+        limit = int(np.floor(max_gap_s * fps + 1e-8))
+        for start, count in runs(~keep):
+            end = start + count
+            if start > 0 and end < n and count <= limit:
+                y[start:end] = np.linspace(y[start - 1], y[end], count + 2)[1:-1]
+                keep[start:end] = True
+        return y, keep
+
+    if not n or not len(starts):
+        return centres, delta
+    aa, usable_a = bounded(a, valid_a)
+    bb, usable_b = bounded(b, valid_b)
+    minimum = max(win, 3 * (P.NCC_LP_ORDER + 1) + 1)
+    for start, count in runs(usable_a & usable_b):
+        first = (-start) % step
+        if count < max(minimum, first + win):
+            continue
+        c, d = sliding_ncc(aa[start:start + count], bb[start:start + count], fps, start_frame=first)
+        index = np.rint(((c * fps + start) - win / 2) / step).astype(int)
+        delta[index] = d
+    return centres, delta
+
+
 def runs(mask):
     """(first index, length) of each run of True in a bool array."""
     d = np.diff(np.concatenate([[0], mask.astype(np.int8), [0]]))
     return [(int(a), int(b - a)) for a, b in zip(np.flatnonzero(d == 1), np.flatnonzero(d == -1))]
+
+
+def valid_on_grid(valid, t, grid):
+    """Validity on another grid: both linear-interpolation neighbours must hold data.
+
+    No extrapolation or nearest-sample filling. Use this alongside interpolated
+    diagnostic values to retain the original support even if values were filled
+    earlier for fitting or filtering.
+    """
+    return np.interp(grid, t, np.asarray(valid, dtype=float), left=0, right=0) > 1 - 1e-9
 
 
 def valid_at(valid, times, fps):
