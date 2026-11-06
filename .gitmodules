@@ -18,3 +18,7 @@
 	path = src/public/WHIP
 	url = https://github.com/abcamiletto/whip.git
 	branch = main
+[submodule "src/public/Step2Motion"]
+	path = src/public/Step2Motion
+	url = https://github.com/JLPM22/Step2Motion.git
+	branch = main
