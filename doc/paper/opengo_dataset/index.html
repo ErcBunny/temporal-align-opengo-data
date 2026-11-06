@@ -62,15 +62,15 @@
     <header>
       <p class="eyebrow">OPENGO · PAPER INDEX</p>
       <h1>OpenGo 数据集</h1>
-      <p class="intro">17 篇论文 · 9 个数据集已审计</p>
-      <p class="intro">六个参考式审计的鞋垫 acc 默认使用 offlineVQF 世界系模长，可选 Mahony 世界系或鞋垫系逐轴滤波后取模。<a href="../../audit_note/insole_acc_signals.md">信号配置说明</a></p>
+      <p class="intro">17 篇论文 · 10 个数据集已审计</p>
+      <p class="intro">七个参考式审计的鞋垫 acc 默认使用 offlineVQF 世界系模长，可选 Mahony 世界系或鞋垫系逐轴滤波后取模。<a href="../../audit_note/insole_acc_signals.md">信号配置说明</a></p>
     </header>
     <noscript><p>启用 JavaScript 后可筛选和排序；下方仍可浏览全部论文。</p></noscript>
     <div class="toolbar">
       <div class="tabs" role="group" aria-label="是否审计">
         <button class="tab" type="button" data-filter="all" aria-pressed="true">全部<span class="count">17</span></button>
-        <button class="tab" type="button" data-filter="yes" aria-pressed="false">已审计<span class="count">9</span></button>
-        <button class="tab" type="button" data-filter="no" aria-pressed="false">未审计<span class="count">8</span></button>
+        <button class="tab" type="button" data-filter="yes" aria-pressed="false">已审计<span class="count">10</span></button>
+        <button class="tab" type="button" data-filter="no" aria-pressed="false">未审计<span class="count">7</span></button>
       </div>
       <div class="controls">
         <input id="search" type="search" aria-label="搜索论文、作者或数据集" placeholder="搜索论文、作者或数据集" autocomplete="off">
@@ -99,12 +99,12 @@
             <td><span class="badge no">否</span></td>
             <td class="reason">数据采用 MATLAB table（MCOS 私有对象），通用读取工具无法直接解析。<a class="evidence" href="https://zenodo.org/records/23050914" target="_blank" rel="noopener">数据入口 ↗</a></td>
           </tr>
-          <tr data-year="2026" data-author="Ponton" data-title="Step2Motion: Locomotion Reconstruction from Pressure Sensing Insoles" data-status="no">
+          <tr data-year="2026" data-author="Ponton" data-title="Step2Motion: Locomotion Reconstruction from Pressure Sensing Insoles" data-status="yes">
             <td class="year">2026</td>
             <td class="author">Ponton</td>
             <td class="paper"><span class="dataset">Step2Motion</span><a href="2026-Ponton-Step2Motion%3A%20Locomotion%20Reconstruction%20from%20Pressure%20Sensing%20Insoles.pdf" target="_blank" rel="noopener">Step2Motion: Locomotion Reconstruction from Pressure Sensing Insoles<span class="pdf-label">PDF ↗</span></a></td>
-            <td><span class="badge no">否</span></td>
-            <td class="reason">需要注册账号并人工审核。<a class="evidence" href="https://gvv-assets.mpi-inf.mpg.de/step2motion/" target="_blank" rel="noopener">数据入口 ↗</a></td>
+            <td><span class="badge yes">是</span></td>
+            <td class="reason">左右脚 acc＋angvel 在原生时间戳上对齐至 BVH，保留同步元数据的名义原点；总力对 Hips 质心代理作独立 Newton 波形校核。<a class="evidence" href="../../../src/audit_step2motion.py" target="_blank" rel="noopener">审计代码 ↗</a></td>
           </tr>
           <tr data-year="2026" data-author="Liu" data-title="ImbalanSense: Smart Insole Data for Gait Imbalance Detection" data-status="yes">
             <td class="year">2026</td>

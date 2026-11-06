@@ -21,23 +21,29 @@ def lowpass(x, fps, cutoff_hz=None, order=None):
     return filtfilt(b, a, x, axis=0)
 
 
-def match_omc(x, fps, diffs=None):
+def match_omc(x, fps, diffs=None, reference_fps=None):
     """Smooth a sensor signal the way the OMC acc is (one OMC_LP_HZ filtfilt and one central difference
     per differentiation): the filtfilt ``diffs`` times (default OMC_CENTRAL_DIFFS; 1 for an angular
     velocity), then each central difference's smoothing (response sin(wT)/(wT), ~ the kernel [1, 4, 1] / 6)
-    as often."""
+    as often. ``reference_fps`` uses the native reference frame step when it differs
+    from the sensor grid; interpolation of that smoothing kernel adds no observations."""
     y = x
     for _ in range(diffs or P.OMC_CENTRAL_DIFFS):
         y = lowpass(y, fps, P.OMC_LP_HZ, P.OMC_LP_ORDER)
     for _ in range(diffs or P.OMC_CENTRAL_DIFFS):
-        y = np.concatenate([y[:1], (y[:-2] + 4 * y[1:-1] + y[2:]) / 6, y[-1:]])
+        if reference_fps is None or reference_fps == fps:
+            y = np.concatenate([y[:1], (y[:-2] + 4 * y[1:-1] + y[2:]) / 6, y[-1:]])
+        else:
+            t = np.arange(len(y)) / fps
+            y = (interp(t - 1 / reference_fps, t, y) + 4 * y
+                 + interp(t + 1 / reference_fps, t, y)) / 6
     return y
 
 
-def matched(x, fps, diffs=None):
+def matched(x, fps, diffs=None, reference_fps=None):
     """The sensor side of breakpoints, correction, NCC and residual: smoothed like the OMC acc
     (match_omc()) if MATCH_OMC, else as released."""
-    return match_omc(x, fps, diffs) if P.MATCH_OMC else x
+    return match_omc(x, fps, diffs, reference_fps) if P.MATCH_OMC else x
 
 
 def hampel_steps(s, fps):

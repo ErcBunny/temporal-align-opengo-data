@@ -13,7 +13,7 @@ mamba env list  # or: conda env list
 # Activate a suitable environment from the list before running the commands below.
 export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
 AUDIT_DEVICE=cpu python -m pytest src/tests -q
-AUDIT_DEVICE=cuda python -m pytest src/tests/test_fitting.py src/tests/test_accel.py src/tests/test_ncc_costs.py src/tests/test_breakpoint_costs.py src/tests/test_breakpoint_performance.py src/tests/test_correction_search.py src/tests/test_review_edges.py src/tests/test_ncc_gaps.py -q
+AUDIT_DEVICE=cuda python -m pytest src/tests/test_fitting.py src/tests/test_accel.py src/tests/test_ncc_costs.py src/tests/test_breakpoint_costs.py src/tests/test_breakpoint_performance.py src/tests/test_correction_search.py src/tests/test_review_edges.py src/tests/test_ncc_gaps.py src/tests/test_step2motion.py -q
 AUDIT_DEVICE=cpu python src/tests/test_reconstruct.py
 ```
 
@@ -44,7 +44,7 @@ device environment, Python version and dependency versions. Do not prescribe or
 publish a machine-local environment name; select a suitable mamba/conda environment
 using its installed dependencies.
 
-The six reference-based audits default to `methods.insole_acc_signal: vqf_world`.
+The seven reference-based audits default to `methods.insole_acc_signal: vqf_world`.
 Install their orientation dependencies in the selected environment:
 
 ```bash
@@ -56,6 +56,13 @@ python -m pip install -r src/requirements-inertial.txt
 orientation package. The selection affects only the insole acceleration used for
 alignment. See [insole acceleration signals](../../doc/audit_note/insole_acc_signals.md).
 Run logs and XML reports are local verification artifacts, not tracked files.
+
+STEP2MOTION coverage (`test_step2motion.py`) checks native timestamp gaps, exact
+calibration origins, BVH channel-order kinematics, per-foot acc/gyro fitting,
+force independence, common-frame Hips validation, standard index columns,
+NCC delta line style and standalone reconstruction. Set `data.dir` in its config
+to the extracted BVH/TXT/JSON root. The shared CUDA checks also exercise its
+warp-to-native-grid and per-foot fitting paths.
 
 `test_ncc_gaps.py` verifies bounded interpolation for the shared NCC delta
 diagnostic: exact dense-input parity, the configured short-gap limit, unfilled

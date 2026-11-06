@@ -27,7 +27,8 @@ DATA = {'hgom': 'data/public/hgom/researchdata', 'humaps': 'data/public/humaps',
         'kedl': 'data/public/kedl/Processed_data', 'prism': 'data/public/prism',
         'underpressure': 'data/public/underpressure', 'wgpd': 'data/public/wgpd',
         'imbalansense': 'data/public/imbalansense', 'gaitvibe': 'data/public/GaitVibe',
-        'wipperman': 'data/public/wipperman_digital_wearable_insole_ML'}
+        'wipperman': 'data/public/wipperman_digital_wearable_insole_ML',
+        'step2motion': 'data/public/step2motion'}
 
 
 MISSING_DATASETS = set()
@@ -61,6 +62,31 @@ def test_every_dataset_rebuilds():
         print(f'{ds} {take}: {len(df)} rows, {df.shape[1]} columns')
     if not checked:
         pytest.skip('no reconstruction datasets available')
+
+
+def test_step2motion_native_reconstruction():
+    """Raw foot columns on BVH frames, by saved maps, without bridging missing rows."""
+    got = available('step2motion')
+    if not got:
+        return
+    path, align, data = got
+    from audits.step2motion.data import load_take
+    from audit_core import fitting
+    for name, t in align['takes'].items():
+        d = load_take((data / t['file']).with_suffix('.bvh'))
+        actual = rc.rebuild(path, data, name)
+        grid = np.arange(t['n_frames_reference']) / t['reference_fps']
+        np.testing.assert_array_equal(actual['time_s'], grid)
+        assert t['delta_s'] == d['delta_s']
+        for foot, p in t['pairs'].items():
+            c = p['segments']
+            corr = dict(segs=[(s['start_frame'], s['end_frame']) for s in c],
+                        offsets=[s['offset_ms'] for s in c], centres=[s['centre_s'] for s in c],
+                        rates=[s['rate_ppm'] if s['rate_ppm'] is not None else np.nan for s in c])
+            ins = d['insoles'][foot]
+            expected = fitting.warp(ins['values'], t['fps'], corr, grid=grid + t['delta_s'])
+            np.testing.assert_allclose(actual[ins['columns']], expected, atol=1e-7, equal_nan=True)
+    print('STEP2MOTION: every released take rebuilds raw columns on native BVH frames')
 
 
 def test_hgom_readers():
@@ -348,7 +374,7 @@ if __name__ == '__main__':
     for test in (test_opengo_missing_frames, test_hgom_readers, test_kedl_and_underpressure_readers,
                  test_stream_ends, test_prism_against_corpus,
                  test_imbalansense_tail, test_gaitvibe_reader, test_gaitvibe_tail, test_wipperman_reader_and_shifts,
-                 test_every_dataset_rebuilds):
+                 test_step2motion_native_reconstruction, test_every_dataset_rebuilds):
         try:
             test()
         except pytest.skip.Exception as exc:

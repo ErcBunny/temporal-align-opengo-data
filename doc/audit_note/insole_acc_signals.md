@@ -1,6 +1,6 @@
 # 鞋垫加速度信号选择
 
-PRISM、HUMAPS-4D、KEDL、HGOM、UnderPressure 和 WearGait-PD 的参考式审计通过
+PRISM、HUMAPS-4D、KEDL、HGOM、UnderPressure、WearGait-PD 和 Step2Motion 的参考式审计通过
 `methods.insole_acc_signal` 选择鞋垫端用于断点搜索、校正、NCC 和残差的加速度模长。
 在对应的 `cfg/audit_<dataset>.yaml` 中设置：
 

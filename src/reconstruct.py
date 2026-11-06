@@ -5,7 +5,7 @@ next to every alignment file (<dataset>_alignment.json) and is meant to be read 
 function, rebuild_<dataset>(), that states which files it reads, how it puts their samples on frames and how it
 applies the correction; the two shared steps are segment_times() and resample().
 
-For the six reference-based audits with segment mappings (hgom, humaps, kedl, prism, underpressure, wgpd),
+For the reference-based audits with segment mappings (hgom, humaps, kedl, prism, underpressure, wgpd, step2motion),
 the model.breakpoint_search and model.fine_search descriptions and the breakpoints.min_common_s setting document
 how the audit estimated its segments. Reconstruction applies the saved segment mappings; it does not rerun that search.
 Per-segment rate_search records adaptive grid spacing, plateau sampling and the original frozen support box.
@@ -26,6 +26,7 @@ DATA_DIR is the dataset's own root, as downloaded and extracted (the alignment f
 dataset, how to lay it out and what the authors' code is; none of it is needed here):
 
     prism          .../prism                    (subjNNN/takeNNN.pkl)
+    step2motion    .../step2motion              (<recording>/<take>.txt, same-name .json and .bvh)
     humaps         .../humaps                   (Pressure/, IMU/, Motion_Capture/)
     underpressure  .../underpressure            (S1-insoles/, S1-mocap-mvnx/, ...)
     wgpd           .../wgpd                     (the take's "file" is relative to it)
@@ -46,7 +47,7 @@ not and why) and "caveats" (the takes to treat with care).
 
 The correction (every dataset): a sample of a stream at frame i (t = i / fps) of segment j belongs at reference time
 t' = t - offset_ms / 1000 - rate_ppm * 1e-6 * (t - centre_s) (rate_ppm 0 where null), plus a dataset's own origin
-(hgom: insole_origin_s; kedl: -delta_s). UnderPressure gives each segment's exact line instead (xsens_time_s).
+(hgom: insole_origin_s; kedl and step2motion: -delta_s). UnderPressure gives each segment's exact line instead (xsens_time_s).
 """
 
 import argparse
@@ -194,6 +195,31 @@ def rebuild_prism(align, data_dir, take, **_):
                     y = resample(x.reshape(n, -1), times, seg, grid)
                 for c in range(y.shape[1]):
                     out[f'{label}[{c}]'] = y[:, c]
+    return pd.DataFrame(out)
+
+
+# ----------------------------------------------------------------------------------------------------------------------
+# STEP2MOTION: native OpenGo timestamps, onto the BVH frame grid
+# ----------------------------------------------------------------------------------------------------------------------
+def rebuild_step2motion(align, data_dir, take, **_):
+    """Read the take's TXT; JSON/header origin and BVH grid are saved in the alignment.
+
+    All left/right sampled columns retain their exported units and coordinates.
+    Reinsert missing 100 Hz timestamps, apply each foot's segments, subtract the
+    exact delta_s and interpolate onto native BVH frames without crossing gaps or
+    breakpoints. No BVH parser, author code or orientation dependency is required.
+    """
+    t = align['takes'][take]
+    df = text_export(Path(data_dir) / t['file'])
+    frame = frames_by_time(df['time'], t['fps'])
+    grid = np.arange(t['n_frames_reference']) / t['reference_fps']
+    out = {'time_s': grid}
+    for foot, side in (('L_Foot', 'left '), ('R_Foot', 'right ')):
+        cols = columns(df, side)
+        x = on_frames(frame, df[cols].to_numpy(np.float64))
+        times, seg = segment_times(t['pairs'][foot]['segments'], len(x), t['fps'], origin=-t['delta_s'])
+        y = resample(x, times, seg, grid)
+        out.update({c: y[:, k] for k, c in enumerate(cols)})
     return pd.DataFrame(out)
 
 
@@ -473,7 +499,7 @@ def rebuild_gaitvibe(align, data_dir, take, **_):
 
 
 # ----------------------------------------------------------------------------------------------------------------------
-REBUILD = dict(prism=rebuild_prism, humaps=rebuild_humaps, underpressure=rebuild_underpressure, wgpd=rebuild_wgpd,
+REBUILD = dict(step2motion=rebuild_step2motion, prism=rebuild_prism, humaps=rebuild_humaps, underpressure=rebuild_underpressure, wgpd=rebuild_wgpd,
                kedl=rebuild_kedl, hgom=rebuild_hgom, imbalansense=rebuild_imbalansense,
                gaitvibe=rebuild_gaitvibe, wipperman=rebuild_gaitvibe)
 

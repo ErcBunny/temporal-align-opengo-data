@@ -202,10 +202,12 @@ def index_cells(name, trial, summary):
     at a breakpoint is on the segment it leads into. The take has as many rows as its pair with the
     most segments."""
     def ncc(before, after):
-        return [f'{before:.3f}', f'{after:.3f}', f'{(after - before) / abs(before):.1%}']
+        gain = f'{(after - before) / abs(before):.1%}' if np.isfinite(before) and before != 0 else '—'
+        return [f'{before:.3f}', f'{after:.3f}', gain]
 
     def residual(before, after):
-        return [f'{before:.3f}', f'{after:.3f}', f'{1 - after / before:.1%}']
+        drop = f'{1 - after / before:.1%}' if np.isfinite(before) and before != 0 else '—'
+        return [f'{before:.3f}', f'{after:.3f}', drop]
 
     def correction(s):
         """Breakpoints, steps, and per segment its offset and rate."""

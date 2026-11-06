@@ -564,7 +564,7 @@ def peak_margin(ins, omc, corr, fps, sl=None, use=None, ref_use=None):
     return min(margins) if margins else float('nan')
 
 
-def warp(x, fps, corr):
+def warp(x, fps, corr, grid=None):
     """A sensor series (1-D or (n, channels)) on the OMC time base. Each segment's samples (sensor time
     t) belong at OMC time t - d(t), d(t) = the segment's offset + rate * (t - the segment's centre). OMC
     frames no segment maps to stay NaN: after a data loss the sensor has no samples for the lost time
@@ -572,13 +572,15 @@ def warp(x, fps, corr):
 
     Linear interpolation between the samples low-passes: it flattens impact peaks narrower than a
     frame, so only for series low-passed well below that already (the Newton check's forces; unfiltered
-    only for display)."""
+    only for display). ``grid`` optionally supplies a different reference grid in
+    the same time origin, e.g. native mocap frames for a Newton check."""
     t = np.arange(len(x)) / fps
-    out = np.full(x.shape, np.nan)
+    grid = t if grid is None else np.asarray(grid)
+    out = np.full((len(grid),) + x.shape[1:], np.nan)
     for (a, b), d0, tc, rate in zip(corr['segs'], corr['offsets'], corr['centres'], segment_rates(corr)):
         tau = t[a:b] - d0 / 1000 - rate * 1e-6 * (t[a:b] - tc)
-        inside = (t >= tau[0]) & (t <= tau[-1])
-        out[inside] = interp(t[inside], tau, x[a:b])
+        inside = (grid >= tau[0]) & (grid <= tau[-1])
+        out[inside] = interp(grid[inside], tau, x[a:b])
     return out
 
 
