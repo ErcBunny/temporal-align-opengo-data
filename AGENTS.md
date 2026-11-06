@@ -65,3 +65,4 @@ failed and error counts separately, with the tested source state, device environ
 - Prefer vectorized operations and parallel computing where they improve utilization and throughput.
 - Wrap process pools that call GPU fitting in `runner.gpu_server()` so workers share one GPU process.
   Use `AUDIT_DEVICE=cpu` to force the CPU path.
+- If possible, run audits and experiments and evaluation for different datasets in parallel to shorten test time.
