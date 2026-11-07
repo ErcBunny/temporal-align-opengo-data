@@ -24,6 +24,7 @@ Modules
 - alignfile: the alignment file (the per-pair JSON, the shared model texts, write())
 - runner: config argument, worker pool (and the GPU server around it: gpu_server()), page navigation, serving the
   pages
+- reporting: paired public scores and reproducible support, isolated from decisions.
 
 Pairs
 -----
@@ -72,7 +73,7 @@ reselects samples and recomputes every cell. The fine support also needs breakpo
 samples. Refinement stays inside that box, so parameters, plateaus
 and ellipse use the same objective. Disconnected near-optimal basins have no single ellipse;
 true multiple peaks are retained, not smoothed away. Coarse/fine display layers have their own maxima and are labelled
-accordingly. Default reported metric windows use max_shift_s + edge_s margins; UnderPressure uses its
+accordingly. Legacy post-fit decision windows retain max_shift_s + edge_s margins; UnderPressure retains its
 separately documented intersection of the two recordings’ metric windows.
 Per pair: an offset and a clock rate per segment between its breakpoints, each segment fitted on its own (a
 breakpoint can hide a small step or come with a change of the rate, so one rate for the take need not fit
@@ -128,6 +129,11 @@ toggles the sensor curves between as released (off) and as used for alignment (o
 start), and holds plotly's own mode bar on its right. The correction-search page has a wide row per segment
 of each pair: each layer’s NCC minus that layer’s maximum over the rate x offset grid with contours (red: the plateau
 tolerance), the correction and its rate.
+
+Paired reports use audit_core.reporting, version 1: identical support in both states,
+empirical recording-edge guards, original missing observations excluded without
+extra internal-gap widening, no search-radius crop. Legacy decision
+scores remain separate and govern flags and selection.
 """
 
 import os

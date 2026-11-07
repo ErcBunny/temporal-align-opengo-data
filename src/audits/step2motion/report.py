@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from audit_core import alignfile, figures, indexnotes, indexpage, sigproc
+from audit_core import reporting, alignfile, figures, indexnotes, indexpage, sigproc
 from . import settings as S
 from .settings import NEWTON_DESCRIPTIONS
 
@@ -18,11 +18,11 @@ ALIGNMENT_MODEL = {
                  'are computed on native BVH frames before interpolation to query times. '
                  'Interpolation adds no independent motion observations.',
     'metrics': 'ncc and rms: nominal JSON/header placement and corrected, on measured sensor frames '
-               'in the reporting window (max_shift_s + edge_s at sensor ends). Each state requires '
+               'on identical valid before/after samples, with independent empirical reporting guards. Each state requires '
                'finite reference support at its query times. ncc_channels reports acc and angvel '
                'separately. newton_ncc: force sum vs Hips g+a_y on identical finite native BVH frames '
                'before/after; force does not enter fitting. newton_support_frames is that frame count. '
-               'display_force_scale is nominal mean g+a_y / nominal mean force on those common frames; '
+               'display_force_scale retains nominal mean g+a_y / nominal mean force on the original decision frames; '
                'it is only a plot scale, not measured mass or absolute force validation.',
 }
 
@@ -46,7 +46,7 @@ def index_notes(n, out_dir, alignment):
             rate_note='t′ uses the sensor-origin plot axis; BVH frame time is q = t′ − delta_s.',
             steps=(figures.coarse_steps_text(sites='no additional IMU sites'),
                    figures.fine_steps_text(sites='no additional IMU sites'))),
-        indexnotes.ncc_section(f'measured sensor frames, excluding {S.CP_MAX_SHIFT_S + S.EDGE_S:g} s at each end',
+        indexnotes.ncc_section(indexnotes.reporting_window(),
                                ['Missing sensor observations and unsupported reference queries do not score.']),
         indexnotes.ncc_delta_section(S.NCC_MAX_GAP_S),
         indexnotes.margin_section(),
@@ -94,6 +94,7 @@ def write_alignment(path, results, config):
         'Foot–ToeBase midpoint approximates the insole location; Hips approximates whole-body CoM. '
         'No spatial IMU calibration, full-body CoM model or measured body mass is used.',
         'Inspect individual channels and Newton waveforms; interpret the check as timing support, not absolute force validation.')]
+    alignfile.add_reporting(takes, results)
     alignfile.write(path, config, sources(), coverage(), caveats,
         description='STEP2MOTION per-foot acc + angular-speed timing against native BVH, with held-out Hips Newton validation.',
         model=ALIGNMENT_MODEL, newton_references=NEWTON_DESCRIPTIONS,
@@ -105,6 +106,6 @@ def print_summary(results):
     print(f'STEP2MOTION: {len(results)} recordings', flush=True)
     for foot in sigproc.FEET:
         ncc = np.array([r[3][foot]['ncc'] for r in results])
-        print(f'{figures.PAIR_LABELS[foot]}: median NCC {np.nanmedian(ncc[:, 0]):.3f} → {np.nanmedian(ncc[:, 1]):.3f}')
+        print(f'{figures.PAIR_LABELS[foot]}: ' + reporting.cohort_text(ncc))
     ncc = np.array([r[3]['Newton']['hips'] for r in results])
-    print(f'Newton (Hips joint): median NCC {np.nanmedian(ncc[:, 0]):.3f} → {np.nanmedian(ncc[:, 1]):.3f}')
+    print('Newton (Hips joint): ' + reporting.cohort_text(ncc))

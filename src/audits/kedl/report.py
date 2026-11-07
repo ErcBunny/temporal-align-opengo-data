@@ -5,7 +5,7 @@ import html
 
 import numpy as np
 
-from audit_core import alignfile, figures, indexnotes, indexpage
+from audit_core import reporting, alignfile, figures, indexnotes, indexpage
 from audit_core.fitting import breakpoint_steps
 
 from . import settings as S
@@ -58,12 +58,12 @@ def inactive_text(what='the OMC foot moves', unit='m/s²'):
 def correction_cells(s, inactive):
     """A fitted pair's alignment cells (FOOT_COLUMNS): breakpoints, steps, per segment offset and rate (an inactive
     segment's with the note ``inactive``), NCC, margin, RMS."""
-    ncc = lambda a, b: [f'{a:.3f}', f'{b:.3f}', f'{(b - a) / abs(a):.1%}']
+    ncc = indexpage.ncc_cells
     (n0, n1), (r0, r1) = s['ncc'], s['rms']
     return [str(len(s['breakpoints'])), [''] + [f'{x:.1f}' for x in breakpoint_steps(s)],
             indexpage.offset_cells(s, inactive),
             [f'{r:.0f}' if np.isfinite(r) else tip('—', inactive) for r in s['rates']],
-            *ncc(n0, n1), f'{s["margin"]:.2f}', f'{r0:.3f}', f'{r1:.3f}', f'{1 - r1 / r0:.1%}']
+            *ncc(n0, n1, metric=s.get('reporting', {}).get('pair')), f'{s["margin"]:.2f}', *indexpage.rms_cells(r0, r1)]
 
 
 NOT_FITTED = ('Not fitted: the foot’s OMC markers (CAL, 1MT, 5MT) are not all in this take’s QTM export, so there is '
@@ -73,7 +73,7 @@ NOT_FITTED = ('Not fitted: the foot’s OMC markers (CAL, 1MT, 5MT) are not all 
 def take_cells(name, trial, summary):
     """A take's index cells, in the order of columns() (a list: one value per segment), and which are hatched (a foot
     not fitted, its treadmill check too). Special cells carry a note (tip())."""
-    ncc = lambda a, b: [f'{a:.3f}', f'{b:.3f}', f'{(b - a) / abs(a):.1%}']
+    ncc = indexpage.ncc_cells
     if summary['start']:
         shifts = ', '.join(f'{k[0]} {1000 * v["shift_s"]:.0f} ms' for k, v in summary['start'].items() if k in FEET)
         xs = summary['start'].get(S.XSENS)
@@ -95,11 +95,11 @@ def take_cells(name, trial, summary):
         na += [False] * len(FOOT_COLUMNS)
     for ref in NEWTON_REFS:
         v = summary['Newton'].get(ref)
-        cells += ncc(*v) if v else [tip('—', f'No {figures.NEWTON_LABELS[ref]} reference: its OMC markers are not '
+        cells += ncc(*v, metric=reporting.find(summary['reporting'], name=ref, path='newton')) if v else [tip('—', f'No {figures.NEWTON_LABELS[ref]} reference: its OMC markers are not '
                                                  'all in this take.')] * 3
         na += [not v] * 3
     for foot in FEET:
-        cells += (ncc(*summary['Treadmill'][foot]) if summary[foot] is not None else [tip('—', NOT_FITTED)] * 3)
+        cells += (ncc(*summary['Treadmill'][foot], metric=reporting.find(summary['reporting'], name=foot, path='treadmill')) if summary[foot] is not None else [tip('—', NOT_FITTED)] * 3)
         na += [summary[foot] is None] * 3
     x = summary['Xsens']
     suit, tl = x and x['suit'], x and x['timeline']
@@ -181,7 +181,7 @@ def index_notes(n_takes, skipped, out_dir, alignment):
             'foot’s IMU correction, nothing fitted. The belts are on the QTM clock by hardware; the insole force and '
             'IMU come from one device but need not share its timing (doc/audit_note/dataset/kedl.md).',
             'Both checks: NCC over the QTM frames where the force is defined both before and after and the reference '
-            f'is trusted (none of its markers or belt samples missing nearby), without {S.EDGE_S:g} s at either '
+            f'is trusted (none of its markers or belt samples missing nearby), with empirical {S.REPORT_EDGE_S:g} s recording-edge protection at either '
             'end.']),
         indexnotes.section(f'{XSENS_HEADING} · {XSENS_NCC_HEADING} · {XSENS_TIMELINE_HEADING}', 'the Xsens suit '
                            'on the QTM clock, one correction for every sensor; each sensor also aligned on its own', [
@@ -213,9 +213,7 @@ def index_notes(n_takes, skipped, out_dir, alignment):
                                        'authors)', 'Offset and rate are corrections of the authors’ placement: '
                                        'the rate is the insole clock’s against QTM (the authors take its time stamps '
                                        'as exact).'),
-        indexnotes.ncc_section(f'over the insole frames with data whose time lies {S.CP_MAX_SHIFT_S + S.EDGE_S:g} s '
-                               'inside the QTM recording, the OMC foot trusted there (no marker missing within '
-                               f'{S.OMC_DROPOUT_MARGIN_S:g} s)', before='at the authors’ placement'),
+        indexnotes.ncc_section(indexnotes.reporting_window(), before='at the authors’ placement, or the subject-median coarse start for MVC'),
         indexnotes.ncc_delta_section(S.NCC_MAX_GAP_S),
         indexnotes.margin_section(),
         indexnotes.rms_section(f'RMS of {indexpage.fitted_difference_html("OMC")} in m/s², over the same frames as the '
@@ -359,6 +357,7 @@ def write_alignment(path, results, skipped, config):
                            newton_ncc={r: alignfile.ncc(v) for r, v in s['Newton'].items()},
                            treadmill_ncc={f: alignfile.ncc(v) for f, v in s['Treadmill'].items()},
                            xsens=xsens_json(s['Xsens']))
+    alignfile.add_reporting(takes, results)
     alignfile.write(path, config, sources(), coverage(), caveats(takes, skipped), description='KEDL (Wang et al. 2023): each insole on the QTM clock, fitted on its '
                     "IMU against the OMC foot, a correction of the authors' placement; validated by the Newton check "
                     "and the treadmill; the Xsens suit fitted on its segments' angular speed against the OMC (see "
@@ -369,7 +368,7 @@ def write_alignment(path, results, skipped, config):
 def print_summary(results):
     q = lambda v: np.round(np.nanpercentile(v, [5, 50, 95]), 3) if len(v) else '–'
     med = lambda v, f='.3f': format(np.nanmedian(v), f) if len(v) else '–'
-    nccs = lambda v: f'NCC median {med([x["ncc"][0] for x in v])} -> {med([x["ncc"][1] for x in v])}'
+    nccs = lambda v: reporting.cohort_text(x['ncc'] for x in v)
     broken = lambda v: sum(len(x['breakpoints']) > 0 for x in v)
 
     def fits_line(name, v):
@@ -378,8 +377,7 @@ def print_summary(results):
 
     def check_line(name, v):
         v = np.array(v).reshape(-1, 2)
-        print(f'{name}: median NCC {med(v[:, 0])} -> {med(v[:, 1])}, lower after in '
-              f'{int((v[:, 1] < v[:, 0]).sum())}/{len(v)}')
+        print(name + ': ' + reporting.cohort_text(v))
 
     print('\n' + '=' * 100)
     for foot in FEET:

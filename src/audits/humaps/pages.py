@@ -1,9 +1,11 @@
 """The pages of one HUMAPS-4D take: its figure (build_panels(), audit_core.takefigure) and page_job(), the work of one
 worker process."""
 
+import re
+
 import numpy as np
 
-from audit_core import figures, fitting, pageshell, sigproc, takefigure
+from audit_core import reporting, figures, fitting, pageshell, sigproc, takefigure
 
 from . import settings as S
 from .settings import FEET, NEWTON_LABELS, apply_settings, site_joints
@@ -174,7 +176,7 @@ def build_panels(data):
     ends = {name: dict(first_s=float(res[name]['tau'][0]), last_s=float(res[name]['tau'][-1]),
                        last_released_s=float(sig[f'{name}_t'][-1])) for name in fitting.pairs()}
     keys = ('segs', 'cut_times', 'breakpoints', 'offsets', 'centres', 'rates', 'rate_widths', 'rate_spans',
-            'offset_spans', 'ellipses', 'fit_status', 'fine_samples', 'rate_search', 'ncc', 'rms', 'margin', 'active', 'flags', 'ncc_channels', 'ball_ncc')
+            'offset_spans', 'ellipses', 'fit_status', 'fine_samples', 'rate_search', 'ncc', 'rms', 'margin', 'active', 'flags', 'ncc_channels', 'ball_ncc', 'reporting', 'decision_metrics')
     summary = ({name: {key: res[name][key] for key in keys if key in res[name]}
                 | {'ends': ends[name], 'fps': sensor_fps(data, name)}
                 for name in fitting.pairs()}
@@ -183,6 +185,9 @@ def build_panels(data):
                   'insole_gaps': data['insoles']['gaps'], 'omc_gaps': data['skeleton']['gaps'],
                   'feet_difference_ms': res['feet_difference_ms'], 'time0': data['time0'],
                   'foot_pitch_deg': {foot: sig[f'{foot}_pitch_deg'] for foot in FEET}})
+    summary['reporting'] = reporting.collect(res)
+    summary['decision_metrics'] = reporting.collect_decisions(res)
+    panels.reporting = summary['reporting']
     return panels, summary
 
 
@@ -220,7 +225,7 @@ def foot_pose_note(foot, pitch, med, summary):
             'displaced or mislabelled foot marker (the raw markers are not released). The acc reference point '
             f'({S.FOOT_SOLE_M * 100:g} cm along the sole from the ball, fixed to the skeleton’s foot) inherits '
             f'that tilt, so its |acc| fits worse (NCC {acc:.3f} at the corrected times); the ball joint, which does '
-            f'not depend on the foot’s orientation, fits with NCC {s["ball_ncc"]:.3f} at the same times. A '
+            f'not depend on the foot’s orientation, fits with NCC {s["ball_ncc"]:.3f} on its legacy diagnostic window (including the search-radius margin); this value is outside the paired reporting contract. A '
             f'constant tilt leaves |ω| unchanged (NCC {angvel:.3f}; the other foot’s '
             f'{other["ncc_channels"]["angvel"][1]:.3f}), so the correction stays anchored; a |ω| NCC well below '
             'the other foot’s means the fit is also off in a way that changes with the motion.')
@@ -273,4 +278,7 @@ def mark_pages(results, notes):
         banner = ('<div style="background:#FDECEA;color:#8A1C1C;border:1px solid #E5A3A3;padding:6px 10px;'
                   'margin:4px 0;font:13px sans-serif">' + '<br>'.join(lines) + '</div>')
         for path in (out, out.with_name(f'{out.stem}_search.html')):
-            path.write_text(path.read_text().replace('<div id="toolbar">', banner + '<div id="toolbar">', 1))
+            content = re.sub(r'<details><summary>Reporting samples</summary>.*?</details>',
+                             lambda _: reporting.summary_html(summary['reporting'], summary['withheld']),
+                             path.read_text(), count=1, flags=re.S)
+            path.write_text(content.replace('<div id="toolbar">', banner + '<div id="toolbar">', 1))

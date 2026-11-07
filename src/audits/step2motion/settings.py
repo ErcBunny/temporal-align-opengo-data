@@ -5,6 +5,7 @@ from audit_core import configspec, figures, params as P
 NEWTON_DESCRIPTIONS = {'hips': 'BVH Hips joint (pelvis), a centre-of-mass proxy; waveform validation only'}
 SETTINGS = {
     'constants': configspec.CONSTANTS,
+    'reporting': configspec.REPORTING,
     'omc': {'lowpass_hz': ('OMC_LP_HZ', float), 'lowpass_order': ('OMC_LP_ORDER', int),
             'central_differences': ('OMC_CENTRAL_DIFFS', int), 'glitch_sigmas': ('GLITCH_SIGMAS', float),
             'glitch_window_s': ('GLITCH_WINDOW_S', float), 'foot_fraction': ('FOOT_FRACTION', float)},

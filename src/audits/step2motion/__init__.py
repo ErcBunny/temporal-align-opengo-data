@@ -25,4 +25,9 @@ curves stay on native BVH frames. Shared correction settings and quality rules a
 NCC delta uses bounded internal interpolation (ncc_delta.max_gap_s), with filtering
 inside supported runs. Larger gaps leave NaN windows and gray shading; curve
 style remains shared. This plot-only policy does not change fitting or metrics.
+
+Reporting: audit_core.reporting, contract version 1. Paired scores use identical
+samples, empirical reporting.edge_guard_s at recording ends, no extra internal-gap widening or search-radius crop.
+Each channel records support, retaining input-reader joint observation constraints. Original decision_metrics still govern
+post-fit decisions, flags and ownership; signal preprocessing is unchanged.
 """

@@ -5,7 +5,7 @@ import re
 
 import numpy as np
 
-from audit_core import alignfile, figures, indexnotes, indexpage
+from audit_core import reporting, alignfile, figures, indexnotes, indexpage
 
 from . import settings as S
 from .settings import FEET, NEWTON_DESCRIPTIONS, NEWTON_REFS
@@ -34,8 +34,8 @@ def index_notes(n_takes, skipped, out_dir, alignment):
             'preprocess.py maps them, extrapolated outside the released window. After: corrected.',
             f"<b>{newton}</b>: Newton’s second law at the centre of mass, "
             f"{m('<i>F</i><sub>L</sub> + <i>F</i><sub>R</sub>')} (N/kg) vs {m('<i>g</i> + <i>a<sub>z</sub></i>')} "
-            f'of each reference ({refs}), over the time both insoles and Xsens cover without {S.EDGE_S:g} s (the '
-            'filter edge) at either end (sync window and extrapolated parts). Each foot’s correction is '
+            f'of each reference ({refs}), on common released/corrected support with native recording '
+            'guards from reporting.edge_guard_s and original observations. Each foot’s correction is '
             'applied to its force and nothing is fitted, so the change is an independent check of the foot '
             'corrections. In flights (both insoles unloaded, free fall: g + a_z = 0) the de Leva centre of mass is '
             'the closer to 0.']),
@@ -51,10 +51,7 @@ def index_notes(n_takes, skipped, out_dir, alignment):
             'The index midpoint uses the insole file’s segment bounds, excluding virtual fitting padding.',
             inactive='holds the nearest active segment’s line at its centre, or its integer-lag shift if no segment is active'),
         indexnotes.ncc_section(
-            'over the rows of the file (not the frames the repaired time axis puts back) in the time both cover (sync '
-            f'window and extrapolated parts) up to {S.EDGE_S:g} s from the insole file’s ends and '
-            f'{S.EDGE_S + S.CP_MAX_SHIFT_S:g} s from the Xsens recording’s (the reported metric margin), '
-            'the inner at each end', [f'The insole side {sensor}.'],
+            indexnotes.reporting_window(), [f'The insole side {sensor}.'],
             before='as aligned by the authors'),
         indexnotes.ncc_delta_section(S.NCC_MAX_GAP_S),
         indexnotes.margin_section(),
@@ -108,9 +105,8 @@ ALIGNMENT_MODEL = {
                 'segment, official_rate_ppm - rate_ppm; null: an inactive segment.',
     'active': 'false: insufficient motion, samples or defined NCC (fit_status); no fitted rate. Holds the nearest '
               'active segment\'s line at its centre, or the integer-lag shift if no segment is active.',
-    'metrics': 'ncc: zero-lag NCC of the insole acc magnitude vs the Xsens acc magnitude at the insole IMU, '
-               'officially aligned / corrected, over the rows of the file in the time both cover (sync window and '
-               'extrapolated parts); ncc_officially_aligned_by_part: officially aligned, over the rows inside / '
+    'metrics': 'ncc: zero-lag NCC of the fitted insole acc/angvel channels vs their Xsens references at the insole IMU, '
+               'officially aligned / corrected, on the common support recorded in reporting;  ncc_officially_aligned_by_part: officially aligned, over the rows inside / '
                'outside the sync window; rms: the residual RMS (m/s^2), officially aligned / corrected; '
                'ncc_peak_margin: the NCC peak over the best NCC at least correction.margin_exclude_ms away (small: '
                'another lag fits almost as well); candidates: the breakpoints the search proposed, whether each was '
@@ -216,6 +212,7 @@ def write_alignment(path, results, skipped, config):
             feet={f: foot(s[f]) for f in FEET},
             newton_ncc={ref: dict(officially_aligned=num(s['Newton'][ref][0]), corrected=num(s['Newton'][ref][1]))
                         for ref in NEWTON_REFS})
+    alignfile.add_reporting(takes, results)
     alignfile.write(path, config, sources(), coverage(), caveats(takes, skipped), description=ALIGNMENT_FILE_DESCRIPTION,
                     model=ALIGNMENT_MODEL,
                     newton_references=NEWTON_DESCRIPTIONS, takes=takes)
@@ -239,13 +236,11 @@ def print_summary(results):
                  for f in FEET if s[f]['candidates']]
         print(f'  {name:36s} ' + '; '.join(parts))
     print('NCC as officially aligned -> corrected (medians): ' + ', '.join(
-        f'{figures.PAIR_LABELS[f]} {med(lambda s: s[f]["ncc"][0]):.3f} -> {med(lambda s: s[f]["ncc"][1]):.3f}'
+        figures.PAIR_LABELS[f] + ": " + reporting.cohort_text(s[f]["ncc"] for *_, s in results)
         for f in FEET))
     for ref in NEWTON_REFS:
         ncc = np.array([s['Newton'][ref] for *_, s in results])
-        print(f'Newton ({figures.NEWTON_LABELS[ref]}): median NCC {np.median(ncc[:, 0]):.3f} -> '
-              f'{np.median(ncc[:, 1]):.3f}, '
-              f'lower after correction in {int((ncc[:, 1] < ncc[:, 0]).sum())}/{len(ncc)} takes')
+        print(f'Newton ({figures.NEWTON_LABELS[ref]}): ' + reporting.cohort_text(ncc))
     one = {f: [s[f] for *_, s in results if len(s[f]['rates']) == 1] for f in FEET}
     clock = {f: [s['clock_rates'][0] for s in one[f]] for f in FEET}
     widths = {f: [s['rate_widths'][0] for s in one[f]] for f in FEET}

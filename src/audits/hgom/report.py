@@ -67,7 +67,7 @@ def index_notes(n_sessions, tz, out_dir, alignment):
             'gets its crop start (as a trial’s, from its single peak). A periodic movement (gait, running) is '
             'alike a cycle later, '
             'so its maximum is seldom clear; such a trial is shown at its most likely start.',
-            '<b>Clusters vs Physilogs</b>, a row per trial: the Physilogs against their 4-marker clusters, each '
+            '<b>Clusters vs Physilogs (search diagnostic)</b>, a row per trial: the Physilogs against their 4-marker clusters, each '
             'cluster’s |a + g| and |ω| against its Physilog’s, one multichannel NCC over the trial’s clusters '
             '(each channel of each cluster standardized); a cropped trial at its crop start, found or (most '
             'likely) not unique. Before: placed by the local times (the master’s header '
@@ -93,9 +93,7 @@ def index_notes(n_sessions, tz, out_dir, alignment):
         indexnotes.offset_rate_section(
             'master', 'insole', rate_note='Offset: the insole’s time minus the master’s (both from the '
             'master’s header start), so it holds the two wall clocks’ disagreement (seconds).'),
-        indexnotes.ncc_section('over the recording without '
-                               f'{S.CP_MAX_SHIFT_S + S.EDGE_S:g} s at either end, clipped samples and '
-                               f'{S.CLIP_MARGIN_S:g} s either side left out', [
+        indexnotes.ncc_section(indexnotes.reporting_window(), [
                                    f'Both sides {smoothing_text()}.'], before=placed),
         indexnotes.margin_section(),
         indexnotes.rms_section('RMS of the fitted channels’ difference (insole minus foot Physilog, each '
@@ -132,7 +130,8 @@ def jump_cell(q):
     return f'{float(np.median(r)):.1f} ({r[0]:.1f} … {r[-1]:.1f}, {len(r)})'
 
 
-CLUSTER_COLUMNS = ['Trial'] + indexpage.NCC_COLUMNS + indexpage.MARGIN_COLUMNS + indexpage.RMS_COLUMNS
+CLUSTER_COLUMNS = ['Trial', 'Search NCC initial', 'Search NCC fit', 'Search NCC change (%)',
+                   'Search NCC margin', 'Search RMS initial', 'Search RMS fit', 'Search RMS drop (%)']
 
 
 def cluster_cells(s):
@@ -171,7 +170,7 @@ def session_cells(session, s):
                 + [not any(clusters)] * len(CLUSTER_COLUMNS))
     note = [s['qtm'].get('reason', '') if s['qtm'] else (s['reason'] or '')]
     if all(s['insoles'][foot] for foot in FEET) and s['newton']:
-        cells = indexpage.index_cells(name, '', dict(s['insoles'], Newton={S.NEWTON_REF: s['newton']}))
+        cells = indexpage.index_cells(name, '', dict(s['insoles'], Newton={S.NEWTON_REF: s['newton']}, reporting=s.get('reporting', {})))
         head[0] += f' <a class="aux" href="{name}_search.html">search</a>'
         return ([head + cells[0][len(head):]] + first + cells[2:] + note,
                 [False] + na_first + [False] * n + [False])
@@ -187,7 +186,7 @@ def write_index(out_dir, results, alignment, tz):
     (indexpage.index_cells()). ``alignment``: the alignment file."""
     columns = indexpage.index_columns()
     columns[0:1] = [('', ['Session']), ('Physilog sync', SYNC_COLUMNS), ('Master + insoles on QTM', QTM_COLUMNS),
-                    ('Clusters vs Physilogs', CLUSTER_COLUMNS)]
+                    ('Clusters (search diagnostic)', CLUSTER_COLUMNS)]
     columns += [('', ['Note'])]
     table = [session_cells(session, s) for session, s in results]
     indexpage.write_index(out_dir, TITLE, index_notes(len(results), tz, out_dir, alignment), columns, table)
@@ -332,17 +331,17 @@ def write_alignment(path, results, config):
                                      'crop')}
             c = crops.get(r['name'])
             if c is not None:
-                out['crop_search'] = dict(best_frame=c['best'], ncc=num(c['ncc']), margin=num(c['margin']),
+                out['crop_search'] = dict(kind='diagnostic', best_frame=c['best'], ncc=num(c['ncc']), margin=num(c['margin']),
                                           clusters=c['clusters'], clusters_agreeing=c['agree'],
                                           max_frame=c['top'], not_found=c['reason'])
             j = jumps.get(r['name'])
             if j is not None:
-                out['jump'] = dict(ncc=num(j['ncc']), margin=num(j['margin']), best_frame=j['best'],
+                out['jump'] = dict(kind='diagnostic', ncc=num(j['ncc']), margin=num(j['margin']), best_frame=j['best'],
                                    residual_ms=None if j['residual_ms'] is None else num(j['residual_ms']),
                                    max_frame=j['top'], not_found=j['reason'])
             t = clusters.get(r['name'])
             if t is not None:
-                out['clusters'] = dict(n=t['clusters'], ncc=ncc(t['ncc']), ncc_peak_margin=num(t['margin']),
+                out['clusters'] = dict(kind='diagnostic', n=t['clusters'], ncc=ncc(t['ncc']), ncc_peak_margin=num(t['margin']),
                                        rms=ncc(t['rms']))
             return out
 
@@ -374,6 +373,9 @@ def write_alignment(path, results, config):
             pairs={f: foot(v) for f, v in s['insoles'].items() if v},
             newton_ncc={S.NEWTON_REF: ncc(s['newton'])} if s['newton'] else {},
             reason=s['reason'])
+    for session, summary in results:
+        for key in ('reporting', 'decision_metrics'):
+            takes['/'.join(page_of(session))][key] = summary.get(key, {})
     alignfile.write(path, config, sources(), coverage(), caveats(takes),
                     description='Grouvel 2023 (hgom): every stream of a session on the QTM clock by '
                     'content, through the master Physilog: the Physilogs by their radio sync records, the insoles '

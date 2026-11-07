@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from audit_core import figures, pageshell, sigproc, takefigure
+from audit_core import reporting, figures, pageshell, sigproc, takefigure
 from . import settings as S
 from .data import load_take
 from .fit import audit
@@ -98,11 +98,14 @@ def build_panels(data):
         steps=figures.coarse_steps_text(sites='no additional IMU sites'))
     takefigure.breakpoint_marks(panels, {foot: takefigure.marks_of(res[foot]) for foot in sigproc.FEET})
     keys = ('segs', 'cut_times', 'breakpoints', 'offsets', 'centres', 'rates', 'rate_widths', 'rate_spans', 'offset_spans',
-            'ellipses', 'fit_status', 'fine_samples', 'rate_search', 'ncc', 'rms', 'margin', 'active', 'ncc_channels')
-    summary = {foot: {k: res[foot][k] for k in keys} | {'fps': fps} for foot in sigproc.FEET}
+            'ellipses', 'fit_status', 'fine_samples', 'rate_search', 'ncc', 'rms', 'margin', 'active', 'ncc_channels', 'reporting', 'decision_metrics')
+    summary = {foot: {k: res[foot][k] for k in keys if k in res[foot]} | {'fps': fps} for foot in sigproc.FEET}
     summary.update(Newton=newton['ncc'], newton_support_frames=newton['support_frames'],
                    display_force_scale=newton['display_force_scale'], fps=fps, reference_fps=rfps,
                    delta_s=data['delta_s'], **data['info'])
+    summary['reporting'] = reporting.collect(res)
+    summary['decision_metrics'] = reporting.collect_decisions(res)
+    panels.reporting = summary['reporting']
     return panels, summary
 
 

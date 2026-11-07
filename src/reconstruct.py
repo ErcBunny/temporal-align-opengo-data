@@ -14,6 +14,7 @@ model.insole_acc_signal records the insole acceleration method used to estimate 
 (offlineVQF world frame, Mahony world frame, or body-frame component filtering before the norm).
 model.ncc_delta, when present, describes display-only gap interpolation and shading;
 these diagnostic windows do not change the saved time mappings or missing-data reconstruction.
+Take-level reporting and decision_metrics are descriptive metadata; reconstruction ignores their layout.
 Reconstruction preserves the released sensor values and coordinates and applies the saved time mappings;
 it does not estimate orientation and does not require VQF or AHRS.
 rate_search.failures explains undefined midpoint/sub-grid evaluations and the retained valid grid. These fallbacks
@@ -48,6 +49,10 @@ not and why) and "caveats" (the takes to treat with care).
 The correction (every dataset): a sample of a stream at frame i (t = i / fps) of segment j belongs at reference time
 t' = t - offset_ms / 1000 - rate_ppm * 1e-6 * (t - centre_s) (rate_ppm 0 where null), plus a dataset's own origin
 (hgom: insole_origin_s; kedl and step2motion: -delta_s). UnderPressure gives each segment's exact line instead (xsens_time_s).
+
+Reporting contract metadata (reporting_contract_version, reporting and
+decision_metrics) is descriptive only. Reconstruction uses the original frame
+grids and correction fields, and accepts releases with or without that metadata.
 """
 
 import argparse

@@ -159,6 +159,7 @@ def extract(files, weight, sex):
             angvel=np.linalg.norm(displayed(gyr), axis=1), angvel_matched=np.linalg.norm(matched(gyr, fi, 1), axis=1),
             xsens_angvel=angular_speed(mv['q'][:, seg], fx),
             force=force, filled=ins[side]['filled'], data=ins['data'], imu_data=ins[side]['imu_data'],
+            acc_data=ins[side]['acc_data'], gyr_data=ins[side]['gyr_data'],
             sync_frames=(i0, i1),
             rate_ppm=((m1 - m0) / fx / ((i1 - i0) / fi) - 1) * 1e6)
         on_rows = np.interp(tx, t, ins['data'].astype(float)) > 1 - 1e-9
@@ -173,7 +174,7 @@ def extract(files, weight, sex):
 
 
 def newton_frames(sig):
-    """The Xsens frames the Newton NCCs are taken over: those both insoles reach as officially aligned (the
+    """The Xsens frames the legacy Newton decision NCCs use: those both insoles reach as officially aligned (the
     sync window and the extrapolated parts), without EDGE_S (the filter edges) at either end; zero lag only,
     so no room for shifts."""
     reached = np.flatnonzero(np.isfinite(sig['force_sum_lp']))
@@ -194,7 +195,7 @@ def metrics(sig):
     """Per foot the NCC as officially aligned (insole matched() vs Xsens at the insole times) over the rows of
     the file inside the sync window [i0, i1] and outside it (NaN without enough rows) and the fraction of
     frames the parser filled, and per Newton reference the NCC of the force sum as officially aligned
-    (newton_nccs())."""
+    (newton_nccs()). These are legacy diagnostics; public Newton values come from correction()."""
     out = {}
     nan_ncc = lambda a, b: sigproc.ncc0(a, b) if np.isfinite(b).sum() > 10 else float('nan')
     for foot in FEET:
@@ -233,3 +234,13 @@ def ncc_delta_pairs(sig):
     out['Force'] = (f'force sum vs {figures.NEWTON_LABELS[ref]}', force, None,
                     np.interp(grid, tx, sig['newton_refs'][ref]))
     return out, grid
+
+def on_frames(tx, tau, y, segs):
+    """A sensor series ``y`` whose samples belong at the times ``tau`` (s), interpolated onto the Xsens
+    times ``tx`` within each segment only (frames [a, b) of y): NaN where no segment reaches, the later
+    segment where two do. For low-passed series only (the forces; unfiltered only for display)."""
+    out = np.full(len(tx), np.nan)
+    for a, b in segs:
+        inside = (tx >= tau[a]) & (tx <= tau[b - 1])
+        out[inside] = np.interp(tx[inside], tau[a:b], y[a:b])
+    return out

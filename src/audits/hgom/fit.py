@@ -100,6 +100,11 @@ def insole_forces(insoles, fits):
     feet = {foot: {f'{k}{suffix}': on_grid(grid, s[k][0], s['y'][i], s[k][1])
                    for k in ('placed', 'corrected') for i, suffix in ((0, '_raw'), (1, ''))}
             for foot, s in series.items()}
+    from audit_core import reporting
+    for foot, src in series.items():
+        valid = reporting.guarded(np.isfinite(src['y'][0]), INSOLE_FPS).astype(float)
+        for state in ('placed', 'corrected'):
+            feet[foot][state + '_support'] = on_grid(grid, src[state][0], valid, src[state][1]) > 1 - 1e-9
     return dict(grid=grid, feet=feet)
 
 
@@ -122,6 +127,15 @@ def newton_check(forces, phy, sync):
     for k in ('placed', 'corrected', 'placed_raw', 'corrected_raw'):
         out[k] = sum(f[k] for f in forces['feet'].values())
     out['ncc'] = (sigproc.ncc0(out['placed'], out['ref']), sigproc.ncc0(out['corrected'], out['ref']))
+    from audit_core import reporting as R
+    rv = R.guarded(np.isfinite(phy['acc']).all(axis=1), phy['fps']) & phy['compared']
+    reference_valid = on_grid(grid, at, rv.astype(float), whole) > 1 - 1e-9
+    metric = R.validation(out['placed'], out['corrected'], out['ref'], INSOLE_FPS, name='pelvis',
+        before_kind='coarse_lag', clock='master Physilog', origin_s=float(grid[0]),
+        before_valid=np.logical_and.reduce([f['placed_support'] for f in forces['feet'].values()]),
+        after_valid=np.logical_and.reduce([f['corrected_support'] for f in forces['feet'].values()]),
+        reference_valid=reference_valid)
+    R.attach(out, metric)
     return out
 
 
@@ -629,7 +643,7 @@ def insole_master_fit(ins, phy, sync, master_start):
         ins_ch, ref, INSOLE_FPS, use=keep, ref_use=ref_use)
     breakpoints, shifts, best = fitting.merge_drift(tests, breakpoints, shifts, fit)
     breakpoints, shifts, (corr, ncc, tau, ref_at, use), _ = fitting.misfit_check(tests, breakpoints, shifts, best, fit)
-    return dict(corr, tests=tests, breakpoints=breakpoints, tau=tau,
+    out = dict(corr, tests=tests, breakpoints=breakpoints, tau=tau,
                 ncc=(sigproc.ncc0(ins_ch[use0], ref[use0]), ncc),
                 rms=(sigproc.rms(ins_ch[use0], ref[use0]), sigproc.rms(ins_ch[use], ref_at[use])),
                 margin=fitting.peak_margin(ins_ch, ref, corr, INSOLE_FPS, use=use0, ref_use=ref_use),
@@ -639,3 +653,7 @@ def insole_master_fit(ins, phy, sync, master_start):
                 shown=dict(master_start=master_start, physilog_x=pt - master_start,
                            **{f'{side}_{c}{v}': src[c + k] for side, src in (('insole', m), ('physilog', mp))
                               for c in ('acc', 'angvel') for v, k in (('', '_m'), ('_raw', ''))}))
+
+    from .metrics import foot_report
+    return foot_report(out, ins_ch, ref, ref_raw, m, keep, pok, pt, Tr, ref_use,
+                       np.isfinite(phy['acc']).all(axis=1) & np.isfinite(phy['gyr']).all(axis=1), phy['fps'], held)

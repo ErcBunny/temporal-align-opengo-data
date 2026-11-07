@@ -98,6 +98,8 @@ def audit(data):
     both = res[FEET[0]]['scored'] & res[FEET[1]]['scored']
     res['feet_difference_ms'] = float(np.median(res[FEET[1]]['tau'][both] - res[FEET[0]]['tau'][both]) * 1000)
     res['fps_check'] = dict(data['fps'])
+    from .metrics import update_report
+    update_report(data, sig, res)
     return sig, res
 
 

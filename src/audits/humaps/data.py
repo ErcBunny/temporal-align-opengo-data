@@ -198,11 +198,12 @@ def withhold_duplicates(results, groups):
     (duplicate_files()), the one whose pairs on it fit its own skeleton best (median corrected NCC, at
     least quality.min_ncc) owns the file; the other takes' results on it compare another recording with
     their own and are withheld. With no such take among those run, all of them are withheld."""
+    from audit_core.reporting import decision
     by_name = {name: summary for _, name, summary in results}
     for summary in by_name.values():
         summary['withheld'] = {}
     for kind, names in groups:
-        fit = lambda name: float(np.median([by_name[name][p]['ncc'][1] for p in file_results(kind) if p != 'Newton']))
+        fit = lambda name: float(np.median([decision(by_name[name][p])[1] for p in file_results(kind) if p != 'Newton']))
         done = [name for name in names if name in by_name]
         owner = max(done, key=fit) if done else None
         if owner is not None and not fit(owner) >= S.QUALITY_MIN_NCC:

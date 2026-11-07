@@ -3,7 +3,7 @@ one worker process."""
 
 import numpy as np
 
-from audit_core import figures, pageshell, sigproc, takefigure
+from audit_core import reporting, figures, pageshell, sigproc, takefigure
 from audit_core.inertial import acceleration_description
 
 from . import settings as S
@@ -27,6 +27,7 @@ def aligned_how():
 def build_panels(sig, met, cor):
     """Everything to draw for one take (a takefigure.Panels, top to bottom) and the per-take numbers for the
     index and the alignment file. ``met``: metrics(); ``cor``: correction()."""
+    met = dict(met, Newton={r: reporting.values(cor['reporting'][r])[0] for r in NEWTON_REFS})
     lp = f' (LP {S.IMU_LOWPASS_HZ:g} Hz)' if S.IMU_LOWPASS_HZ > 0 else ''
     tx, fi = sig['t_xsens'], sig['fps_insole']
     t0, t1 = sig['window']
@@ -184,12 +185,16 @@ def build_panels(sig, met, cor):
                     keep=sg['keep'],
                     insole_segs=sg['segs'], seg_index=sg['seg_index'], maps=sg['maps'], centres_x=sg['centres_x'],
                     sync_frames=s['sync_frames'], empty_frac=m['empty_frac'], ncc_window=m['ncc_in'],
-                    ncc_extrapolated=m['ncc_out'], ncc_channels=sg['ncc_channels'])
+                    ncc_extrapolated=m['ncc_out'], ncc_channels=sg['ncc_channels'], reporting=sg['reporting'],
+                    decision_metrics=sg['decision_metrics'])
 
     summary = {foot: foot_summary(foot) for foot in FEET}
     summary.update(Newton={r: (met['Newton'][r], cor['newton_ncc'][r]) for r in NEWTON_REFS}, window_s=(t0, t1),
                    fps_insole=fi, fps_xsens=sig['fps_xsens'], n_frames_insole=len(sig['L_Foot']['t']),
                    n_rows=sig['n_rows'], n_frames_xsens=len(tx), sync_rows=sig['sync_rows'], gaps=sig['gaps'])
+    summary['reporting'] = reporting.collect(dict(feet={f: sig[f]['seg'] for f in FEET}, Newton=cor))
+    summary['decision_metrics'] = reporting.collect_decisions(dict(feet={f: sig[f]['seg'] for f in FEET}, Newton=cor))
+    panels.reporting = summary['reporting']
     return panels, summary
 
 

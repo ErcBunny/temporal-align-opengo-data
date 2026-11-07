@@ -121,6 +121,36 @@ def neighbors(order):
     return neighbor
 
 
+def copy_config(source, destination):
+    """Copy portable release provenance while preserving YAML comments.
+
+    Refuse to overwrite the execution config itself. Only scalar path values
+    classified by portable_settings are replaced; all other text stays intact.
+    """
+    import yaml
+    from .alignfile import portable_settings
+    source, destination = Path(source), Path(destination)
+    if source.resolve() == destination.resolve():
+        raise ValueError('Release config destination must differ from execution config')
+    text = source.read_text(encoding='utf-8')
+    original = yaml.safe_load(text)
+    public = portable_settings(original)
+    edits = []
+    def visit(node, before, after):
+        if isinstance(node, yaml.MappingNode):
+            for key, value in node.value:
+                visit(value, before[key.value], after[key.value])
+        elif before != after:
+            if not isinstance(node, yaml.ScalarNode):
+                raise ValueError('Portable config replacements must be scalar values')
+            import json
+            edits.append((node.start_mark.index, node.end_mark.index, json.dumps(after)))
+    visit(yaml.compose(text), original, public)
+    for start, end, value in sorted(edits, reverse=True):
+        text = text[:start] + value + text[end:]
+    destination.write_text(text, encoding='utf-8')
+
+
 def finish(out_dir, serve, page=''):
     """Serve ``out_dir`` at http://127.0.0.1:<serve>/<page> until Ctrl+C, or with ``serve`` None print how
     to (``page``: '' for the index)."""

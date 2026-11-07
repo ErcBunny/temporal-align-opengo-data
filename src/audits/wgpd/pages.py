@@ -3,7 +3,7 @@ one worker process."""
 
 import numpy as np
 
-from audit_core import figures, fitting, pageshell, sigproc, takefigure
+from audit_core import reporting, figures, fitting, pageshell, sigproc, takefigure
 from audit_core.inertial import acceleration_description
 
 from . import settings as S
@@ -212,7 +212,7 @@ def build_panels(data):
         return dict(first_released_s=a / FPS, last_released_s=b / FPS, first_s=float(tau[a]), last_s=float(tau[b]))
 
     keys = ('segs', 'cut_times', 'breakpoints', 'offsets', 'centres', 'rates', 'rate_widths', 'rate_spans',
-            'offset_spans', 'ellipses', 'fit_status', 'fine_samples', 'rate_search', 'ncc', 'rms', 'margin', 'active', 'flags', 'ncc_channels')
+            'offset_spans', 'ellipses', 'fit_status', 'fine_samples', 'rate_search', 'ncc', 'rms', 'margin', 'active', 'flags', 'ncc_channels', 'reporting', 'decision_metrics')
     nan2 = (float('nan'), float('nan'))
     checks = {key: (res['checks'][key]['ncc'] if res['checks'][key] else nan2) for key in WALKWAY_LABELS}
 
@@ -225,7 +225,7 @@ def build_panels(data):
             rate_span=f['rate_spans'][0], centre=f['centres'][0], flags=f['flags'],
             fit_status=f['fit_status'][0], fine_samples=f['fine_samples'][0], rate_search=f['rate_search'][0],
             midpoint=(sum(f['segs'][0]) - 1) / (2 * FPS),
-            ncc=f['ncc'], rms=f['rms'], margin=f['margin'])
+            ncc=f['ncc'], rms=f['rms'], margin=f['margin'], reporting=f['reporting'])
         return dict(cover_s=wx['cover_s'], stride_s=wx['stride_s'], max_shift_s=wx['max_shift_s'],
                     xsens=fit(wx['xsens']), released=fit(wx['released']), passes=wx['passes'])
 
@@ -239,6 +239,9 @@ def build_panels(data):
                   'continuity': cont,
                   'take_flags': take_flags(data, res) + status['flags'], 'native_units': data['native_units'],
                   'weight_kg': data['weight_kg'], 'status': status, 'shank_sync': res['sync']})
+    summary['reporting'] = reporting.collect(res)
+    summary['decision_metrics'] = reporting.collect_decisions(res)
+    panels.reporting = summary['reporting']
     return panels, summary
 
 

@@ -33,7 +33,8 @@ def audit(data):
 
     No sensor series is resampled for the metrics: each sensor sample keeps its value and gets its
     corrected time (tau), and the smooth reference is interpolated there (ref_at); NCC and RMS compare
-    the two over the scored frames. The forces of the two feet must share frames to be summed: each is
+    legacy decisions compare the two over the scored frames. Public metrics below use metrics.update_report()
+    and its common original-observation support. The forces of the two feet must share frames to be summed: each is
     low-passed (NCC_LP_HZ, the Newton NCC's own low-pass) on its own frames first, then interpolated
     onto the OMC frames (force_lp: for the NCC, and drawn). The NCC peak margin, too, keeps the
     sensor samples at their corrected times and interpolates the reference."""
@@ -65,11 +66,14 @@ def audit(data):
                 {c: sig[f'{name}_smpl_{c}'] for c in sigproc.FOOT_CHANNEL_NAMES}, tau, fps, use0, use)
     force_lp = sum(fitting.warp(sigproc.lowpass(sig[f'{foot}_force'], fps), fps, res[foot]) for foot in sigproc.FEET)
     force_sum_lp = sigproc.lowpass(sig['force_sum'], fps)
-    ncc = {}
+    ncc, refs_lp = {}, {}
     for name, y in sig['newton_refs'].items():
-        ref = sigproc.lowpass(y, fps)
+        ref = refs_lp[name] = sigproc.lowpass(y, fps)
         ncc[name] = (sigproc.ncc0(force_sum_lp[sl], ref[sl]), sigproc.ncc0(force_lp[sl], ref[sl]))
     raw_corrected = sum(fitting.warp(sig[f'{foot}_force'], fps, res[foot]) for foot in sigproc.FEET)
-    res['Newton'] = dict(force_lp=force_lp, raw_corrected=raw_corrected, ncc=ncc)
+    res['Newton'] = dict(force_lp=force_lp, raw_corrected=raw_corrected, ncc=ncc,
+                         force_released_lp=force_sum_lp, refs_lp=refs_lp)
     res['fps_check'] = fps_check
+    from .metrics import update_report
+    update_report(data, sig, res)
     return sig, res

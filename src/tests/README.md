@@ -71,3 +71,21 @@ all-missing/short records, and gray missing-window shading with the existing lin
 style. Cross-dataset checks cover the shared configuration and original support
 through processing fills and grid changes. `ncc_delta.max_gap_s` affects this
 diagnostic only, not fitting or metrics.
+
+`test_reporting.py` checks identical paired sample identities (including equal-size
+but different masks), empty/single/constant inputs, residual units, empirical native
+guards, preserved quality decisions, and independent gain/offset table views.
+Report contract version 1 uses `reporting.edge_guard_s` at recording ends, never
+the search radius. Original missing observations remain excluded without extra
+internal-gap widening; existing quality masks are retained. See
+[paired report metrics](../../doc/audit_note/reporting_metrics.md).
+
+Set `AUDIT_RECONSTRUCT_RELEASE_ROOT=RELEASE_DIR` to check a separately generated
+batch laid out as `RELEASE_DIR/<dataset>/<dataset>_alignment.json`, without
+changing the default release directory. The default remains the audit output root;
+datasets absent from an explicitly selected batch are reported as unavailable.
+
+Set `AUDIT_REPORT_RELEASE_ROOT=RELEASE_DIR` when running `test_reporting.py` to
+validate all seven generated alignment contracts, serialized support intervals/counts,
+units, portable provenance and paired-cohort summaries. Without an explicitly
+selected batch, these seven artifact checks skip; synthetic contract tests still run.

@@ -14,7 +14,7 @@ from scipy.spatial.transform import Rotation
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'src'))
 
-from audit_core import figures, fitting, indexpage, params as P, sigproc, takefigure
+from audit_core import reporting as R, figures, fitting, indexpage, params as P, sigproc, takefigure
 from audits.step2motion import data, fit, pages, report, settings, signals
 
 
@@ -120,7 +120,7 @@ def test_newton_uses_individual_maps_and_identical_finite_frames():
     fps, rfps, n = 100., 25., 3000
     t, rt = np.arange(n) / fps, np.arange(700) / rfps + .437
     wave = lambda t: 10 + np.sin(2.4 * t) + .7 * np.cos(4.7 * t)
-    s = dict(t_reference=rt, newton_reference_lp=wave(rt))
+    s = dict(t_reference=rt, newton_reference_lp=wave(rt), newton_reference_lp_report=wave(rt), newton_reference=wave(rt))
     result = {}
     for f, delay in zip(sigproc.FEET, (.12, -.08)):
         force = wave(t - delay) * 30
@@ -134,7 +134,30 @@ def test_newton_uses_individual_maps_and_identical_finite_frames():
     common = np.isfinite(out['force_released']) & np.isfinite(out['force_lp']) & np.isfinite(s['newton_reference_lp'])
     scored = np.zeros(len(rt), bool)
     scored[sigproc.scored(len(rt), rfps)] = True
-    assert out['support_frames'] == np.count_nonzero(common & scored)
+    from audit_core import reporting
+    metric = out['reporting']['hips']
+    keep = np.zeros(len(rt), bool)
+    for a, b in metric['support_runs']:
+        keep[a:b] = True
+    assert out['support_frames'] == np.count_nonzero(keep)
+    # The report can now use measured samples next to an internal gap, even
+    # where the legacy display/decision series masks each filter-run edge.
+    report_before, report_after = np.zeros((2, len(rt)))
+    nominal = dict(segs=[(0, n)], offsets=[0.], centres=[0.], rates=[0.])
+    for f in sigproc.FEET:
+        _, full = signals.finite_filter(s[f]['force'], fps, return_values=True)
+        report_before += fitting.warp(full, fps, nominal, grid=rt)
+        report_after += fitting.warp(full, fps, result[f], grid=rt)
+        measured = np.isfinite(s[f]['force']).astype(float)
+        for placement in (nominal, result[f]):
+            assert np.all(fitting.warp(measured, fps, placement, grid=rt)[keep] > 1 - 1e-9)
+    assert np.any(keep & ~common)
+    assert metric['gap_guard_s'] == 0.
+    np.testing.assert_allclose(out['ncc']['hips'],
+        [sigproc.ncc0(v[keep], s['newton_reference_lp'][keep]) for v in (report_before, report_after)])
+    assert metric['clock'] == 'native BVH'
+    assert out['decision_metrics']['ncc']['hips'][0] == pytest.approx(
+        sigproc.ncc0(out['force_released'][common & scored], s['newton_reference_lp'][common & scored]))
     assert np.isnan(out['force_lp']).any()
 
 
@@ -146,7 +169,7 @@ def known_signals():
     reference, sensor = wave(t), wave(t - .07)
     sensor[500:510] = np.nan
     s = dict(fitted=sensor, fit_ref=reference, valid=np.isfinite(sensor).all(axis=1),
-             ref_valid=np.ones(n, bool), aligned=dict(acc=sensor[:, 0], angvel=sensor[:, 1]),
+             ref_valid=np.ones(n, bool), report_reference_support=R.guarded(np.ones(n, bool), fps), aligned=dict(acc=sensor[:, 0], angvel=sensor[:, 1]),
              reference=dict(acc=reference[:, 0], angvel=reference[:, 1]), force=np.ones(n))
     return fps, s
 
@@ -174,7 +197,10 @@ def test_index_columns_are_exactly_shared_and_metrics_handle_zero():
              ncc=(0., .9), margin=.4, rms=(0., .1))
     cells = indexpage.index_cells('A/take', 'take', dict(L_Foot=s, R_Foot=s, Newton={'hips': (0., .9)}))
     assert len(cells) == sum(len(cols) for _, cols in groups)
-    assert cells.count('—') == 5
+    assert cells.count('—') == 2  # zero-baseline RMS drops; absolute NCC gains remain defined
+    gains = [c for c in cells if isinstance(c, indexpage.GainCell)]
+    assert len(gains) == 3
+    assert all(c.delta.raw == .9 and not np.isfinite(c.relative.raw) for c in gains)
 
 
 def test_standalone_reconstruction_uses_exact_origin_and_raw_columns(tmp_path):
@@ -187,7 +213,9 @@ def test_standalone_reconstruction_uses_exact_origin_and_raw_columns(tmp_path):
     segments = [dict(start_frame=0, end_frame=6, offset_ms=0., rate_ppm=0., centre_s=0.)]
     t = dict(file='01/take.txt', fps=100., reference_fps=100., n_frames_reference=6, delta_s=.013,
              pairs={f: dict(segments=segments) for f in sigproc.FEET})
-    result = rc.rebuild_step2motion(dict(takes={'01/take': t}), tmp_path, '01/take')
+    result = rc.rebuild_step2motion(dict(reporting_contract_version=1,
+        reporting={'support_runs': [[1, 4]]}, decision_metrics={'ncc': [.5, .9]},
+        takes={'01/take': t}), tmp_path, '01/take')
     assert list(result) == ['time_s'] + cols[1:]
     assert np.isnan(result.iloc[:3, 1:].to_numpy()).all()
     # Reference time .03 queries insole .043, between frames 4 and 5.
@@ -218,7 +246,7 @@ def test_take_curves_follow_existing_reference_audit_contract():
     n = len(base['fitted'])
     t = np.arange(n) / fps
     rt = np.arange(0, n, 4) / fps + .013
-    sig = dict(t=t, t_reference=rt, newton_reference=np.sin(rt), newton_reference_lp=np.sin(rt))
+    sig = dict(t=t, t_reference=rt, newton_reference=np.sin(rt), newton_reference_lp=np.sin(rt), newton_reference_lp_report=np.sin(rt))
     res = {}
     for foot in sigproc.FEET:
         native = {c: base['reference'][c][::4] for c in sigproc.FOOT_CHANNEL_NAMES}

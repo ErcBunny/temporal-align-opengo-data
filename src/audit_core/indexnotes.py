@@ -86,7 +86,7 @@ def split_tests_text():
             f'{P.CP_MIN_SHIFT_MS:g} ms, sides spanning {P.CP_MIN_SPLIT_S:g} s and common-sample side NCC '
             f'at least {P.CP_MIN_SIDE_NCC:g}; lag search is ±{P.CP_MAX_SHIFT_S:g} s around the inherited lag. '
             'Different cuts may have different common samples. Final segment lags are refitted by '
-            'real-pair NCC. Fine correction freezes support in each box; reported metrics retain their scoring windows.')
+            'real-pair NCC. Fine correction freezes support in each box; reports use independent common-sample support; post-fit decisions retain their original scoring windows.')
 
 
 
@@ -191,12 +191,20 @@ def offset_rate_section(reference, sensor='sensor', sample=None, rate_note='', s
             'fit_status records the reason.'])
 
 
+def reporting_window():
+    return (f'identical common samples, with empirical native-recording edges {P.REPORT_EDGE_S:g} s '
+            'and original missing observations excluded; internal gaps are not extended. No search-radius crop. '
+            'Support counts, duration and coverage are in tooltips, take notes and alignment metadata. '
+            'Quality flags and selection retain their original decision scores')
+
+
 def ncc_section(over, details=(), before='as released'):
-    """NCC before / after / gain: zero-lag NCC ``before`` (as released) and corrected, ``over`` (the frames it
-    is taken over), then ``details``."""
-    return section('NCC before / after / ↑',
-                   m('NCC ↑ = (NCC<sub>after</sub> − NCC<sub>before</sub>) / |NCC<sub>before</sub>|')
-                   + ' in %', [f'Zero-lag NCC {before} and corrected, {over}.', *details])
+    """Both gain views describe the same paired-support report."""
+    return section('NCC before / after / gain',
+        m('ΔNCC = NCC<sub>after</sub> − NCC<sub>before</sub>') + '; toggle relative gain (%)',
+        [f'Zero-lag NCC {before} and corrected, {over}.',
+         'Relative gain = (after − before) / |before|; undefined for a zero baseline. '
+         'ΔNCC is the default. Switching changes sorting and histograms too.', *details])
 
 
 def ncc_delta_section(max_gap_s):

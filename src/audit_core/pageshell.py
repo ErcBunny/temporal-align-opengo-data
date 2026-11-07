@@ -151,6 +151,8 @@ def write_pages(out_dir, subj, take, panels, title, search_title, prev_name, nex
     None). ``panels``: a takefigure.Panels; ``view_toggle``: the curves toggle (curve_toggle()); ``banner``:
     HTML above both bars; curves with at most ``svg_max_points`` points are drawn as SVG instead of WebGL
     (whatever the browser's WebGL does). Returns the take page's path."""
+    from .reporting import summary_html
+    reporting_banner = summary_html(getattr(panels, 'reporting', {}), getattr(panels, 'withheld', {}))
     out = out_dir / subj / f'{take}.html'
     out.parent.mkdir(parents=True, exist_ok=True)
     timed, wide = panels.timed(), panels.wide()
@@ -161,7 +163,7 @@ def write_pages(out_dir, subj, take, panels, title, search_title, prev_name, nex
                          if tr.type == 'scattergl' and len(tr.x) <= svg_max_points else tr for tr in fig.data],
                         fig.layout, _validate=P.VALIDATE_FIGURES)
     bar = toolbar(take, len(timed), prev_name, next_name, view_toggle, P.CURVES, search=search_title is not None)
-    write_figure(fig, out, figures.autorange_script(timed), head_html(), banner + bar)
+    write_figure(fig, out, figures.autorange_script(timed), head_html(), banner + reporting_banner + bar)
     if search_title is None:
         return out
     fig = figures.render_plotly(wide, search_title)

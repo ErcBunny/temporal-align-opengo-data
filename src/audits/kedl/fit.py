@@ -10,15 +10,16 @@ from audit_core import fitting, sigproc
 
 from . import settings as S
 from .settings import FEET, OMC_FPS
+from .signals import on_qtm
 
 
-def fit_channels(fps, rel, delta, sensor, refs, stack):
+def fit_channels(fps, rel, delta, sensor, refs, stack, *, observed=None, before_kind='author'):
     """A sensor stream on its own frames (fps; released: per frame its time at the starting placement on the QTM clock,
     delta the shift that placement applies) aligned to the QTM clock on several channels at once. ``sensor``: per
     channel (shown, aligned, data): the series as displayed and as used for alignment and the frames holding data;
     ``refs``: per channel (y, valid) on the QTM frames, read at each sensor frame's released time (a cubic spline; held
     beyond the recording, where no frame is scored); ``stack``: (shown, aligned, refs) dicts -> the three stacked
-    (frames, channels) arrays (each channel standardized). The scored frames: those where every channel holds data,
+    (frames, channels) arrays (each channel standardized). Legacy decision frames: every channel holds data,
     breakpoints.max_shift_s + edge_s inside both recordings at their released time, every reference trusted there.
     Returns the correction (fitting.correct(): offsets in ms against the released placement at segment centres in s
     of the sensor's frames, positive: the sensor is late) with its tests and breakpoints (QTM time), tau (per frame its
@@ -81,10 +82,12 @@ def fit_channels(fps, rel, delta, sensor, refs, stack):
     out['ncc_ref_valid'] = np.logical_and.reduce([
         sigproc.valid_on_grid(refs[c][1], np.arange(len(refs[c][0])) / OMC_FPS, tau - delta)
         for c in names])
-    return out
+    # Keep the legacy scores above for decisions; install public common-support aliases here.
+    from .metrics import fit_report
+    return fit_report(out, fps, rel, delta, sensor, refs, aligned, on_frames, tau, search_reference, observed, before_kind=before_kind)
 
 
-def fit_foot(pr):
+def fit_foot(pr, *, before_kind='author'):
     """One foot (signals.extract()'s sig['feet'][foot]) aligned to the QTM clock by fit_channels(): the insole |acc| and
     |angular velocity| against the OMC foot's (the frames holding data and not clipped), stacked by
     sigproc.foot_channels() (methods.foot_channels; each channel standardized and scaled to the OMC acc's standard
@@ -92,7 +95,7 @@ def fit_foot(pr):
     omc = pr['omc']
     sensor = {c: (pr['ch'][c], pr['ch'][f'{c}_m'], pr['data']) for c in sigproc.FOOT_CHANNEL_NAMES}
     refs = {c: (omc[c], omc['valid']) for c in sigproc.FOOT_CHANNEL_NAMES}
-    return fit_channels(pr['fps'], pr['released'], pr['delta'], sensor, refs, sigproc.foot_channels)
+    return fit_channels(pr['fps'], pr['released'], pr['delta'], sensor, refs, sigproc.foot_channels, observed=pr['observed'], before_kind=before_kind)
 
 
 def standardized(shown, aligned, refs):
@@ -143,12 +146,12 @@ def coarse_start(pr):
                         {c: (pr['omc'][c], pr['omc']['valid']) for c in S.FOOT_CHANNELS})
 
 
-def fit_segment(seg, label):
+def fit_segment(seg, label, *, before_kind='author'):
     """One Xsens sensor (signals.xsens_signals()'s segments[label]) aligned to the QTM clock on its own, by
     fit_channels(): its |angular velocity| against its OMC segment's."""
     return fit_channels(seg['fps'], seg['released'], seg['delta'],
                         {label: (seg['angvel'], seg['angvel_m'], seg['data'])}, {label: (seg['omc'], seg['omc_valid'])},
-                        standardized)
+                        standardized, observed={label: seg['observed']}, before_kind=before_kind)
 
 
 def coverage(seg, released):
@@ -157,7 +160,7 @@ def coverage(seg, released):
     return float((seg['data'] & sigproc.valid_at(seg['omc_valid'], released, OMC_FPS)).mean())
 
 
-def fit_xsens(xs):
+def fit_xsens(xs, *, before_kind='author'):
     """The Xsens suit aligned to the QTM clock, one correction for every sensor (fit_channels(): the |angular velocity|
     of every segment covering at least xsens.min_coverage of the frames (coverage()), at once, each standardized; the
     others are listed in ``excluded`` with their coverage); None without a segment to fit."""
@@ -168,7 +171,8 @@ def fit_xsens(xs):
     seg = xs['segments']
     r = fit_channels(xs['fps'], xs['released'], xs['delta'],
                      {k: (seg[k]['angvel'], seg[k]['angvel_m'], seg[k]['data']) for k in used},
-                     {k: (seg[k]['omc'], seg[k]['omc_valid']) for k in used}, standardized)
+                     {k: (seg[k]['omc'], seg[k]['omc_valid']) for k in used}, standardized,
+                     observed={k: seg[k]['observed'] for k in used}, before_kind=before_kind)
     if r is not None:
         r['excluded'] = {k: c for k, c in cover.items() if k not in used}
     return r
@@ -231,28 +235,14 @@ def edges_out(mask, fps=OMC_FPS):
     return out
 
 
-def on_qtm(t_q, times, y, segs):
-    """A series ``y`` whose samples belong at the QTM times ``times`` (s), interpolated onto the QTM frames ``t_q``
-    within each segment (frames [a, b) of y) only: NaN where no segment reaches or where the nearest sample is missing,
-    the later segment where two do. For low-passed series (and as recorded, for display only)."""
-    out = np.full(len(t_q), np.nan)
-    ok = np.isfinite(y)
-    for a, b in segs:
-        inside = (t_q >= times[a]) & (t_q <= times[b - 1])
-        v = np.interp(t_q[inside], times[a:b], sigproc.bridge_gaps(y[a:b]))
-        near = np.interp(t_q[inside], times[a:b], ok[a:b].astype(float)) > 1 - 1e-9
-        out[inside] = np.where(near, v, np.nan)
-    return out
-
-
-def validations(sig, fits):
+def validations(sig, fits, *, before_kind='author'):
     """The two validations, nothing fitted: each foot's force (N) low-passed on its own frames (signals.ncc_lowpass_hz,
     its missing samples bridged) and placed on the QTM frames at the authors' placement (released) and at its foot's
     corrected times (corrected; a foot not fitted keeps the released placement). Treadmill: per foot its force vs its
     belt's vertical force (both low-passed alike). Newton: (F_L + F_R) / mass (N/kg) vs g + a_z of each reference (the
     OMC de Leva centre of mass, the OMC pelvis; low-passed at signals.ncc_lowpass_hz). Each NCC over the QTM frames
-    where both placements, and the reference, are defined and trusted, without breakpoints.edge_s at either end: the
-    same frames before and after. Returns per foot and for the sum the curves (low-passed and, '_raw', as recorded) and
+    used by the legacy decision path excludes breakpoints.edge_s from the common covered interval. Public NCC
+    uses the original native observation guards and common support recorded by validation_report(). Returns per foot and for the sum the curves (low-passed and, '_raw', as recorded) and
     the NCCs (released, corrected)."""
     t_q, mass = sig['t_qtm'], sig['authors']['mass_kg']
     out = dict(treadmill={}, forces={})
@@ -278,5 +268,7 @@ def validations(sig, fits):
         use = edges_out(np.isfinite(total['released']) & np.isfinite(total['corrected']) & valid)
         out['newton']['refs'][name] = (ref, ref_lp)
         out['newton']['ncc'][name] = tuple(sigproc.ncc0(total[k][use], ref_lp[use]) for k in ('released', 'corrected'))
+    from .metrics import validation_report
+    validation_report(sig, fits, out, before_kind=before_kind)
     return out
 

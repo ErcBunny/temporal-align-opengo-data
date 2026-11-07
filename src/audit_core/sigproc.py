@@ -139,8 +139,9 @@ def breakpoint_scored(n, fps):
 
 
 def scored(n, fps):
-    """Default reporting window for NCC and residual: the take without
-    CP_MAX_SHIFT_S + EDGE_S at either end. Estimation uses breakpoint_scored() instead."""
+    """Legacy post-fit decision window: the take without CP_MAX_SHIFT_S + EDGE_S.
+    Keep this unchanged for merge/misfit and quality decisions. New reports use
+    audit_core.reporting; estimation uses breakpoint_scored()."""
     margin = int(round((P.CP_MAX_SHIFT_S + P.EDGE_S) * fps))
     return slice(margin, n - margin)
 

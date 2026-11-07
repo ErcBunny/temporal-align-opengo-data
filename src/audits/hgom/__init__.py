@@ -67,7 +67,7 @@ NCC nominates whole and side lags on real pairs. Each cut freezes its whole/spli
 sensor samples, then compares split SSE with the best constant-lag SSE covering that
 entire set. Both sides need breakpoints.min_common_s of real pairs and common samples.
 Reference queries may cross the numeric sensor-side boundary. Fine correction freezes one real sample set per box, recomputing the whole box when
-widened and rejecting query intervals crossing reference gaps. Reported metrics and
+widened and rejecting query intervals crossing reference gaps. Legacy decision metrics and
 post-fit merge/misfit retain their definitions; see audit_core's method docstring.
 
 Adaptive rate refinement uses audit_core.fitting on the original frozen fine samples: sparse
@@ -78,4 +78,9 @@ Undefined midpoint/sub-grid evaluations retain a finite grid correction on the s
 record rate_search.failures and the rate refinement undefined flag, and withhold the ellipse.
 Resolved describes sampling density; global range boundaries are checked separately.
 The step floor may prevent the first halving; enabled=false explicitly disables adaptation.
+
+Reporting: audit_core.reporting, contract version 1. Paired scores use identical
+samples, empirical reporting.edge_guard_s at recording ends, no extra internal-gap widening or search-radius crop.
+Each channel records support, retaining input-reader joint observation constraints. Original decision_metrics still govern
+post-fit decisions, flags and ownership; signal preprocessing is unchanged.
 """

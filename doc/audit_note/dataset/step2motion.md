@@ -48,7 +48,7 @@
 断点提名、共同样本 SSE 接受检验、逐段 offset/rate 搜索、漂移合并、分段失配复核及质量标记均调用
 `audit_core.fitting`，沿用共享阈值。精搜盒冻结共同有效样本；扩盒重新选样，自适应速率细化复用已有格点。
 平台与椭圆描述局部峰形，不是统计置信区间；不可识别段记录原因并保留搜索位移，不补造速率。
-估计窗口只去传感器与参照各自的滤波边缘；NCC 和 RMS 的评分窗口另排除搜索半径余量。
+NCC、RMS 报告使用 before/after 共同有效样本，不再按搜索半径裁切；仅对录制首尾采用独立的经验滤波保护；排除原始缺失点，不额外扩大内部缺口，保留既有质量掩码。估计及后拟合决策保留原有评分定义。详见[成对报告指标](../reporting_metrics.md)。
 
 拟合使用鞋垫原生样本，保持测量值、改变所属时刻；参照在这些时刻查询。时间模型为
 `q = t − offset_ms/1000 − rate_ppm × 1e-6 × (t − centre_s) − delta_s`，
@@ -65,3 +65,5 @@ NCC delta 保持共享线型。`ncc_delta.max_gap_s` 默认 0.1 s：只插值两
 `step2motion_alignment.json` 保存逐脚映射、原生帧率、精确原点、来源、覆盖范围及 caveats；旁边的
 独立 `reconstruct.py` 只需 NumPy、pandas、原始 TXT 和 alignment，在 BVH 原生网格上重建全部鞋垫采样列。
 重建逐段进行，缺失数据继续留空，不复现作者按总时长重采样的训练处理。
+
+`newton_support_frames` 记录报告的 before/after 共同帧数；旧版本记录 legacy 评分窗内的帧数。原决策 NCC 保存在 `decision_metrics`，此字段变化不改变拟合或重建。

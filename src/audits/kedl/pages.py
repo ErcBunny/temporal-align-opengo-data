@@ -3,7 +3,7 @@ process."""
 
 import numpy as np
 
-from audit_core import figures, pageshell, sigproc, takefigure
+from audit_core import reporting, figures, pageshell, sigproc, takefigure
 
 from . import settings as S
 from .settings import FEET, NEWTON_REFS, OMC_FPS, SIDE, XSENS, apply_settings
@@ -206,7 +206,7 @@ def build_panels(sig, fits, val, start, xr, xfits):
         p['bands'] += [(a / OMC_FPS, (a + k) / OMC_FPS, OMC_LOST) for a, k in sigproc.runs(bad)]
 
     keys = ('segs', 'cut_times', 'breakpoints', 'offsets', 'centres', 'centres_q', 'rates', 'rate_widths',
-            'rate_spans', 'offset_spans', 'ellipses', 'fit_status', 'fine_samples', 'rate_search', 'ncc', 'rms', 'margin', 'active', 'ncc_channels')
+            'rate_spans', 'offset_spans', 'ellipses', 'fit_status', 'fine_samples', 'rate_search', 'ncc', 'rms', 'margin', 'active', 'ncc_channels', 'reporting', 'decision_metrics')
     point = lambda f: {k: sig['feet'][f]['omc'][k] for k in ('along_m', 'below_m', 'set_on')}
     summary = {f: {k: fits[f][k] for k in keys} | {'fps': sig['feet'][f]['fps'], 'delta': sig['feet'][f]['delta'],
                                                    'n_frames': len(sig['feet'][f]['released']), 'point': point(f)}
@@ -221,6 +221,9 @@ def build_panels(sig, fits, val, start, xr, xfits):
     summary.update(start=start, Newton=val['newton']['ncc'], Treadmill={f: val['treadmill'][f]['ncc'] for f in FEET},
                    authors=sig['authors'], shoe_m=sig['shoe_m'], n_qtm=sig['n_qtm'], insole_t0_ms=sig['insole_t0_ms'],
                    insole_step_ms=sig['insole_step_ms'])
+    summary['reporting'] = reporting.collect(dict(fits=fits, validations=val, suit=xr, sensors=xfits))
+    summary['decision_metrics'] = reporting.collect_decisions(dict(fits=fits, validations=val, suit=xr, sensors=xfits))
+    panels.reporting = summary['reporting']
     return panels, summary
 
 
@@ -234,10 +237,11 @@ def page_job(job):
     xs = sig['xsens']
     if start is not None and xs is not None and xs['segments']:
         start[XSENS] = xsens_coarse_start(xs)
-    fits = {f: fit_foot(sig['feet'][f]) if sig['feet'][f]['omc'] is not None else None for f in FEET}
-    xr = fit_xsens(xs) if xs is not None and xs['segments'] else None
-    xfits = {k: fit_segment(seg, k) for k, seg in xs['segments'].items()} if xs is not None else {}
-    panels, summary = build_panels(sig, fits, validations(sig, fits), start, xr, xfits)
+    before_kind = 'coarse_start_from_subject_median' if start is not None else 'author'
+    fits = {f: fit_foot(sig['feet'][f], before_kind=before_kind) if sig['feet'][f]['omc'] is not None else None for f in FEET}
+    xr = fit_xsens(xs, before_kind=before_kind) if xs is not None and xs['segments'] else None
+    xfits = {k: fit_segment(seg, k, before_kind=before_kind) for k, seg in xs['segments'].items()} if xs is not None else {}
+    panels, summary = build_panels(sig, fits, validations(sig, fits, before_kind=before_kind), start, xr, xfits)
     auth = sig['authors']
     how = ('  · not synchronized by the authors: started at the subject’s median DeltaT (Force, Motion) and a coarse '
            'lag' if start else '')

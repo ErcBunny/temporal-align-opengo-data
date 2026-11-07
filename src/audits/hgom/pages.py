@@ -3,7 +3,7 @@ session_job(), the work of one worker process."""
 
 import numpy as np
 
-from audit_core import figures, fitting, pageshell, takefigure
+from audit_core import figures, fitting, pageshell, takefigure, reporting
 from audit_core import params as P
 
 from . import settings as S
@@ -372,6 +372,7 @@ def build_panels(sync, qtm, axis, master_curve, fits, forces, newton, master):
         takefigure.search_rows(panels, rows, S.SEARCH_ROW_HEIGHT)
     qtm_search_rows(panels, qtm)
     takefigure.breakpoint_marks(panels, marks)
+    panels.reporting = reporting.collect(dict(feet=fits, Newton=newton))
     return panels
 
 
@@ -523,7 +524,7 @@ def insole_summary(r):
                 fit_status=list(r['fit_status']), fine_samples=list(r['fine_samples']),
                 rate_search=[dict(s, **({'support_offsets_ms': [v - 1000 * r['lag'] for v in s['support_offsets_ms']]}
                                        if 'support_offsets_ms' in s else {})) for s in r['rate_search']],
-                n_frames=len(r['tau']))
+                n_frames=len(r['tau']), reporting=r['reporting'], decision_metrics=r['decision_metrics'])
 
 
 def session_job(job):
@@ -582,6 +583,8 @@ def session_job(job):
     newton = (newton_check(forces, physilogs[site], (sync[site]['a'], sync[site]['b']))
               if site in physilogs else None)
     out['newton'] = None if newton is None else [float(v) for v in newton['ncc']]
+    out['reporting'] = reporting.collect(dict(feet=fits, Newton=newton))
+    out['decision_metrics'] = reporting.collect_decisions(dict(feet=fits, Newton=newton))
     if 'offset_ms' in qtm:
         qtm['jumps'] = jump_check(recordings, insoles, fits, master_start, qtm)
         jumps = {c['recording']: c for c in qtm['jumps']}

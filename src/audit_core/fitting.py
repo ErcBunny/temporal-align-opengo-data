@@ -716,7 +716,8 @@ def quality_flags(r):
     its grid, an offset plateau reaching the correction offset grid's end, or a segment's offset
     within quality.shift_edge_s of the breakpoint search's range."""
     flags = []
-    if not r['ncc'][1] >= P.QUALITY_MIN_NCC:
+    from .reporting import decision
+    if not decision(r)[1] >= P.QUALITY_MIN_NCC:
         flags.append('low NCC')
     if not r['margin'] >= P.QUALITY_MIN_MARGIN:
         flags.append('small margin')

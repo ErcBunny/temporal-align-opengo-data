@@ -66,7 +66,7 @@ Breakpoints and correction
 The shared ones (src/audit_core: the package docstring; settings in the config's breakpoints and correction
 sections), per pair: per foot and per IMU site, the residual on the sensor's frames (the OMC reference splined
 there); the IMU sites have their own rate grid (correction.site_rate_ppm). The NCC and residual RMS are taken
-over the take without max_shift_s + edge_s at either end. The Newton check applies each foot's correction to
+on common before/after samples with independent empirical reporting guards. The Newton check applies each foot's correction to
 its force (each foot's force low-passed on the insole's frames first, then interpolated at the corrected
 times), so its NCC gain is an independent check of the foot corrections.
 
@@ -113,7 +113,7 @@ NCC nominates whole and side lags on real pairs. Each cut freezes its whole/spli
 sensor samples, then compares split SSE with the best constant-lag SSE covering that
 entire set. Both sides need breakpoints.min_common_s of real pairs and common samples.
 Reference queries may cross the numeric sensor-side boundary. Fine correction freezes one real sample set per box, recomputing the whole box when
-widened and rejecting query intervals crossing reference gaps. Reported metrics and
+widened and rejecting query intervals crossing reference gaps. Legacy decision metrics and
 post-fit merge/misfit retain their definitions; see audit_core's method docstring.
 
 Adaptive rate refinement uses audit_core.fitting on the original frozen fine samples: sparse
@@ -130,5 +130,10 @@ permits internal short-gap interpolation only. Original sensor/reference masks s
 processing fills; larger gaps and missing ends remain unsupported. Low-pass filtering
 runs within supported spans. Undefined window values break the existing lines; gray
 bands mark the union of unavailable window-centre intervals. Force diagnostics start
-from raw sums. Fitting, reported metrics, validation and reconstruction are unchanged.
+from raw sums. This diagnostic does not alter fitting, public reporting, validation or reconstruction.
+
+Reporting: audit_core.reporting, contract version 1. Paired scores use identical
+samples, empirical reporting.edge_guard_s at recording ends, no extra internal-gap widening or search-radius crop.
+Each channel records support, retaining input-reader joint observation constraints. Original decision_metrics still govern
+post-fit decisions, flags and ownership; signal preprocessing is unchanged.
 """

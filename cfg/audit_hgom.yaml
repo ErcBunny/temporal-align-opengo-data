@@ -99,10 +99,14 @@ clock:                       # each insole's coarse lag against its foot Physilo
 # records): the insole's samples on an even 100 Hz grid of its .go clock (each frame the sample nearest it, within
 # half a frame), the Physilog placed at the coarse lag, then the breakpoint search, the drift merge, the misfit
 # check and the correction (audit_core) around it
+reporting:                  # empirical reporting support only; never a search-radius crop
+  edge_guard_s: 0.1        # each source recording, on its native clock
+
 breakpoints:                 # real-pair NCC proposals and common-sample SSE split checks, per foot
   max_shift_s: 0.5           # shift search range, +/- around each segment's center (the parent split's shift); the
                              # clocks may drift over a session
-  # Estimation removes edge_s only; reported metrics retain max_shift_s + edge_s.
+  # Estimation removes edge_s only; legacy post-fit decisions retain their scoring windows.
+  # Reporting uses the independent reporting guards and common before/after samples.
   # Fine correction freezes support over its box; expanding it recomputes all cells.
   edge_s: 0.1                # exclude filter edges independently on each estimation time axis
   min_search_s: 2            # no breakpoint search when less than this is left

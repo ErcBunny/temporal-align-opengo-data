@@ -16,9 +16,58 @@ from .sigproc import FEET
 # Units and the arrows (gain, drop) are explained in index_notes(), not in the headers.
 # The correction with the area of each segment's peak (the plateaus are in the alignment file).
 CORRECTION_COLUMNS = ['Break', 'Step', 'Offset', 'Rate']
-NCC_COLUMNS = ['NCC before', 'NCC after', 'NCC ↑']
+NCC_COLUMNS = ['NCC before', 'NCC after', 'NCC Δ']
 MARGIN_COLUMNS = ['NCC margin']
 RMS_COLUMNS = ['RMS before', 'RMS after', 'RMS ↓']
+
+
+class NumericCell(str):
+    """Formatted number carrying its full-precision sort/histogram value."""
+
+    def __new__(cls, value, fmt='.3f', tip=''):
+        value = float(value) if value is not None else float('nan')
+        label = format(value, fmt) if np.isfinite(value) else '—'
+        markup = f'<span data-tip="{html.escape(tip, quote=True)}">{label}</span>' if tip else label
+        cell = super().__new__(cls, markup)
+        cell.raw = value
+        cell.hist_raw = value * 100 if fmt.endswith('%') else value
+        return cell
+
+
+def rms_cells(before, after):
+    drop = (1 - after / before if before is not None and after is not None
+            and np.isfinite([before, after]).all() and before != 0 else float('nan'))
+    cells = [NumericCell(before), NumericCell(after), NumericCell(drop, '.1%')]
+    paired = before is not None and after is not None and np.isfinite([before, after]).all()
+    for cell in cells[:2]:
+        cell.hist_valid = paired
+    return cells
+
+
+class GainCell(str):
+    """Independent absolute/relative NCC views; the default is absolute delta."""
+
+    def __new__(cls, before, after, tip=''):
+        valid = before is not None and after is not None and np.isfinite([before, after]).all()
+        delta = after - before if valid else float('nan')
+        relative = delta / abs(before) if valid and before != 0 else float('nan')
+        absolute_cell = NumericCell(delta)
+        relative_cell = NumericCell(relative, '.1%')
+        cell = super().__new__(cls, absolute_cell)
+        cell.delta = absolute_cell
+        cell.relative = relative_cell
+        cell.tip = tip
+        return cell
+
+
+def ncc_cells(before, after, metric=None):
+    from .reporting import support_text
+    tip = support_text(metric) if metric is not None else ''
+    cells = [NumericCell(before, tip=tip), NumericCell(after, tip=tip), GainCell(before, after, tip)]
+    paired = before is not None and after is not None and np.isfinite([before, after]).all()
+    for cell in cells[:2]:
+        cell.hist_valid = paired
+    return cells
 
 
 class OffsetCell(str):
@@ -63,8 +112,10 @@ def offset_cells(s, inactive=''):
 
 
 def cell_view(cell, anchor):
-    """Cell HTML at an anchor (ordinary cells have only one view)."""
-    return cell.fit if isinstance(cell, OffsetCell) and anchor == 'fit' else str(cell)
+    """A cell's active view; numeric cells retain their raw value."""
+    if isinstance(cell, GainCell):
+        return cell.relative if anchor == 'relative' else cell.delta
+    return cell.fit if isinstance(cell, OffsetCell) and anchor == 'fit' else cell
 
 
 def index_columns():
@@ -201,13 +252,9 @@ def index_cells(name, trial, summary):
     a list (one entry per segment) for Step, Offset and Rate and for the take column; the step
     at a breakpoint is on the segment it leads into. The take has as many rows as its pair with the
     most segments."""
-    def ncc(before, after):
-        gain = f'{(after - before) / abs(before):.1%}' if np.isfinite(before) and before != 0 else '—'
-        return [f'{before:.3f}', f'{after:.3f}', gain]
+    ncc = ncc_cells
 
-    def residual(before, after):
-        drop = f'{1 - after / before:.1%}' if np.isfinite(before) and before != 0 else '—'
-        return [f'{before:.3f}', f'{after:.3f}', drop]
+    residual = rms_cells
 
     def correction(s):
         """Breakpoints, steps, and per segment its offset and rate."""
@@ -219,18 +266,51 @@ def index_cells(name, trial, summary):
     cells = [None, trial]
     for foot in FEET:
         s = summary[foot]
-        cells += correction(s) + ncc(*s['ncc']) + [f'{s["margin"]:.2f}'] + residual(*s['rms'])
+        cells += correction(s) + ncc(*s['ncc'], metric=s.get('reporting', {}).get('pair')) + [f'{s["margin"]:.2f}'] + residual(*s['rms'])
     for ref in P.NEWTON_REFS:
-        cells += ncc(*summary['Newton'][ref])
+        metric = next((m for key, m in summary.get('reporting', {}).items()
+                       if m.get('role') == 'validation' and m.get('name') == ref), None)
+        cells += ncc(*summary['Newton'][ref], metric=metric)
     for site in P.XSENS_SITES:
-        cells += correction(summary[site]) + ncc(*summary[site]['ncc']) + [f'{summary[site]["margin"]:.2f}']
+        cells += correction(summary[site]) + ncc(*summary[site]['ncc'], metric=summary[site].get('reporting', {}).get('pair')) + [f'{summary[site]["margin"]:.2f}']
     n = max(len(c) for c in cells if isinstance(c, list))
     cells[0] = ([f'<a href="{name}.html">{name}</a> <a class="aux" href="{name}_search.html">search</a>']
                 + [f'<span class="seg">↳ segment {k + 1}</span>' for k in range(1, n)])
     return cells
 
 
-INDEX_JS = INDEX_SORT_JS + INDEX_TIP_JS + INDEX_NOTES_JS + INDEX_ANCHOR_JS
+INDEX_GAIN_JS = '''
+document.querySelectorAll('input[name="ncc-gain"]').forEach(function(input) {
+  input.addEventListener('change', function() {
+    if (!input.checked) return;
+    var relative = input.value === 'relative';
+    document.querySelectorAll('[data-gain-relative]').forEach(function(cell) {
+      cell.innerHTML = relative ? cell.dataset.gainRelative : cell.dataset.gainDelta;
+    });
+    document.querySelectorAll('td[data-gain-key-relative]').forEach(function(cell) {
+      cell.dataset.key = relative ? cell.dataset.gainKeyRelative : cell.dataset.gainKeyDelta;
+    });
+    document.querySelectorAll('[data-gain-view]').forEach(function(view) {
+      view.hidden = view.dataset.gainView !== input.value;
+      if (!view.hidden) view.closest('th').dataset.tip = view.dataset.tip || '';
+    });
+    document.querySelectorAll('th[data-gain-header]').forEach(function(header) {
+      header.textContent = relative ? header.dataset.gainRelativeLabel : header.dataset.gainDeltaLabel;
+    });
+    var sorted = document.querySelector('th[data-dir]');
+    if (sorted) sortIndex(sorted, sorted.dataset.dir === 'asc' ? 1 : -1);
+    document.getElementById('tip').style.display = 'none';
+  });
+});
+'''
+INDEX_GAIN_CONTROL = (
+    '<fieldset class="offset-anchor"><legend>NCC gain</legend>'
+    '<label><input type="radio" name="ncc-gain" value="delta" checked> ΔNCC</label>'
+    '<label><input type="radio" name="ncc-gain" value="relative"> Relative gain (%)</label>'
+    '</fieldset>')
+
+
+INDEX_JS = INDEX_SORT_JS + INDEX_TIP_JS + INDEX_NOTES_JS + INDEX_ANCHOR_JS + INDEX_GAIN_JS
 INDEX_CSS = (
     'body{font-family:sans-serif;font-size:13px;margin:12px 16px;color:' + INK + '}'
     'h3{margin:4px 0 6px}h3 .sub{font-size:12px;font-weight:normal;color:' + GRAY + '}'
@@ -299,11 +379,17 @@ def column_histogram(cells):
     without numbers shows how many distinct entries it has."""
     values = []
     for c in cells:
+        if isinstance(c, NumericCell):
+            if np.isfinite(c.raw) and getattr(c, 'hist_valid', True):
+                values.append(c.hist_raw)
+            continue
         text = (re.sub(r'<[^>]+>', '', html.unescape(str(c))).replace('\u2020', '').replace('\u2021', '')
                 .replace('*', '').replace('%', ''))
         for part in text.split(','):
             try:
-                values.append(float(part))
+                value = float(part)
+                if np.isfinite(value):
+                    values.append(value)
             except ValueError:
                 pass
     if not values:
@@ -362,26 +448,40 @@ def write_index(out_dir, title, notes, columns, table):
                      ''.join(f'<th class="grp{" gs" if k and not i else ""}"></th>' for i in range(len(cols)))
                      for k, (g, cols) in enumerate(columns))
     names = [c for _, cols in columns for c in cols]
-    header = ''.join(f'<th data-col="{i}"{" class=gs" if i in starts else ""}>{c}</th>' for i, c in enumerate(names))
+    headers = []
     table = [(cells, na or [False] * len(cells)) for cells, na in table]
     hists = ''
     has_offsets = False
+    has_gains = False
     for i in range(len(names)):
         # a take's segments count as a list of values, the take column by its first line; hatched cells not
         entries = [cells[i] for cells, na in table if not na[i]]
         anchored = any(isinstance(x, OffsetCell) for cells, _ in table
                        for x in (cells[i] if isinstance(cells[i], list) else [cells[i]]))
+        gained = any(isinstance(x, GainCell) for cells, _ in table
+                     for x in (cells[i] if isinstance(cells[i], list) else [cells[i]]))
         has_offsets |= anchored
+        has_gains |= gained
+        if gained:
+            relative_label = names[i].replace('Δ', '↑ (%)')
+            label_attrs = (f' data-gain-header data-gain-delta-label="{html.escape(names[i], quote=True)}"'
+                           f' data-gain-relative-label="{html.escape(relative_label, quote=True)}"')
+        else:
+            label_attrs = ''
+        headers.append(f'<th data-col="{i}"{label_attrs}{" class=gs" if i in starts else ""}>{names[i]}</th>')
         views = ''
         summary_tip = ''
-        for anchor in (('midpoint', 'fit') if anchored else ('midpoint',)):
-            column = [(cell_view(c[0], anchor) if i == 0 else ', '.join(cell_view(x, anchor) for x in c if x))
+        for anchor in (('delta', 'relative') if gained else ('midpoint', 'fit') if anchored else ('midpoint',)):
+            column = [(cell_view(c[0], anchor) if i == 0 else ', '.join(str(cell_view(x, anchor)) for x in c if x))
                       if isinstance(c, list) else cell_view(c, anchor) for c in entries]
+            if gained and anchor == 'relative':
+                column = [NumericCell(c.raw * 100) if isinstance(c, NumericCell) else c for c in column]
             svg, tip = column_histogram(column)
-            if anchor == 'midpoint':
+            if anchor in ('midpoint', 'delta'):
                 summary_tip = tip
-            attrs = f' data-offset-view="{anchor}"' if anchored else ''
-            views += (f'<span{attrs}{" hidden" if anchor == "fit" else ""}'
+            attrs = (f' data-offset-view="{anchor}"' if anchored else
+                     f' data-gain-view="{anchor}"' if gained else '')
+            views += (f'<span{attrs}{" hidden" if anchor in ("fit", "relative") else ""}'
                       + (f' data-tip="{html.escape(tip, quote=True)}"' if tip else '') + f'>{svg}</span>')
         tip_attr = f' data-tip="{html.escape(summary_tip, quote=True)}"' if summary_tip else ''
         hists += f'<th class="hist{" gs" if i in starts else ""}"{tip_attr}>{views}</th>'
@@ -391,13 +491,23 @@ def write_index(out_dir, title, notes, columns, table):
         attrs = '' if key is None else f' data-key="{html.escape(key, quote=True)}"'
         if keys:
             attrs += ''.join(f' data-key-{anchor}="{html.escape(value, quote=True)}"' for anchor, value in keys.items())
+        if isinstance(content, NumericCell):
+            attrs = f' data-key="{content.raw!r}"' if np.isfinite(content.raw) else ' data-key=""'
+        if isinstance(content, GainCell):
+            delta = repr(content.delta.raw) if np.isfinite(content.delta.raw) else ''
+            relative = repr(content.relative.raw) if np.isfinite(content.relative.raw) else ''
+            attrs = f' data-key="{delta}" data-gain-key-delta="{delta}" data-gain-key-relative="{relative}"'
+            if content.tip:
+                attrs += f' data-tip="{html.escape(content.tip, quote=True)}"'
+            content = (f'<span data-gain-delta="{html.escape(str(content.delta), quote=True)}" '
+                       f'data-gain-relative="{html.escape(str(content.relative), quote=True)}">{content}</span>')
         if isinstance(content, OffsetCell):
             content = f'<span data-offset-fit="{html.escape(content.fit, quote=True)}">{content}</span>'
         return (f'<td{f" class={json.dumps(classes)}" if classes else ""}{f" rowspan={span}" if span > 1 else ""}'
                 f'{attrs}>{content}</td>')
 
     # a segment column sorts by all its values (INDEX_SORT_JS takes their min or max)
-    values = lambda c, anchor: '|'.join(re.sub(r'<[^>]+>', '', cell_view(x, anchor)) for x in c if x)
+    values = lambda c, anchor: '|'.join(re.sub(r'<[^>]+>', '', str(cell_view(x, anchor))) for x in c if x)
     bodies = []
     for cells, na in table:
         n = max(len(c) for c in cells if isinstance(c, list))
@@ -417,6 +527,6 @@ def write_index(out_dir, title, notes, columns, table):
         bodies.append('<tbody>' + ''.join(f'<tr>{"".join(r)}</tr>' for r in rows) + '</tbody>')
     (out_dir / 'index.html').write_text(
         f'<!doctype html><meta charset="utf-8">{NO_FAVICON}<title>{title}</title>'
-        f'<style>{INDEX_CSS}{HATCHED_CSS}</style>{notes}{INDEX_ANCHOR_CONTROL if has_offsets else ""}'
-        f'<div class="tablebox"><table><thead><tr>{groups}</tr><tr>{header}</tr><tr>{hists}</tr></thead>'
+        f'<style>{INDEX_CSS}{HATCHED_CSS}</style>{notes}{INDEX_ANCHOR_CONTROL if has_offsets else ""}{INDEX_GAIN_CONTROL if has_gains else ""}'
+        f'<div class="tablebox"><table><thead><tr>{groups}</tr><tr>{"".join(headers)}</tr><tr>{hists}</tr></thead>'
         f'{"".join(bodies)}</table></div><div id="tip"></div><script>{INDEX_JS}</script>')

@@ -3,6 +3,7 @@ take and pair the segments with their offsets and rates, the breakpoints and the
 caveats; and, next to it, the standalone script that applies it (src/reconstruct.py)."""
 
 import json
+import re
 import shutil
 from pathlib import Path
 
@@ -111,12 +112,12 @@ def model(reference, sensor='sensor', covered='the take'):
                              'piecewise SSE divided by the minimum constant-lag SSE among lags covering '
                              'every common sample. Each side must satisfy breakpoints.min_common_s; side '
                              'NCC is checked on those common samples. Different cuts can have different '
-                             'common samples. Reported metrics use each audit’s documented scoring window.',
+                             'common samples. Public reporting support is defined in model.metrics.',
         'fine_search': 'Coarse real-pair NCC nominates a box containing all near-top proposals. Fine cells, '
                        'the refined parameters, plateaus and ellipse use one fixed sensor sample set valid '
                        'throughout the box. Every query interval must remain in one valid reference run; '
                        'cubic interpolation never crosses a gap. Widening recomputes support and the whole box. '
-                       'Estimation excludes filter edges only; reported metrics use each audit’s documented window. '
+                       'Estimation excludes filter edges only; public reporting support is defined in model.metrics. '
                        'Both coarse real-pair counts and fine common counts must satisfy breakpoints.min_common_s.',
         'rate_search': 'Per segment, adaptive rate-grid diagnostics. initial_step_ppm is the configured fine step; '
                        'final_step_ppm is the actual last grid spacing; refinements counts halvings. plateau_points '
@@ -299,10 +300,80 @@ def write(path, config, sources, coverage, caveats, **doc):
             'Force sums use raw values and are low-passed once per supported run. This does not alter '
             'fitting, reported NCC/RMS, validation scores or reconstruction maps.'))
     takes = doc.pop('takes')
+    if 'reporting' in settings:
+        from . import reporting
+        if any(not {'reporting', 'decision_metrics'} <= take.keys() for take in takes.values()):
+            raise ValueError('Every take must carry canonical reporting and decision_metrics')
+        settings = portable_settings(settings)
+        doc['reporting_contract_version'] = reporting.VERSION
+        doc['reporting_summary'] = reporting.aggregate(takes)
+        doc['model'] = dict(doc.get('model', {}),
+                            signal_metrics=doc.get('model', {}).get('metrics', ''),
+                            metrics=reporting.DESCRIPTION)
+        if 'flags' in doc['model']:
+            doc['model']['flags'] += ' NCC thresholds use preserved decision_metrics, not report NCC.'
+        # Only take-level metadata is canonical; dataset serializers may retain
+        # nested runtime summaries, which must not duplicate support in releases.
+        def without_metadata(value):
+            if isinstance(value, dict):
+                return {k: without_metadata(v) for k, v in value.items()
+                        if k not in ('reporting', 'decision_metrics')}
+            if isinstance(value, list):
+                return [without_metadata(v) for v in value]
+            return value
+        takes = {name: dict(without_metadata(take), reporting=take['reporting'],
+                            decision_metrics=take['decision_metrics']) for name, take in takes.items()}
     head = dict(description=doc.pop('description'), sources=sources, reconstruction=RECONSTRUCTION,
                 coverage=dict(about=COVERAGE, streams=coverage),
                 caveats=dict(about=CAVEATS, items=[c for c in caveats if c]))
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(finite(dict(head, **doc, settings=settings, takes=takes)), indent=1,
-                               ensure_ascii=False, allow_nan=False), encoding='utf-8')
+    serialized = json.dumps(finite(dict(head, **doc, settings=settings, takes=takes)), indent=1,
+                            ensure_ascii=False, allow_nan=False)
+    # Keep the v1 interval-list schema, but avoid one line per endpoint.
+    serialized = re.sub(r'("support_runs": )\[(?:\s*\[\s*\d+,\s*\d+\s*\],?)*\s*\]',
+                        lambda m: m[1] + json.dumps(json.loads(m[0][len(m[1]):]), separators=(',', ':')),
+                        serialized)
+    path.write_text(serialized, encoding='utf-8')
     shutil.copyfile(RECONSTRUCT, path.parent / 'reconstruct.py')
+
+
+def portable_settings(settings):
+    """Release provenance keeps numerical settings and configurable path placeholders."""
+    import copy
+    settings = copy.deepcopy(settings)
+    placeholders = dict(dir='DATA_DIR', subjects='SUBJECTS_FILE', smpl_dir='SMPL_DIR', cache_dir='CACHE_DIR')
+    for key, placeholder in placeholders.items():
+        if key in settings.get('data', {}):
+            settings['data'][key] = placeholder
+    for key in ('dir', 'alignment_dir'):
+        if key in settings.get('output', {}):
+            settings['output'][key] = '.'
+    def check(value):
+        if isinstance(value, dict):
+            for v in value.values():
+                check(v)
+        elif isinstance(value, list):
+            for v in value:
+                check(v)
+        elif isinstance(value, str) and (Path(value).is_absolute() or re.match(r'^[A-Za-z]:[\\/]', value)):
+            raise ValueError('Unclassified absolute path in release settings')
+    check(settings)
+    return settings
+
+
+def add_reporting(takes, results):
+    """Carry canonical take-level comparisons through dataset-specific serializers."""
+    written = set()
+    for row in results:
+        summary = row[-1]
+        if not isinstance(summary, dict):
+            continue
+        for name in row[:-1]:
+            if isinstance(name, str) and name in takes:
+                for key in ('reporting', 'decision_metrics'):
+                    if key in summary:
+                        takes[name][key] = summary[key]
+                written.add(name)
+    if written != takes.keys():
+        raise ValueError('Reporting summaries do not match serialized takes')
+    return len(written)

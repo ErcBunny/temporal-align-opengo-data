@@ -143,6 +143,9 @@ NCC_DELTA = {
     'maxlag_s': ('NCC_MAXLAG_S', float),
     'max_gap_s': ('NCC_MAX_GAP_S', float),
 }
+REPORTING = {
+    'edge_guard_s': ('REPORT_EDGE_S', float),
+}
 BREAKPOINTS = {
     'max_shift_s': ('CP_MAX_SHIFT_S', float),
     'edge_s': ('EDGE_S', float),
@@ -235,6 +238,9 @@ def load(path, settings_spec, run_spec):
     values = read_sections(cfg, types)
     settings = {const: values[section][key] for section, keys in settings_spec.items()
                 for key, (const, _) in keys.items()}
+    edge = settings.get('REPORT_EDGE_S', 0.)
+    if not np.isfinite(edge) or edge < 0:
+        raise SystemExit('config: reporting.edge_guard_s must be finite and nonnegative')
     if 'NCC_WIN_S' in settings and settings['NCC_STEP_S'] > settings['NCC_WIN_S']:
         raise SystemExit('config: ncc_delta.step_s must not exceed ncc_delta.win_s')
     if 'NCC_WIN_S' in settings and settings['NCC_MAXLAG_S'] >= settings['NCC_WIN_S']:

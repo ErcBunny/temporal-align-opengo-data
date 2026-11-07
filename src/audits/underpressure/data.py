@@ -108,7 +108,7 @@ def read_insole(path):
         force[row_of] = df[f'{side} total force[N]'].to_numpy(np.float64)
         acc, acc_ok = column([f'{side} acceleration {c}[g]' for c in 'XYZ'])
         gyr, gyr_ok = column([f'{side} angular {c}[dps]' for c in 'XYZ'])
-        out[side] = dict(acc=acc, gyr=gyr, imu_data=acc_ok & gyr_ok,
+        out[side] = dict(acc=acc, gyr=gyr, imu_data=acc_ok & gyr_ok, acc_data=acc_ok, gyr_data=gyr_ok,
                          force=fill_missing(force), filled=~np.isfinite(force))
     return out
 

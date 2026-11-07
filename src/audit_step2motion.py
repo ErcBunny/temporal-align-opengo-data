@@ -4,7 +4,6 @@ Usage: python src/audit_step2motion.py cfg/audit_step2motion.yaml
 Implementation: audits.step2motion (settings, data, signals, fit, pages, report).
 """
 
-import shutil
 from concurrent.futures import ProcessPoolExecutor
 
 from audit_core import runner
@@ -34,7 +33,7 @@ def main():
         alignment = run['output']['alignment_dir'] / ALIGNMENT_FILE
         write_alignment(alignment, results, config)
         write_index(out_dir, results, alignment)
-        shutil.copyfile(config, out_dir / 'config.yaml')
+        runner.copy_config(config, out_dir / 'config.yaml')
     runner.finish(out_dir, run['run']['serve'], f'{results[0][1]}.html' if len(results) == 1 else '')
 
 

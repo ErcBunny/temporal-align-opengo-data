@@ -6,7 +6,7 @@ pelvis)."""
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from audit_core import deleva, inertial, sigproc
+from audit_core import reporting, deleva, inertial, sigproc
 
 from . import settings as S
 from .settings import DELEVA_MARKERS, FEET, INSOLE_FPS, OMC_FPS, PELVIS_MARKERS, SIDE, XSENS_FPS, XSENS_SEGMENTS
@@ -203,6 +203,7 @@ def xsens_signals(mv, markers, auth):
         k = mv['sensors'].index(sensor)
         q = mv['q'][:, k].copy()
         lost = np.linalg.norm(q, axis=1) < 0.5
+        observed = ~lost & np.isfinite(q).all(axis=1)
         out['lost'][label] = float(lost.mean())
         if lost.mean() > 0.5 or not all(nm in markers for nm in names):
             continue
@@ -216,7 +217,7 @@ def xsens_signals(mv, markers, auth):
             fps=XSENS_FPS, delta=auth['motion_s'], released=np.arange(n) / XSENS_FPS - auth['motion_s'],
             angvel=np.where(data, np.linalg.norm(w, axis=1), np.nan),
             angvel_m=np.where(data, np.linalg.norm(sigproc.matched(w, XSENS_FPS, 1), axis=1), np.nan), data=data,
-            omc=sigproc.omc_angular_speed(rigid_rotation(pts), OMC_FPS), omc_valid=valid)
+            omc=sigproc.omc_angular_speed(rigid_rotation(pts), OMC_FPS), omc_valid=valid, observed=observed)
     return out
 
 
@@ -255,7 +256,21 @@ def extract(files, prior=None):
         belt, belt_ok = belt_force(qtm['belts'][side], n)
         sig['feet'][foot] = dict(
             fps=INSOLE_FPS, delta=auth['force_s'], released=np.arange(len(s['data'])) / INSOLE_FPS - auth['force_s'],
-            data=s['data'], held=s['held'], ch=imu_channels(s['acc'] * S.G, np.deg2rad(s['gyr']), s['data']),
+            data=s['data'], held=s['held'],
+            observed=reporting.imu_observations(s['acc'], s['gyr'], s['held']), ch=imu_channels(s['acc'] * S.G, np.deg2rad(s['gyr']), s['data']),
             force=np.where(s['held'], s['force'], np.nan), belt=belt, belt_valid=belt_ok,
             omc=omc_foot(qtm['markers'], side, shoe_m, qtm['floor'], belt))
     return sig
+
+def on_qtm(t_q, times, y, segs):
+    """A series ``y`` whose samples belong at the QTM times ``times`` (s), interpolated onto the QTM frames ``t_q``
+    within each segment (frames [a, b) of y) only: NaN where no segment reaches or where the nearest sample is missing,
+    the later segment where two do. For low-passed series (and as recorded, for display only)."""
+    out = np.full(len(t_q), np.nan)
+    ok = np.isfinite(y)
+    for a, b in segs:
+        inside = (t_q >= times[a]) & (t_q <= times[b - 1])
+        v = np.interp(t_q[inside], times[a:b], sigproc.bridge_gaps(y[a:b]))
+        near = np.interp(t_q[inside], times[a:b], ok[a:b].astype(float)) > 1 - 1e-9
+        out[inside] = np.where(near, v, np.nan)
+    return out

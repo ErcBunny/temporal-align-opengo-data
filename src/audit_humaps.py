@@ -31,7 +31,6 @@ import os
 
 # The takes run in parallel processes; multithreaded BLAS inside each would oversubscribe the CPUs.
 os.environ.setdefault('OPENBLAS_NUM_THREADS', '1')
-import shutil
 from concurrent.futures import ProcessPoolExecutor
 
 from audit_core import runner
@@ -80,7 +79,7 @@ def main():
         alignment = run['output']['alignment_dir'] / ALIGNMENT_FILE
         write_alignment(alignment, results, config)
         write_index(out_dir, results, alignment)
-        shutil.copyfile(config, out_dir / 'config.yaml')
+        runner.copy_config(config, out_dir / 'config.yaml')
         print(f'alignment file: {alignment}')
     elif len(results) == 1:
         page = f'{results[0][1]}.html'

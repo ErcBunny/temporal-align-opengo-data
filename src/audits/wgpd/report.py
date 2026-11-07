@@ -3,7 +3,7 @@ the end."""
 
 import numpy as np
 
-from audit_core import alignfile, figures, fitting, indexnotes, indexpage
+from audit_core import reporting, alignfile, figures, fitting, indexnotes, indexpage
 
 from . import settings as S
 from .settings import FEET, FPS, NEWTON_DESCRIPTIONS, SIDE, WALKWAY_LABELS
@@ -91,8 +91,7 @@ def index_notes(n_takes, skipped, out_dir, alignment):
         indexnotes.breaks_section('insole'),
         indexnotes.offset_rate_section('Xsens', 'insole', rate_note='The released data have a site constant removed '
                                        '(Seattle 11, JHOC 13, Bayview 10 samples) and no rate.'),
-        indexnotes.ncc_section(f'over the take without {S.CP_MAX_SHIFT_S + S.EDGE_S:g} s at either end, the '
-                               'insole’s data frames and the Xsens’s error-free ones'),
+        indexnotes.ncc_section(indexnotes.reporting_window()),
         indexnotes.ncc_delta_section(S.NCC_MAX_GAP_S),
         indexnotes.margin_section(),
         indexnotes.rms_section(
@@ -138,8 +137,7 @@ def write_index(out_dir, results, skipped, alignment):
     def cells_of(name, info, summary):
         """The take's cells and a per-cell histogram mask. Quality flags are advisory, so no cell is hatched
         or left out of the histograms because of a flag."""
-        ncc = lambda a, b: ([f'{a:.3f}', f'{b:.3f}', f'{(b - a) / abs(a):.1%}'] if np.isfinite([a, b]).all()
-                            else ['', '', ''])
+        ncc = indexpage.ncc_cells
         cells = indexpage.index_cells(name, f'{info["site"]}, {info["group"]}', summary)
         cells = [c if isinstance(c, list) or c not in ('nan', 'nan%') else '' for c in cells]
         newton = cells[first[3]:]
@@ -149,8 +147,8 @@ def write_index(out_dir, results, skipped, alignment):
         if fit:
             (r0, r1) = fit['rms']
             offset = indexpage.offset_cell(fit['offset'], fit['rate'], fit['centre'], fit['midpoint'])
-            cells += (['0', [''], [offset], [f'{fit["rate"]:.0f}']] + ncc(*fit['ncc'])
-                      + [f'{fit["margin"]:.2f}', f'{r0:.3f}', f'{r1:.3f}', f'{1 - r1 / r0:.1%}'])
+            cells += (['0', [''], [offset], [f'{fit["rate"]:.0f}']] + ncc(*fit['ncc'], metric=fit.get('reporting', {}).get('pair'))
+                      + [f'{fit["margin"]:.2f}', *indexpage.rms_cells(r0, r1)])
         else:
             cells += [''] * len(columns[3][1])
         cells += newton + [all_flags(summary)]
@@ -335,6 +333,7 @@ def write_alignment(path, results, skipped, config):
                            | {key: ncc(v) for key, v in s['walkway'].items()}
                            | {'walkway_xsens': walkway_xsens(s['walkway_xsens']),
                               'shank_sync': {f: sync(s['shank_sync'][f]) for f in FEET}})
+    alignfile.add_reporting(takes, results)
     alignfile.write(path, config, sources(), coverage(), caveats(takes, skipped),
                     description='WearGait-PD time alignment of the Moticon insoles to the Xsens DorsalFoot IMUs (on '
                                 "the Xsens recording's clock), per take and foot: all it takes to build the aligned "
@@ -369,15 +368,12 @@ def print_summary(results, skipped):
         ncc = np.array([s[f]['ncc'] for s in used])
         print(f'{figures.PAIR_LABELS[f]} ({len(used)} corrected): offset (longest segment) 5/50/95% {q(main)} ms, '
               f'|offset| > 50 ms in {int((np.abs(main) > 50).sum())}; rate (no breakpoint) 5/50/95% {q(one)} ppm; '
-              f'NCC median {np.median(ncc[:, 0]):.3f} -> {np.median(ncc[:, 1]):.3f}; breakpoints in '
+              f'{reporting.cohort_text(ncc)}; breakpoints in '
               f'{sum(bool(s[f]["breakpoints"]) for s in used)} takes')
     for label, get in [('Newton (L4/L5 IMU)', lambda s: s['Newton']['lowerback'])] + [
             (WALKWAY_LABELS[k], lambda s, k=k: s['walkway'][k]) for k in WALKWAY_LABELS]:
         v = np.array([get(s) for *_, s in results], float).reshape(-1, 2)
-        v = v[np.isfinite(v).all(axis=1)]
-        if len(v):
-            print(f'{label}: median NCC {np.median(v[:, 0]):.3f} -> {np.median(v[:, 1]):.3f}, lower after in '
-                  f'{int((v[:, 1] < v[:, 0]).sum())}/{len(v)}')
+        print(label + ': ' + reporting.cohort_text(v))
     fits = [s['walkway_xsens']['xsens'] for *_, s in results
             if s['status']['label'] == 'corrected' and s['walkway_xsens'] and s['walkway_xsens']['xsens']]
     if fits:

@@ -7,7 +7,8 @@ from audit_core import fitting, sigproc
 
 from . import settings as S
 from .settings import FEET
-from .signals import at_times, newton_nccs
+from .signals import at_times, newton_nccs, on_frames
+from .metrics import foot_report, newton_report
 
 
 def foot_pair(s, tx, fps):
@@ -18,9 +19,9 @@ def foot_pair(s, tx, fps):
     frame time (frame - f0) / fps, f0 the insole frame of the first (f0 <= 0). The official map is linear in
     the frame, so a shift or rate there is one of Xsens time, scaled by 1 + its rate (< 0.3%). Returns f0,
     the two series, the scored frames (per end, the inner of the insole's end less EDGE_S (its filter edge)
-    and the Xsens recording's end less EDGE_S + CP_MAX_SHIFT_S (its reported metric margin)), which frames are rows of the file (data; those beyond the file
+    and the Xsens recording's end less EDGE_S + CP_MAX_SHIFT_S (its legacy decision margin)), which frames are rows of the file (data; those beyond the file
     count, never being scored), and per channel in sigproc.FOOT_CHANNEL_NAMES the two sides unstacked (1-D).
-    The returned scored slice is for metrics; segmentation() constructs
+    The returned scored slice is for legacy decisions; segmentation() constructs
     the filter-edge-only estimation window and independent reference mask."""
     n_ins, dt = len(s['t']), s['t'][1] - s['t'][0]
     fx0, fx1 = (tx[0] - s['t'][0]) / dt, (tx[-1] - s['t'][0]) / dt          # the Xsens ends, in insole frames
@@ -155,17 +156,7 @@ def segmentation(s, tx, fps):
                gaps=[tuple(sorted((float(tau[a - 1]), float(tau[a])))) for a, _ in segs[1:]],
                check=fitting.residual_breakpoints(ins, ref_at, use, fps,
                                                   lambda v: xs(np.interp(v, np.arange(len(ins)) / fps, tau_u))))
-    return out
-
-
-def on_frames(tx, tau, y, segs):
-    """A sensor series ``y`` whose samples belong at the times ``tau`` (s), interpolated onto the Xsens
-    times ``tx`` within each segment only (frames [a, b) of y): NaN where no segment reaches, the later
-    segment where two do. For low-passed series only (the forces; unfiltered only for display)."""
-    out = np.full(len(tx), np.nan)
-    for a, b in segs:
-        inside = (tx >= tau[a]) & (tx <= tau[b - 1])
-        out[inside] = np.interp(tx[inside], tau[a:b], y[a:b])
+    foot_report(out, s, tx, fps, f0, ins, omc, ins_c, omc_c, tau_u, ref_at)
     return out
 
 
@@ -187,5 +178,7 @@ def correction(sig):
         supported = on_frames(tx, sg['tau'], valid.astype(float), sg['segs']) > 1 - 1e-9
         diagnostic.append(np.where(supported, raw[-1], np.nan))
     force_sum = forces[0] + forces[1]
-    return dict(force_sum_lp=force_sum, force_sum_raw=raw[0] + raw[1],
+    out = dict(force_sum_lp=force_sum, force_sum_raw=raw[0] + raw[1],
                 force_sum_diagnostic=diagnostic[0] + diagnostic[1], newton_ncc=newton_nccs(sig, force_sum))
+    newton_report(sig, out)
+    return out

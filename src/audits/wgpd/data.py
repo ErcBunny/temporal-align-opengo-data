@@ -238,6 +238,7 @@ def load_take(path):
                                   gaps=[(a + i, k) for i, k in sigproc.runs(~has[a:b])])
     u = num(['LowerBack_FreeAcc_U'])
     errors = 0
+    data['lowerback_observed'] = None if u is None else np.isfinite(u[:, 0])
     if u is not None:
         errors, bad = range_errors(u[:, 0], S.XSENS_MAX_ACC)
         u = np.where(bad, np.nan, u[:, 0])

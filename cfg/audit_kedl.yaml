@@ -77,9 +77,13 @@ ncc_delta:                   # the windowed NCC delta subplot
   maxlag_s: 1
   max_gap_s: 0.1              # internal gaps up to 100 ms interpolated for NCC delta only
 
+reporting:                  # empirical reporting support only; never a search-radius crop
+  edge_guard_s: 0.1        # each source recording, on its native clock
+
 breakpoints:                 # real-pair NCC proposals and common-sample SSE split checks, per pair
   max_shift_s: 0.5           # shift search range, +/- around each segment's center
-  # Estimation removes edge_s only; reported metrics retain max_shift_s + edge_s.
+  # Estimation removes edge_s only; legacy post-fit decisions retain their scoring windows.
+  # Reporting uses the independent reporting guards and common before/after samples.
   # Fine correction freezes support over its box; expanding it recomputes all cells.
   edge_s: 0.1                # exclude filter edges independently on each estimation time axis
   min_search_s: 2

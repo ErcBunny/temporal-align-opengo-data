@@ -59,11 +59,10 @@ Pairs
   differentiated the same way and low-passed at signals.ncc_lowpass_hz. The force is the insole's
   total force (N); the body weight is subjects.csv's (kg, weighed with the equipment).
 
-Every reported NCC (feet, Newton check) is taken over the whole time both systems cover, the sync window and the
-extrapolated parts alike, as officially aligned and corrected over the same rows / frames: the feet's
-up to breakpoints.edge_s (the filter edge) from the insole file's ends and edge_s + max_shift_s (the
-reported metric margin on Xsens) from the Xsens recording's, whichever is the
-inner at each end; the Newton check's up to edge_s from where both insoles reach.
+Reported foot and Newton NCC use identical valid samples at the official and corrected
+placements. Reporting.edge_guard_s protects the native recording ends; original missing
+observations are excluded without extending internal gaps; no search-radius margin is reserved. The sync window remains a plot
+annotation, not a reporting restriction.
 
 With methods.match_reference, the difference subplot and the NCCs take the insole acc vector low-passed
 as the Xsens position was (the xsens filtfilt twice, at the insole frame rate; the central differences'
@@ -75,10 +74,10 @@ Breakpoints and correction
 The shared ones (src/audit_core: the package docstring; settings in the config's breakpoints and correction
 sections), per foot, on the insole rows against Xsens at each row's officially mapped time (the rate a
 correction of the official map's). Estimation uses independent sensor/reference masks with filter edges
-only excluded. The rows scored for reported metrics: those whose mapped time lies breakpoints.max_shift_s +
-edge_s inside the Xsens recording, without edge_s at either end of the insole file, so the extrapolated parts
-count too. The rows the official parser filled count as data; the frames the repaired time axis puts back do
-not, here and in every fit and metric (NCC, RMS, NCC margin). The breakpoints the search finds are candidates:
+only excluded. Reporting separately requires actual observations and valid reference
+support at both placements, without a search-radius crop. Original official parser
+fills remain part of the estimation pipeline but are not promoted to report
+observations. The breakpoints found by the search are candidates:
 after the drift merge, the foot is aligned without and with the candidates left, and they are kept when they
 remove at least breakpoints.min_misfit_removed of the misfit 1 - NCC without them. The Newton check moves each
 foot's low-passed force by that foot's correction (nothing fitted).
@@ -124,7 +123,7 @@ NCC nominates whole and side lags on real pairs. Each cut freezes its whole/spli
 sensor samples, then compares split SSE with the best constant-lag SSE covering that
 entire set. Both sides need breakpoints.min_common_s of real pairs and common samples.
 Reference queries may cross the numeric sensor-side boundary. Fine correction freezes one real sample set per box, recomputing the whole box when
-widened and rejecting query intervals crossing reference gaps. Reported metrics and
+widened and rejecting query intervals crossing reference gaps. Legacy decision metrics and
 post-fit merge/misfit retain their definitions; see audit_core's method docstring.
 
 Adaptive rate refinement uses audit_core.fitting on the original frozen fine samples: sparse
@@ -141,5 +140,10 @@ permits internal short-gap interpolation only. Original sensor/reference masks s
 processing fills; larger gaps and missing ends remain unsupported. Low-pass filtering
 runs within supported spans. Undefined window values break the existing lines; gray
 bands mark the union of unavailable window-centre intervals. Force diagnostics start
-from raw sums. Fitting, reported metrics, validation and reconstruction are unchanged.
+from raw sums. This diagnostic does not alter fitting, public reporting, validation or reconstruction.
+
+Reporting: audit_core.reporting, contract version 1. Paired scores use identical
+samples, empirical reporting.edge_guard_s at recording ends, no extra internal-gap widening or search-radius crop.
+Each channel records support, retaining input-reader joint observation constraints. Original decision_metrics still govern
+post-fit decisions, flags and ownership; signal preprocessing is unchanged.
 """

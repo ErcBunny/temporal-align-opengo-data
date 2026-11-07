@@ -3,7 +3,7 @@ and checks."""
 
 import numpy as np
 
-from audit_core import fitting, sigproc
+from audit_core import fitting, sigproc, reporting
 
 from . import settings as S
 from .settings import FEET, FPS, SIDE, WALKWAY, WALKWAY_LABELS
@@ -193,6 +193,8 @@ def audit(data):
     res['force'] = dict(force, total=total, weight_known=bool(weight))
     res['checks'] = checks
     res['sync'] = {foot: shank_sync(data['feet'][foot], scored) for foot in FEET}
+    from .metrics import update_report
+    update_report(data, sig, res)
     return sig, res
 
 
@@ -202,8 +204,10 @@ def take_flags(data, res):
     flags = []
     for key, label in WALKWAY_LABELS.items():
         c = res['checks'][key]
-        if c and c['ncc'][0] >= S.QUALITY_WALKWAY_MIN_NCC and c['ncc'][1] < c['ncc'][0] - S.QUALITY_WALKWAY_DROP:
-            flags.append(f'{label} disagrees ({c["ncc"][0]:.2f} → {c["ncc"][1]:.2f})')
+        if c:
+            before, after = reporting.decision(c)
+            if before >= S.QUALITY_WALKWAY_MIN_NCC and after < before - S.QUALITY_WALKWAY_DROP:
+                flags.append(f'{label} disagrees ({before:.2f} → {after:.2f})')
     wx = res['checks'].get('walkway_xsens')
     if wx and wx['xsens']:
         flags.extend(f'walkway on Xsens: {f}' for f in wx['xsens']['flags'])

@@ -81,6 +81,7 @@ SETTINGS = {
     },
     'signals': configspec.SIGNALS,
     'ncc_delta': configspec.NCC_DELTA,
+    'reporting': configspec.REPORTING,
     'breakpoints': configspec.BREAKPOINTS,
     'correction': configspec.CORRECTION,
     'quality': {

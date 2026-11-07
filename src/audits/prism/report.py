@@ -3,7 +3,7 @@ end."""
 
 import numpy as np
 
-from audit_core import alignfile, figures, fitting, indexnotes, indexpage, sigproc
+from audit_core import reporting, alignfile, figures, fitting, indexnotes, indexpage, sigproc
 
 from . import settings as S
 from .settings import NEWTON_DESCRIPTIONS, missing_com_note
@@ -32,7 +32,7 @@ def index_notes(n_takes, out_dir, alignment):
             f'<b>{sites}</b>: Xsens acc vs OMC/SMPL acc at the same site, x / y / z.']),
         indexnotes.breaks_section(),
         indexnotes.offset_rate_section('OMC'),
-        indexnotes.ncc_section(f'over the take without {S.CP_MAX_SHIFT_S + S.EDGE_S:g} s at either end',
+        indexnotes.ncc_section(indexnotes.reporting_window(),
                                [f'The sensor side {sensor}; Xsens NCC is multichannel over x / y / z.']),
         indexnotes.ncc_delta_section(S.NCC_MAX_GAP_S),
         indexnotes.margin_section(),
@@ -137,6 +137,7 @@ def write_alignment(path, results, config):
                                        flags=alignfile.pair_flags(summary[p])) for p in fitting.pairs()},
                         newton_ncc={ref: alignfile.ncc(summary['Newton'][ref]) for ref in S.NEWTON_REFS})
              for _, name, trial, summary in sorted(results, key=lambda r: r[1])}
+    alignfile.add_reporting(takes, results)
     alignfile.write(path, config, sources(), coverage(), caveats(takes),
                     description='PRISM time alignment of the insoles and Xsens sensors to the OMC reference, per take: '
                                 'all it takes to build the aligned data (see model).',
@@ -163,9 +164,7 @@ def print_summary(results):
     print(f'Frame rate of the OMC derivatives (from imu_gt position / velocity): [{min(fps):.4f}, {max(fps):.4f}] fps')
     for ref in S.NEWTON_REFS:
         ncc = np.array([r[3]['Newton'][ref] for r in results])
-        print(f'Newton ({figures.NEWTON_LABELS[ref]}): median NCC {np.median(ncc[:, 0]):.3f} -> '
-              f'{np.median(ncc[:, 1]):.3f}, '
-              f'lower after correction in {int((ncc[:, 1] < ncc[:, 0]).sum())}/{len(ncc)} takes')
+        print(f'Newton ({figures.NEWTON_LABELS[ref]}): ' + reporting.cohort_text(ncc))
     parts = []
     for name in fitting.pairs():
         one = [r[3][name] for r in results if len(r[3][name]['rates']) == 1 and np.isfinite(r[3][name]['rates'][0])]

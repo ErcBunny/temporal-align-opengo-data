@@ -3,7 +3,7 @@ end."""
 
 import numpy as np
 
-from audit_core import alignfile, figures, fitting, indexnotes, indexpage
+from audit_core import reporting, alignfile, figures, fitting, indexnotes, indexpage
 
 from . import settings as S
 from .settings import FEET, FOOT_COLUMNS, NEWTON_DESCRIPTIONS, NEWTON_LABELS
@@ -58,7 +58,7 @@ def index_notes(n_takes, out_dir, alignment):
         indexnotes.breaks_section(),
         indexnotes.offset_rate_section('OMC', steps=(figures.coarse_steps_text(sites='IMU sites'),
                                                      figures.fine_steps_text('IMU sites'))),
-        indexnotes.ncc_section(f'over the take without {S.CP_MAX_SHIFT_S + S.EDGE_S:g} s at either end',
+        indexnotes.ncc_section(indexnotes.reporting_window(),
                                [f'The sensor side {sensor}.']),
         indexnotes.ncc_delta_section(S.NCC_MAX_GAP_S),
         indexnotes.margin_section(),
@@ -290,6 +290,7 @@ def write_alignment(path, results, config):
                                   for p in fitting.pairs() if p not in withheld},
                            newton_ncc=None if 'Newton' in withheld else
                            {ref: alignfile.ncc(summary['Newton'][ref]) for ref in S.NEWTON_REFS})
+    alignfile.add_reporting(takes, results)
     alignfile.write(path, config, sources(), coverage(), caveats(takes),
                     description='HUMAPS-4D time alignment of the Moticon insoles and Delsys IMU sites to the Qualisys '
                                 'motion capture, per take: all it takes to build the aligned data (see model).',
@@ -332,8 +333,7 @@ def print_summary(results):
               '(left out with their margin where a pair or Newton reference uses the joint)')
     for ref in S.NEWTON_REFS if kept('Newton') else ():
         ncc = np.array([r[2]['Newton'][ref] for r in kept('Newton')])
-        print(f'Newton ({NEWTON_LABELS[ref]}): median NCC {np.median(ncc[:, 0]):.3f} -> {np.median(ncc[:, 1]):.3f}, '
-              f'lower after correction in {int((ncc[:, 1] < ncc[:, 0]).sum())}/{len(ncc)} takes')
+        print(f'Newton ({NEWTON_LABELS[ref]}): ' + reporting.cohort_text(ncc))
     parts = []
     for name in fitting.pairs():
         one = [r[2][name] for r in kept(name) if len(r[2][name]['rates']) == 1 and np.isfinite(r[2][name]['rates'][0])]

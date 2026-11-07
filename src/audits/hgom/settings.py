@@ -35,6 +35,7 @@ def apply_settings(settings):
 # (constant, type).
 SETTINGS = {
     'constants': configspec.CONSTANTS,
+    'reporting': configspec.REPORTING,
     'smoothing': {
         'lowpass_hz': ('OMC_LP_HZ', float),
         'lowpass_order': ('OMC_LP_ORDER', int),

@@ -2,7 +2,7 @@
 src/tests/test_reconstruct.py (each test also runs under pytest). It needs the audits' outputs (audit_ws/) and the
 datasets (data/public/); a dataset that is missing is skipped. Checks that the standalone script reads the original
 files onto the same frames as the audits' own readers, puts them at the times the alignment files report and agrees
-with an independent rebuild (the ImbalanSense corpus); and that it rebuilds a take of every dataset."""
+with an independent rebuild (the ImbalanSense corpus); and that it rebuilds a take of every dataset. AUDIT_RECONSTRUCT_RELEASE_ROOT selects a separate release batch."""
 
 import importlib.util
 import json
@@ -36,7 +36,8 @@ MISSING_DATASETS = set()
 
 def available(ds, required=True):
     """Dataset inputs; missing required inputs skip the test, optional ones return None."""
-    path, data = ROOT / 'audit_ws' / ds / f'{ds}_alignment.json', ROOT / DATA[ds]
+    release_root = Path(os.environ.get('AUDIT_RECONSTRUCT_RELEASE_ROOT', ROOT / 'audit_ws'))
+    path, data = release_root / ds / f'{ds}_alignment.json', ROOT / DATA[ds]
     if not path.exists() or not data.exists():
         MISSING_DATASETS.add(ds)
         if required:

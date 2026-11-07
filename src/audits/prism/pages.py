@@ -3,7 +3,7 @@ worker process."""
 
 import numpy as np
 
-from audit_core import figures, fitting, pageshell, sigproc, takefigure
+from audit_core import reporting, figures, fitting, pageshell, sigproc, takefigure
 
 from . import settings as S
 from .settings import apply_settings
@@ -135,11 +135,14 @@ def build_panels(data):
         for name in fitting.pairs() for j, (a, b) in enumerate(res[name]['segs'])], S.SEARCH_ROW_HEIGHT)
     takefigure.breakpoint_marks(panels, {name: takefigure.marks_of(res[name]) for name in fitting.pairs()})
     keys = ('segs', 'cut_times', 'breakpoints', 'offsets', 'centres', 'rates', 'rate_widths', 'rate_spans',
-            'offset_spans', 'ellipses', 'fit_status', 'fine_samples', 'rate_search', 'ncc', 'rms', 'margin', 'active', 'ncc_channels')
+            'offset_spans', 'ellipses', 'fit_status', 'fine_samples', 'rate_search', 'ncc', 'rms', 'margin', 'active', 'ncc_channels', 'reporting', 'decision_metrics')
     summary = ({name: {key: res[name][key] for key in keys if key in res[name]} | {'fps': fps}
                 for name in fitting.pairs()}
                | {'Newton': res['Newton']['ncc'], 'fps_check': res['fps_check'], 'fps': fps,
                   'n_frames': len(t)})
+    summary['reporting'] = reporting.collect(res)
+    summary['decision_metrics'] = reporting.collect_decisions(res)
+    panels.reporting = summary['reporting']
     return panels, summary
 
 

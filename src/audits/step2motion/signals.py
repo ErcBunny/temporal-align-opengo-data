@@ -3,22 +3,29 @@
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from audit_core import inertial, sigproc
+from audit_core import inertial, sigproc, reporting
 from . import settings as S
 
 
-def finite_filter(x, fps):
-    """NCC low-pass within finite runs only; short runs and their filter edges stay missing."""
+def finite_filter(x, fps, *, return_values=False):
+    """Keep legacy filtered values and optionally expose the pre-edge-mask values.
+
+    Both outputs use identical runs, input lengths and filter calls. Short runs
+    remain missing in both; the extra output does not change estimation.
+    """
     out = np.full_like(x, np.nan, dtype=float)
+    values = np.full_like(out, np.nan) if return_values else None
     edge = int(np.ceil(S.EDGE_S * fps))
     for a, count in sigproc.runs(np.isfinite(x)):
         if count <= max(3 * (S.NCC_LP_ORDER + 1), 2 * edge):
             continue
         out[a:a + count] = sigproc.lowpass(x[a:a + count], fps)
+        if return_values:
+            values[a:a + count] = out[a:a + count]
         out[a:a + edge] = np.nan
         if edge:
             out[a + count - edge:a + count] = np.nan
-    return out
+    return (out, values) if return_values else out
 
 
 def extract_signals(data):
@@ -50,6 +57,8 @@ def extract_signals(data):
         smooth = lambda x, diffs=2: sigproc.matched(x, fps, diffs, reference_fps=rfps)
         aligned = dict(acc=inertial.insole_acc_magnitude(filled_acc, filled_gyr, fps, smooth),
                        angvel=np.linalg.norm(smooth(filled_gyr, 1), axis=1))
+        report_aligned = {c: value.copy() for c, value in aligned.items()}
+        report_observed = reporting.imu_observations(acc, gyr)
         display = {}
         valid = np.isfinite(acc).all(axis=1) & np.isfinite(gyr).all(axis=1)
         for c, x in (('acc', acc), ('angvel', gyr)):
@@ -62,9 +71,13 @@ def extract_signals(data):
         shown, fitted, reference = sigproc.foot_channels(display, aligned, ref)
         sig[foot] = dict(display=display, aligned=aligned, reference=ref,
                          native_reference=native, native_reference_released=released,
+                         report_aligned=report_aligned, report_observed=report_observed,
                          shown=shown, fitted=fitted, fit_ref=reference, valid=valid,
-                         ref_valid=np.isfinite(reference).all(axis=1), force=ins['force'])
+                         ref_valid=np.isfinite(reference).all(axis=1), force=ins['force'],
+                         report_reference_support=sigproc.valid_on_grid(
+                             reporting.guarded(np.ones(len(rt), bool), rfps), rt, query))
     hips = data['poses']['Hips'][0]
     sig['newton_reference'] = S.G + sigproc.omc_derivative(hips, rfps)[:, 1]
-    sig['newton_reference_lp'] = finite_filter(sig['newton_reference'], rfps)
+    sig['newton_reference_lp'], sig['newton_reference_lp_report'] = finite_filter(
+        sig['newton_reference'], rfps, return_values=True)
     return sig
