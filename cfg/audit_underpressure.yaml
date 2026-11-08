@@ -114,7 +114,7 @@ quality:                     # flags per pair (alignment file): look before usin
   shift_edge_s: 0.1          # an offset within this of breakpoints.max_shift_s (the search may have been cut off)
 
 display:
-  curves: released           # take pages: the insole curves shown first (the toolbar's "curves used for alignment"
+  curves: aligned            # take pages: the insole curves shown first (the toolbar's "curves used for alignment"
                              # toggles them): released, as read (signals.imu_lowpass_hz for display), or aligned,
                              # as the breakpoint search, correction, NCC and residual use them
                              # (methods.match_reference's low-pass)

@@ -155,7 +155,7 @@ quality:                     # flags per pair (alignment file): look before usin
   shift_edge_s: 0.1          # an offset within this of breakpoints.max_shift_s (the search may have been cut off)
 
 display:
-  curves: released           # the curves shown first (the toolbar's toggle): released (as recorded) or aligned (as
+  curves: aligned            # the curves shown first (the toolbar's toggle): released (as recorded) or aligned (as
                              # the alignment uses them: the smoothing section; the Newton check newton.lowpass_hz)
   search_ncc_range: 0.02           # correction-search heatmap: color = each layer’s NCC minus that layer’s maximum, clipped at minus this
   search_contours: [0.0001, 0.0005]  # and contours at the top layer's maximum minus these (besides

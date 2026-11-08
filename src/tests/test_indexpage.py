@@ -106,10 +106,63 @@ def test_constant_shift_index():
         assert '<fieldset' not in (out / 'index.html').read_text()
 
 
+def test_rms_reduction_values_and_undefined_baselines():
+    """A zero baseline permits an absolute change; missing pairs permit neither view."""
+    cases = [(10., 6., 4., .4), (2., .4, 1.6, .8), (1., 2., -1., -1.),
+             (0., 1., -1., np.nan), (0., 0., 0., np.nan),
+             (None, 1., np.nan, np.nan), (2., None, np.nan, np.nan),
+             (np.inf, 1., np.nan, np.nan), (1., np.nan, np.nan, np.nan)]
+    for before, after, delta, relative in cases:
+        cells = indexpage.rms_cells(before, after)
+        change = cells[2]
+        np.testing.assert_allclose(change.delta.raw, delta, equal_nan=True)
+        np.testing.assert_allclose(change.relative.raw, relative, equal_nan=True)
+        assert str(change) == str(change.relative)
+        assert indexpage.cell_view(change, 'delta') is change.delta
+        assert indexpage.cell_view(change, 'relative') is change.relative
+    assert str(indexpage.rms_cells(10., 6.)[2]) == '40.0%'
+    assert str(indexpage.rms_cells(0., 1.)[2]) == '—'
+
+
+def test_rms_reduction_views_and_independent_controls():
+    """Opposite rankings, full precision, missing support and multiple segments survive both views."""
+    with tempfile.TemporaryDirectory() as folder:
+        out = Path(folder)
+        offset = indexpage.offset_cell(1., 100., 0., 20.)
+        rows = [([['A', '↳ segment 2'], [offset, offset], indexpage.GainCell(.1, .2),
+                  *indexpage.rms_cells(10., 6.)], None),
+                ([['B'], [offset], indexpage.GainCell(.8, .9),
+                  *indexpage.rms_cells(2., .4123456789)], None),
+                ([['Zero'], [offset], indexpage.GainCell(0., .4),
+                  *indexpage.rms_cells(0., 1.)], None),
+                ([['Excluded'], [offset], indexpage.GainCell(.1, .9),
+                  *indexpage.rms_cells(100., 1.)], [False, False, False, True, True, True])]
+        indexpage.write_index(out, 'RMS views', '', [('', ['Take', 'Offset', 'NCC Δ']),
+                              ('RMS', indexpage.RMS_COLUMNS)], rows)
+        page = (out / 'index.html').read_text()
+        assert 'name="ncc-gain" value="delta" checked' in page
+        assert 'name="rms-drop" value="relative" checked' in page
+        assert 'name="offset-anchor" value="midpoint" checked' in page
+        assert 'data-rms-view="delta" hidden' in page
+        assert 'data-rms-view="relative" hidden' not in page
+        assert 'data-rms-delta-label="RMS ↓" data-rms-relative-label="RMS ↓ (%)"' in page
+        assert '>RMS ↓ (%)</th>' in page
+        assert 'data-rms-key-delta="-1.0" data-rms-key-relative=""' in page
+        assert repr(2. - .4123456789) in page
+        assert 'rowspan=2 data-key="0.4" data-rms-key-delta="4.0"' in page
+        delta = re.search(r'<span data-rms-view="delta"[^>]*>(.*?)</span>', page).group(0)
+        relative = re.search(r'<span data-rms-view="relative"[^>]*>(.*?)</span>', page).group(0)
+        assert 'n 3,' in delta  # zero baseline has a defined absolute reduction
+        assert 'n 2,' in relative
+        assert 'max 4.00' in delta  # the hatched outlier is excluded
+        assert 'max 79.38' in relative  # histogram percentages use percent units
+
+
 if __name__ == '__main__':
     tests = (test_reanchoring_preserves_correction, test_inactive_anchor, test_midpoint_excludes_fitting_padding,
              test_explicit_midpoints_without_frame_grid, test_mismatched_segment_arrays_rejected,
-             test_index_views, test_constant_shift_index)
+             test_index_views, test_constant_shift_index, test_rms_reduction_values_and_undefined_baselines,
+             test_rms_reduction_views_and_independent_controls)
     for test in tests:
         test()
         print(f'{test.__name__}: passed')

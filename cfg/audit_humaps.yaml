@@ -147,7 +147,7 @@ quality:                     # flags per pair (index, pages, alignment file): lo
                              # skeleton's foot is solved in another pose for much of the take
 
 display:
-  curves: released           # take pages: the sensor curves shown first (the toolbar's "curves used for alignment"
+  curves: aligned            # take pages: the sensor curves shown first (the toolbar's "curves used for alignment"
                              # toggles them): released, as released (signals.imu_lowpass_hz for display), or
                              # aligned, as the breakpoint search, correction, NCC and residual use them
                              # (methods.match_omc's smoothing)

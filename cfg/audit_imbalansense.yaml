@@ -117,7 +117,7 @@ imbalansense:  # bounded adaptive correction (audit_core.lr_refine); shared with
   rescue_vote_tolerance_ms: 30  # maximum supporting-window best residual
 
 display:                     # audit_core's pages (as the audits')
-  curves: released
+  curves: aligned
 
 figure:
   min_width_px: 982

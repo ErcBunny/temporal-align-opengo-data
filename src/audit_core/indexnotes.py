@@ -236,4 +236,9 @@ def margin_section():
 def rms_section(detail):
     """RMS before / after / drop; ``detail``: what is RMSed, over which frames."""
     return section('RMS before / after / ↓',
-                   m('RMS ↓ = 1 − RMS<sub>after</sub> / RMS<sub>before</sub>') + ' in %', [detail])
+                   m('RMS ↓ = 1 − RMS<sub>after</sub> / RMS<sub>before</sub>') +
+                   ' in %; toggle absolute reduction', [detail,
+        'Absolute reduction = RMS before − RMS after, in the same units as the residual RMS. '
+        'Relative reduction = 1 − RMS after / RMS before; undefined for a zero baseline. '
+        'Percentage is the default. The RMS toggle changes sorting and histograms independently '
+        'of the NCC gain and offset anchor controls. Negative reduction means the residual increased.'])

@@ -166,7 +166,7 @@ quality:                     # advisory flags (index, pages, alignment file); th
   walkway_min_ncc: 0.5       # ... from at least this: the walkway disagrees with the correction
 
 display:
-  curves: released           # take pages: the IMU curves shown first (the toolbar's "curves used for alignment"
+  curves: aligned            # take pages: the IMU curves shown first (the toolbar's "curves used for alignment"
                              # toggles them): released, as released (signals.imu_lowpass_hz for display), or
                              # aligned, both sides low-passed as the breakpoint search, correction, NCC and
                              # residual use them (methods.fit_lowpass_hz)

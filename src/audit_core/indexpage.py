@@ -35,9 +35,7 @@ class NumericCell(str):
 
 
 def rms_cells(before, after):
-    drop = (1 - after / before if before is not None and after is not None
-            and np.isfinite([before, after]).all() and before != 0 else float('nan'))
-    cells = [NumericCell(before), NumericCell(after), NumericCell(drop, '.1%')]
+    cells = [NumericCell(before), NumericCell(after), RMSDropCell(before, after)]
     paired = before is not None and after is not None and np.isfinite([before, after]).all()
     for cell in cells[:2]:
         cell.hist_valid = paired
@@ -58,6 +56,34 @@ class GainCell(str):
         cell.relative = relative_cell
         cell.tip = tip
         return cell
+
+
+class RMSDropCell(str):
+    """Absolute/percentage residual reduction; the default remains percentage."""
+
+    def __new__(cls, before, after):
+        valid = before is not None and after is not None and np.isfinite([before, after]).all()
+        delta = before - after if valid else float('nan')
+        relative = 1 - after / before if valid and before != 0 else float('nan')
+        cell = super().__new__(cls, NumericCell(relative, '.1%'))
+        cell.delta = NumericCell(delta)
+        cell.relative = NumericCell(relative, '.1%')
+        cell.tip = ''
+        return cell
+
+
+def change_cell_html(cell):
+    """Sort keys and both labels for an independently switchable metric change."""
+    kind = 'rms' if isinstance(cell, RMSDropCell) else 'gain'
+    default = cell.relative if kind == 'rms' else cell.delta
+    key = lambda value: repr(value.raw) if np.isfinite(value.raw) else ''
+    attrs = (f' data-key="{key(default)}" data-{kind}-key-delta="{key(cell.delta)}" '
+             f'data-{kind}-key-relative="{key(cell.relative)}"')
+    if cell.tip:
+        attrs += f' data-tip="{html.escape(cell.tip, quote=True)}"'
+    markup = (f'<span data-{kind}-delta="{html.escape(str(cell.delta), quote=True)}" '
+              f'data-{kind}-relative="{html.escape(str(cell.relative), quote=True)}">{cell}</span>')
+    return attrs, markup
 
 
 def ncc_cells(before, after, metric=None):
@@ -113,7 +139,7 @@ def offset_cells(s, inactive=''):
 
 def cell_view(cell, anchor):
     """A cell's active view; numeric cells retain their raw value."""
-    if isinstance(cell, GainCell):
+    if isinstance(cell, (GainCell, RMSDropCell)):
         return cell.relative if anchor == 'relative' else cell.delta
     return cell.fit if isinstance(cell, OffsetCell) and anchor == 'fit' else cell
 
@@ -280,33 +306,42 @@ def index_cells(name, trial, summary):
 
 
 INDEX_GAIN_JS = '''
-document.querySelectorAll('input[name="ncc-gain"]').forEach(function(input) {
+[['ncc-gain', 'gain'], ['rms-drop', 'rms']].forEach(function(control) {
+var prefix = 'data-' + control[1] + '-';
+document.querySelectorAll('input[name="' + control[0] + '"]').forEach(function(input) {
   input.addEventListener('change', function() {
     if (!input.checked) return;
     var relative = input.value === 'relative';
-    document.querySelectorAll('[data-gain-relative]').forEach(function(cell) {
-      cell.innerHTML = relative ? cell.dataset.gainRelative : cell.dataset.gainDelta;
+    document.querySelectorAll('[' + prefix + 'relative]').forEach(function(cell) {
+      cell.innerHTML = cell.dataset[control[1] + (relative ? 'Relative' : 'Delta')];
     });
-    document.querySelectorAll('td[data-gain-key-relative]').forEach(function(cell) {
-      cell.dataset.key = relative ? cell.dataset.gainKeyRelative : cell.dataset.gainKeyDelta;
+    document.querySelectorAll('td[' + prefix + 'key-relative]').forEach(function(cell) {
+      cell.dataset.key = cell.dataset[control[1] + (relative ? 'KeyRelative' : 'KeyDelta')];
     });
-    document.querySelectorAll('[data-gain-view]').forEach(function(view) {
-      view.hidden = view.dataset.gainView !== input.value;
+    document.querySelectorAll('[' + prefix + 'view]').forEach(function(view) {
+      view.hidden = view.dataset[control[1] + 'View'] !== input.value;
       if (!view.hidden) view.closest('th').dataset.tip = view.dataset.tip || '';
     });
-    document.querySelectorAll('th[data-gain-header]').forEach(function(header) {
-      header.textContent = relative ? header.dataset.gainRelativeLabel : header.dataset.gainDeltaLabel;
+    document.querySelectorAll('th[' + prefix + 'header]').forEach(function(header) {
+      header.textContent = header.dataset[control[1] + (relative ? 'RelativeLabel' : 'DeltaLabel')];
     });
     var sorted = document.querySelector('th[data-dir]');
     if (sorted) sortIndex(sorted, sorted.dataset.dir === 'asc' ? 1 : -1);
     document.getElementById('tip').style.display = 'none';
   });
 });
+});
 '''
 INDEX_GAIN_CONTROL = (
     '<fieldset class="offset-anchor"><legend>NCC gain</legend>'
     '<label><input type="radio" name="ncc-gain" value="delta" checked> ΔNCC</label>'
     '<label><input type="radio" name="ncc-gain" value="relative"> Relative gain (%)</label>'
+    '</fieldset>')
+
+INDEX_RMS_CONTROL = (
+    '<fieldset class="offset-anchor"><legend>RMS reduction</legend>'
+    '<label><input type="radio" name="rms-drop" value="delta"> Absolute reduction</label>'
+    '<label><input type="radio" name="rms-drop" value="relative" checked> Relative reduction (%)</label>'
     '</fieldset>')
 
 
@@ -330,14 +365,16 @@ INDEX_CSS = (
     # The table scrolls inside its own box (both ways), so the notes above stay in place; the header rows
     # and the take column stay in view.
     '.tablebox{overflow:auto;max-height:calc(100vh - 24px);border:1px solid #DDE3EE}'
-    'table{border-collapse:separate;border-spacing:0}'
+    'table{border-collapse:separate;border-spacing:0;font-size:12px}'
     # separate borders (sticky cells keep theirs): a light grid, a dark line under the header and before
     # each column group (.gs = the group's first column)
     'td,th{padding:2px 10px;text-align:left;white-space:nowrap;background:white;'
     'border-right:1px solid #D5DCE8;border-bottom:1px solid #E3E8F0}'
-    'th{background:#E5ECF6;position:sticky;z-index:1;border-bottom-color:#B8C4D8}'
-    'th.grp{top:0;height:17px}th[data-col]{cursor:pointer;top:22px;height:17px}'
-    'th.hist{top:44px;height:30px;padding:1px 6px;border-bottom:2px solid #7F8FAD;font-weight:normal;'
+    # Stick the header as one block: fixed per-row offsets leave gaps at fractional zoom levels.
+    'thead{position:sticky;top:0;z-index:3;background:#E5ECF6}'
+    'th{background:#E5ECF6;border-bottom-color:#B8C4D8}'
+    'th.grp{height:17px}th[data-col]{position:relative;cursor:pointer;height:17px}'
+    'th.hist{height:30px;padding:1px 6px;border-bottom:2px solid #7F8FAD;font-weight:normal;'
     'font-size:11px;color:#4A5875;vertical-align:bottom}th.hist svg{display:block}'
     '#tip{position:fixed;z-index:20;display:none;pointer-events:none;background:#1F2A44;color:white;'
     'font-size:11px;padding:3px 7px;border-radius:3px;max-width:420px;line-height:1.35}'
@@ -347,7 +384,9 @@ INDEX_CSS = (
     'tbody tr:not(:last-child) td:not([rowspan]){border-bottom-color:#EEF1F6}.seg{color:' + GRAY + ';font-size:12px}'
     # the take column (.pin: a row of a merged take cell starts with another column's cell)
     'td.pin,th:first-child{position:sticky;left:0;z-index:2}th:first-child{z-index:3}'
-    'th[data-dir=asc]:after{content:" \\25B2"}th[data-dir=desc]:after{content:" \\25BC"}')
+    # Put sort arrows in the existing right padding without changing line height or column width.
+    'th[data-col]::after{position:absolute;right:2px;top:50%;transform:translateY(-50%);font-size:8px;line-height:1}'
+    'th[data-dir=asc]::after{content:"\\25B2"}th[data-dir=desc]::after{content:"\\25BC"}')
 
 
 def foot_channels_html(ref):
@@ -453,6 +492,7 @@ def write_index(out_dir, title, notes, columns, table):
     hists = ''
     has_offsets = False
     has_gains = False
+    has_rms = False
     for i in range(len(names)):
         # a take's segments count as a list of values, the take column by its first line; hatched cells not
         entries = [cells[i] for cells, na in table if not na[i]]
@@ -460,28 +500,35 @@ def write_index(out_dir, title, notes, columns, table):
                        for x in (cells[i] if isinstance(cells[i], list) else [cells[i]]))
         gained = any(isinstance(x, GainCell) for cells, _ in table
                      for x in (cells[i] if isinstance(cells[i], list) else [cells[i]]))
+        dropped = any(isinstance(x, RMSDropCell) for cells, _ in table
+                      for x in (cells[i] if isinstance(cells[i], list) else [cells[i]]))
+        changed = gained or dropped
+        kind = 'rms' if dropped else 'gain'
+        default = 'relative' if dropped else 'delta' if gained else 'midpoint'
         has_offsets |= anchored
         has_gains |= gained
-        if gained:
-            relative_label = names[i].replace('Δ', '↑ (%)')
-            label_attrs = (f' data-gain-header data-gain-delta-label="{html.escape(names[i], quote=True)}"'
-                           f' data-gain-relative-label="{html.escape(relative_label, quote=True)}"')
+        has_rms |= dropped
+        if changed:
+            relative_label = names[i] + ' (%)' if dropped else names[i].replace('Δ', '↑ (%)')
+            label_attrs = (f' data-{kind}-header data-{kind}-delta-label="{html.escape(names[i], quote=True)}"'
+                           f' data-{kind}-relative-label="{html.escape(relative_label, quote=True)}"')
         else:
             label_attrs = ''
-        headers.append(f'<th data-col="{i}"{label_attrs}{" class=gs" if i in starts else ""}>{names[i]}</th>')
+        label = relative_label if dropped else names[i]
+        headers.append(f'<th data-col="{i}"{label_attrs}{" class=gs" if i in starts else ""}>{label}</th>')
         views = ''
         summary_tip = ''
-        for anchor in (('delta', 'relative') if gained else ('midpoint', 'fit') if anchored else ('midpoint',)):
+        for anchor in (('delta', 'relative') if changed else ('midpoint', 'fit') if anchored else ('midpoint',)):
             column = [(cell_view(c[0], anchor) if i == 0 else ', '.join(str(cell_view(x, anchor)) for x in c if x))
                       if isinstance(c, list) else cell_view(c, anchor) for c in entries]
-            if gained and anchor == 'relative':
+            if changed and anchor == 'relative':
                 column = [NumericCell(c.raw * 100) if isinstance(c, NumericCell) else c for c in column]
             svg, tip = column_histogram(column)
-            if anchor in ('midpoint', 'delta'):
+            if anchor == default:
                 summary_tip = tip
             attrs = (f' data-offset-view="{anchor}"' if anchored else
-                     f' data-gain-view="{anchor}"' if gained else '')
-            views += (f'<span{attrs}{" hidden" if anchor in ("fit", "relative") else ""}'
+                     f' data-{kind}-view="{anchor}"' if changed else '')
+            views += (f'<span{attrs}{" hidden" if anchor != default else ""}'
                       + (f' data-tip="{html.escape(tip, quote=True)}"' if tip else '') + f'>{svg}</span>')
         tip_attr = f' data-tip="{html.escape(summary_tip, quote=True)}"' if summary_tip else ''
         hists += f'<th class="hist{" gs" if i in starts else ""}"{tip_attr}>{views}</th>'
@@ -493,14 +540,8 @@ def write_index(out_dir, title, notes, columns, table):
             attrs += ''.join(f' data-key-{anchor}="{html.escape(value, quote=True)}"' for anchor, value in keys.items())
         if isinstance(content, NumericCell):
             attrs = f' data-key="{content.raw!r}"' if np.isfinite(content.raw) else ' data-key=""'
-        if isinstance(content, GainCell):
-            delta = repr(content.delta.raw) if np.isfinite(content.delta.raw) else ''
-            relative = repr(content.relative.raw) if np.isfinite(content.relative.raw) else ''
-            attrs = f' data-key="{delta}" data-gain-key-delta="{delta}" data-gain-key-relative="{relative}"'
-            if content.tip:
-                attrs += f' data-tip="{html.escape(content.tip, quote=True)}"'
-            content = (f'<span data-gain-delta="{html.escape(str(content.delta), quote=True)}" '
-                       f'data-gain-relative="{html.escape(str(content.relative), quote=True)}">{content}</span>')
+        if isinstance(content, (GainCell, RMSDropCell)):
+            attrs, content = change_cell_html(content)
         if isinstance(content, OffsetCell):
             content = f'<span data-offset-fit="{html.escape(content.fit, quote=True)}">{content}</span>'
         return (f'<td{f" class={json.dumps(classes)}" if classes else ""}{f" rowspan={span}" if span > 1 else ""}'
@@ -527,6 +568,7 @@ def write_index(out_dir, title, notes, columns, table):
         bodies.append('<tbody>' + ''.join(f'<tr>{"".join(r)}</tr>' for r in rows) + '</tbody>')
     (out_dir / 'index.html').write_text(
         f'<!doctype html><meta charset="utf-8">{NO_FAVICON}<title>{title}</title>'
-        f'<style>{INDEX_CSS}{HATCHED_CSS}</style>{notes}{INDEX_ANCHOR_CONTROL if has_offsets else ""}{INDEX_GAIN_CONTROL if has_gains else ""}'
+        f'<style>{INDEX_CSS}{HATCHED_CSS}</style>{notes}{INDEX_ANCHOR_CONTROL if has_offsets else ""}'
+        f'{INDEX_GAIN_CONTROL if has_gains else ""}{INDEX_RMS_CONTROL if has_rms else ""}'
         f'<div class="tablebox"><table><thead><tr>{groups}</tr><tr>{"".join(headers)}</tr><tr>{hists}</tr></thead>'
         f'{"".join(bodies)}</table></div><div id="tip"></div><script>{INDEX_JS}</script>')

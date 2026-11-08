@@ -45,7 +45,7 @@ gaitvibe:  # bounded adaptive correction (audit_core.lr_refine); shared with the
   inject_ms: [0, 10, 20, 30, 50, 100, 200]   # the right foot shifted further, both signs: the shares flagged
 
 display:                     # audit_core's pages (as the ImbalanSense audit's)
-  curves: released
+  curves: aligned
 
 figure:
   min_width_px: 982
