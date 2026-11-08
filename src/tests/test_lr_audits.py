@@ -50,7 +50,7 @@ def test_shared_selection():
     settings = [{key: cfg[name][key] for key in refinement_spec()} for name, cfg in configurations.items()]
     assert settings[0] == settings[1] == settings[2]
     for name, cfg in configurations.items():
-        with patch('audits.imbalansense.score.stride_ms', return_value=1000):
+        with patch('audit_core.lr_score.stride_ms', return_value=1000):
             curve = gaussian(90, 35, .8)
             scorer = Scorer(curve)
             result, around, half = refinement({'ours': scorer}, arrays, arrays, bad, timing,

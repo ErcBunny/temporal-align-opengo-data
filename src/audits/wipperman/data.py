@@ -9,9 +9,11 @@ from pathlib import Path
 
 import numpy as np
 
-from audits.gaitvibe.data import GRID_MS, parse, read_export
-from audits.imbalansense.corpus import txt_columns as model_columns
-from audits.imbalansense.data import TIMING
+from audit_core import opengo as _opengo
+from audit_core.opengo import parse, read_export, txt_columns as model_columns
+
+# Timing labels remain available to report.py through the dataset reader.
+TIMING = _opengo.TIMING
 
 RAW = Path('data/Moticon_timeseries/raw')
 CONDITIONS = [f'{k:02d}_{speed}' for k in range(16) for speed in ('f', 'n', 's')] + ['D1', 'D85']

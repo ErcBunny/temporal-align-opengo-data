@@ -74,11 +74,11 @@ python src/audit_gaitvibe.py cfg/audit_gaitvibe.yaml [stage ...]
 ### 结果
 
 - **74 个 session 全部可判**（至少有一个双脚都在动的窗口）。
-- **照导出的 P(desync)**：logistic 判 39 条（53%）不同步，Platt 28 条（38%）。
+- **照导出的 P(desync)**：logistic 判 38 条（51%）不同步，Platt 29 条（39%）。
 
 | 时序类别 | 条数 | logistic | Platt |
 |---|---|---|---|
-| 两端都对齐 | 23 | 35% | 17% |
+| 两端都对齐 | 23 | 30% | 22% |
 | 只有起点对齐 | 8 | 62% | 50% |
 | 只有终点对齐 | 22 | 45% | 32% |
 | 整段平移，时长相同 | 2 | 100% | 50% |
@@ -90,26 +90,26 @@ python src/audit_gaitvibe.py cfg/audit_gaitvibe.yaml [stage ...]
 | toe_walk | 18 | 39% | 28% |
 | flex_knee | 17 | 71% | 41% |
 | flex_knee_1 / flex_knee_2 | 2 | 0% | 0% |
-| foot_drag | 18 | 67% | 56% |
+| foot_drag | 18 | 61% | 61% |
 
   两个判别头的标记一致率 82%（彼此不同的 session 集中在判别边界附近）。按 condition 看，flex_knee 与 foot_drag 的 logistic 标记率明显更高。
 
-- **残差与时间戳假设**：评分峰偏离零、且时间戳假设落在扫描范围内（30–200 ms）的 session 中，最佳平移落在 tail（`end_off`）±20 ms 内的占 59%（22 个），落在 head（`start_off`）±20 ms 内的只占 13%（30 个），最佳平移中位数 35 ms——与 ImbalanSense"两只鞋垫同时结束"的单一模式不同，GaitVibe 的左右偏移没有统一的时间戳解释。
-- **时间戳代理标签**：以 `|end_off|` 为代理（≤ 10 ms 为同步 19 条，≥ 30 ms 为不同步 42 条）时，logistic AUROC 0.630、Platt 0.586，远低于 ImbalanSense 的 0.97/0.99。**这不是模型退化**：GaitVibe 的 `start/end_off` 主要是两只鞋垫各自采集的起止差与缺行，不是时钟偏差的代理（ImbalanSense 里两只鞋垫总是同时结束，`end_off` 才是可信代理）。
+- **残差与时间戳假设**：评分峰偏离零、且时间戳假设落在扫描范围内（30–200 ms）的 session 中，最佳平移落在 tail（`end_off`）±20 ms 内的占 61%（23 个），落在 head（`start_off`）±20 ms 内的只占 14%（29 个），两组最佳平移中位数分别为 30 ms、40 ms——与 ImbalanSense"两只鞋垫同时结束"的单一模式不同，GaitVibe 的左右偏移没有统一的时间戳解释。
+- **时间戳代理标签**：以 `|end_off|` 为代理（≤ 10 ms 为同步 19 条，≥ 30 ms 为不同步 42 条）时，logistic AUROC 0.630、Platt 0.585，远低于 ImbalanSense 的 0.97/0.99。**这不是模型退化**：GaitVibe 的 `start/end_off` 主要是两只鞋垫各自采集的起止差与缺行，不是时钟偏差的代理（ImbalanSense 里两只鞋垫总是同时结束，`end_off` 才是可信代理）。
 - **校正**：74 个 session 都给出校正。
-  - 校正量：中位 +15 ms（5–95%：−50…+135 ms）；58 条 |c| ≤ 50 ms、66 条 ≤ 100 ms、35 条 ≥ 30 ms；8 条 |c| ≥ 100 ms（其中 7 条 ≥ 150 ms）；47 条为正（右脚偏晚，数据前移）、16 条为负、11 条为零。
-  - 候选：`as exported = head = tail` 34 条、`as exported = tail` 23 条、`tail` 8 条、`head = tail` 4 条、`as exported` 3 条、`as exported = head` 2 条。绝大多数候选一致，落到单一 `tail`/`head` 的是偏移较大的 session。
+  - 校正量：中位 +10 ms（5–95%：−50…+135 ms）；58 条 |c| ≤ 50 ms、66 条 ≤ 100 ms、36 条 ≥ 30 ms；8 条 |c| ≥ 100 ms（其中 7 条 ≥ 150 ms）；46 条为正（右脚偏晚，数据前移）、16 条为负、12 条为零。
+  - 候选：`as exported = head = tail` 35 条、`as exported = tail` 22 条、`tail` 8 条、`head = tail` 3 条、`as exported` 4 条、`as exported = head` 2 条。绝大多数候选一致，落到单一 `tail`/`head` 的是偏移较大的 session。
   - 大修正（|c| ≥ 100 ms）：
 
 | session | 校正 | 候选（`start_off` / `end_off`） | 说明 |
 |---|---|---|---|
 | P13/toe_walk | −1050 ms | tail（−1400 / −1060） | 全场最大；两个时间戳锚点都指向约 −1 s |
 | P6/toe_walk | −610 ms | tail（−530 / −600） | ≈ 1 个半步长（该 session 步幅约 1250 ms，半步 625 ms，差 15 ms），见局限 |
-| P11/flex_knee | +300 ms | head = tail（240 / 310） | 两个锚点一致，但评分峰只有 0.31、校正后 Platt 仍 0.60 |
+| P11/flex_knee | +290 ms | head = tail（240 / 310） | 两个锚点一致，但评分峰 0.321、校正后 Platt 约 0.598 |
 | P6/walk | +280 ms | head = tail（230 / 240） | 两个锚点一致 |
 | P1/foot_drag | −240 ms | tail（−330 / −240） | 终点锚点精确 |
 | P11/walk | +220 ms | tail（90 / 220） | start 与 end 锚点差 130 ms，取 tail |
-| P16/foot_drag | +180 ms | head = tail（150 / 200） | 评分峰 0.30、校正后 Platt 仍 0.64 |
+| P16/foot_drag | +180 ms | head = tail（150 / 200） | 评分峰 0.290、校正后 Platt 约 0.695 |
 | P5/foot_drag | +110 ms | tail（−120 / +90） | start 与 end 符号相反，取 tail |
 
   - 校正后：logistic 0 条判不同步；Platt 仍有 9 条 ≥ 0.5（P11/flex_knee、P14/flex_knee、P16/foot_drag、P17/flex_knee、P18/flex_knee、P19/flex_knee、P20/flex_knee、P20/foot_drag、P21/foot_drag），这些 session 的评分峰低、峰形平缓，是**弱证据**，不宜当作"已确证同步"。
@@ -138,14 +138,14 @@ python src/audit_gaitvibe.py cfg/audit_gaitvibe.yaml [stage ...]
 - `audit_ws/gaitvibe/gaitvibe_alignment.json`：每个 session 的 `correction_ms` / `correction_rows`、候选、校正前后的 P(desync)（两个判别头）、时序与缺样信息、`file`（原始 txt 的相对路径）。先把缺失时间行恢复为 NaN 帧，再按完整 10 ms 网格平移：**校正后的右脚第 i 帧取该网格上右脚第 i + c 帧**（`R'[i] = R[i + c]`）；这里的帧号不是原始文件的行号。正 c 表示右脚在导出中偏晚；超出导出边界的帧留空。所有右脚列（16 压力、加速度、角速度、总力、CoP）一起平移；P18 的 `right steps[]` 不平移，左脚样本与事件代码保留原始时间和值（左脚为参照）。
 - **时间网格与文件行号的区别**：16 条记录缺少共 196 个时间行，重建时恢复为 NaN 帧。与“不恢复时间行、直接按现存文件行平移”的计算相比，8 条记录在原有时间点上的右脚值也会不同；其余 58 条无缺时间行记录的结果相同。该差别来自时间网格，不是校正参数、评分曲线或模型变化。下游应使用 `time` 列定位样本，不能假定重建 CSV 与原始导出逐行对应。
 - `coverage`：左脚列 = reference；右脚列 = corrected；P18 的 `steps[]` 列 = not corrected（稀疏步事件代码）；Vicon/geophone CSV = not corrected（本审查不使用、也无需修正）；`P<k>.go` = not corrected（本审查读 txt 导出）。
-- `caveats`：`no ground truth` 74；`out of sync as exported (logit)` 39；`still out of sync after the correction` 9；`long gaps` 24；`step event columns` 4。
+- `caveats`：`no ground truth` 74；`out of sync as exported (logit)` 38；`still out of sync after the correction` 9；`long gaps` 24；`step event columns` 4。
 - `reconstruct.py`（与 alignment 文件放在一起，独立于本仓库；仓库内同一脚本为 `src/reconstruct.py`）：`python src/reconstruct.py ALIGNMENT_JSON DATA_DIR P13/toe_walk --out corrected.csv`，从原始 txt 与 alignment 文件重建修正后的数据；`--list` 列出 74 个 session。
 - 复现：`python src/audit_gaitvibe.py cfg/audit_gaitvibe.yaml`；测试 `src/tests/test_gaitvibe.py`、`src/tests/test_reconstruct.py`。
 
 
 ### 校正后高概率记录的解释
 
-当前 9 条 Platt 标记的校正都位于完整 ±2.2 s 扫描的最高平均评分处（0.190–0.315），±200 ms 检查的最佳残差均为 0；logistic 全部低于 0.5。Platt 只读零点绝对评分，峰弱时仍会给出高值。部分记录各窗口最佳位置变化明显，可能来自时间非平稳或模型响应不稳定，无法仅靠弱评分认定漂移。没有更好的常数平移证据，保留校正与概率，不修改判别头或阈值。
+当前 9 条 Platt 标记的校正都位于完整 ±2.2 s 扫描的最高平均评分处（0.217–0.338），±200 ms 检查的最佳残差均为 0；logistic 全部低于 0.5。Platt 只读零点绝对评分，峰弱时仍会给出高值。部分记录各窗口最佳位置变化明显，可能来自时间非平稳或模型响应不稳定，无法仅靠弱评分认定漂移。没有更好的常数平移证据，保留校正与概率，不修改判别头或阈值。
 
 index 的 `P(desync) after` 列表示 logistic；两个判别头的 after 值均见单记录页面、逐记录报告与 alignment。逐记录参数统一由受限自适应搜索给出，弱峰回退在这 74 条记录上均未触发。`P4/foot_drag` 的 +70→+90 ms 来自边界扩展，不属于高概率记录的处理；其评分提高属于模型内部证据，不能作为独立真值验证。
 

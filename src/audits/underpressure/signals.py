@@ -3,7 +3,7 @@
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from audit_core import deleva, figures, inertial, sigproc
+from audit_core import deleva, figures, inertial, resampling, sigproc
 
 from . import settings as S
 from .settings import FEET, NEWTON_REFS, SIDES
@@ -48,15 +48,7 @@ def centre_of_mass(mv, sex):
         offset = mv['points'][(seg, label)] * ([0, 0, 1] if name in ON_AXIS else 1)
         return mv['pos'][:, j] + rotate(mv['q'][:, j], offset)
 
-    k = {'F': 2, 'M': 3}[sex]
-    total, weight = 0.0, 0.0
-    for segment, row in deleva.DE_LEVA.items():
-        mass, cm = row[k]
-        for side in (('Right', 'Left') if segment in deleva.DE_LEVA_BILATERAL else ('Right',)):
-            origin, other = at(row[0], side), at(row[1], side)
-            total = total + mass * (origin + cm * (other - origin))
-            weight += mass
-    return total / weight
+    return deleva.centre_of_mass(at, {'F': 'female', 'M': 'male'}[sex], sides=('Right', 'Left'), single_side='Right')
 
 
 def insole_point(points, side):
@@ -239,8 +231,4 @@ def on_frames(tx, tau, y, segs):
     """A sensor series ``y`` whose samples belong at the times ``tau`` (s), interpolated onto the Xsens
     times ``tx`` within each segment only (frames [a, b) of y): NaN where no segment reaches, the later
     segment where two do. For low-passed series only (the forces; unfiltered only for display)."""
-    out = np.full(len(tx), np.nan)
-    for a, b in segs:
-        inside = (tx >= tau[a]) & (tx <= tau[b - 1])
-        out[inside] = np.interp(tx[inside], tau[a:b], y[a:b])
-    return out
+    return resampling.on_grid(y, tau, segs, tx)

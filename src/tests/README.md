@@ -25,6 +25,35 @@ Triton is unavailable, GPU-only cases skip and do not establish GPU coverage.
 An unset `AUDIT_DEVICE` permits automatic device selection and is not a CPU-only
 verification.
 
+Shared workflow coverage (`test_shared_workflows.py`, `test_lr_pipeline.py`)
+checks reference-pair selection against the established merge/misfit sequence,
+independent decision and estimation masks, configuration replacement and scope
+restoration, dataset style selection without import-time mutation, segment
+overlaps and gaps, standalone reconstruction parity, optical rotations and
+mass-weighting invariants, non-mutating report views, staged page metadata, and
+learned sweeps with full, short and unavailable window support. The learned
+tests use synthetic score curves and do not require a trained checkpoint.
+
+The shared reference pipeline retains each dataset's decision window. Merge/misfit
+compares candidate NCCs on intersected decision masks, with min_common_s of finite
+samples. Insufficient or undefined common support keeps the current model; these
+comparisons are serialized in selection_comparisons within each pair's
+decision_metrics namespace. Reporting support remains separate.
+test_selection_support.py covers misleading own-support gains, conservative
+fallback and perfect-single fits. KEDL's MVC coarse search excludes missing sensor samples using joint
+channel validity, retains per-channel standardization, and requires at least half
+of the joint-valid sensor frames at each lag. `test_kedl_coarse.py` checks these
+scores and the overlap rule against explicit real-pair NCC calculations.
+Candidate estimation and quality-score definitions remain unchanged. Incomparable
+UnderPressure misfit summaries report the comparison status instead of a numeric gain.
+
+Learned page/report refactors retain recording order, missing-after probabilities,
+calibration curves, refinement diagnostics and dataset-specific descriptions.
+Wipperman release checks verify calibrated-head agreement and caveat membership;
+a particular recording is not required to remain on one side of P(desync)=0.5
+after a model change. Its selected wide-curve peak and unchanged initial correction
+are checked independently of that probability.
+
 Correction-search regressions cover sparse-plateau refinement and grid-row reuse,
 undefined midpoint/sub-grid fallbacks, global search edges, support reselection
 before refinement, and page/index diagnostics. Deterministic cell-evaluation
@@ -89,3 +118,16 @@ Set `AUDIT_REPORT_RELEASE_ROOT=RELEASE_DIR` when running `test_reporting.py` to
 validate all seven generated alignment contracts, serialized support intervals/counts,
 units, portable provenance and paired-cohort summaries. Without an explicitly
 selected batch, these seven artifact checks skip; synthetic contract tests still run.
+
+Set `AUDIT_LR_RELEASE_ROOT=RELEASE_DIR` for Wipperman's learned release checks.
+Missing releases explicitly skip. Generic table/head/flag contracts run for every
+selected model; fixed-take regression expectations apply only to their recorded
+model hashes. The direct Wipperman test entry point invokes pytest as well.
+
+`test_lr_presentation.py` builds small scored/unscored releases and exercises all
+three recording-page adapters, NPZ navigation order, the Wipperman eight-column
+view, and shared report statistics. `test_lr_snapshot.py` covers frozen training
+tables, changed workspace inputs, model/table mismatch, calibration input hashes
+and the explicit legacy fallback. These tests need no raw datasets or checkpoint.
+`test_shared_workflows.py` also checks `AUDIT_SCRATCH_DIR`, scratch errors and the
+prohibition on staging in release directories.

@@ -11,8 +11,8 @@ from .smpl import smpl_available
 
 
 XSENS = ['Pelvis', 'L_Knee', 'R_Knee']       # the Xsens MTw sites PRISM releases
-figures.PAIR_LABELS.update({'Pelvis': 'Pelvis', 'L_Knee': 'L knee', 'R_Knee': 'R knee'})
-figures.PAIR_COLORS.update({'Pelvis': figures.C3, 'L_Knee': figures.C4, 'R_Knee': figures.C5})
+PAIR_LABELS = {'Pelvis': 'Pelvis', 'L_Knee': 'L knee', 'R_Knee': 'R knee'}
+PAIR_COLORS = {'Pelvis': figures.C3, 'L_Knee': figures.C4, 'R_Knee': figures.C5}
 
 # The settings, all from the config (load_config); main() and the worker processes set these module
 # constants and the shared code's (audit_core.params) with apply_settings(). config section -> key ->
@@ -73,12 +73,14 @@ def apply_settings(settings):
     """Overwrite the tunable module constants, here and the shared code's (worker processes do not see
     main()'s values)."""
     globals().update(settings)
-    P.apply(settings)
+    configuration = P.configure(settings)
+    figures.apply_style(pair_labels=PAIR_LABELS, pair_colors=PAIR_COLORS, newton_labels=NEWTON_LABELS)
+    return configuration
 
 
 # The Newton check's references (NEWTON_REFS: com only with the SMPL model in data.smpl_dir), both OMC:
 # their short labels and what they are.
-figures.NEWTON_LABELS.update({'com': 'de Leva CoM', 'omc_pelvis': 'Pelvis vertex'})
+NEWTON_LABELS = {'com': 'de Leva CoM', 'omc_pelvis': 'Pelvis vertex'}
 NEWTON_DESCRIPTIONS = {
     'com': "the whole-body centre of mass from smpl_params (de Leva's 1996 segmental method on the SMPL joints, "
            'female / male parameters), differentiated like the OMC acc',

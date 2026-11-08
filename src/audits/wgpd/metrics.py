@@ -19,7 +19,7 @@ def update_report(data, sig, res):
                 np.isfinite(data['feet'][foot]['xacc']).all(axis=1)
                 & np.isfinite(data['feet'][foot]['xgyr']).all(axis=1), FPS) & s['xsens_ok'], ref_use=s['xsens_ok'],
             after_reference=r['ref_at'], name=foot)
-        R.attach(r, m, channels)
+        res[foot] = R.with_reporting(r, m, channels)
     force, checks = res['force'], res['checks']
     bv, av = {}, {}
     task = {}
@@ -37,14 +37,14 @@ def update_report(data, sig, res):
         m = R.validation(f['lp'], f['lp_corrected'], check['lp'], FPS, name=key,
             before_valid=bv[foot], after_valid=av[foot], window=task[foot],
             reference_valid=R.guarded(np.isfinite(raw), FPS), clock='Xsens')
-        R.attach(check, m)
+        checks[key] = R.with_reporting(check, m)
     lower = checks['lowerback']
     if lower is not None:
         m = R.validation(force['total']['lp'], force['total']['lp_corrected'], lower['lp'], FPS,
             name='lowerback', before_valid=np.logical_and.reduce(list(bv.values())),
             after_valid=np.logical_and.reduce(list(av.values())),
             reference_valid=R.guarded(data['lowerback_observed'], FPS) & np.isfinite(data['lowerback']), clock='Xsens')
-        R.attach(lower, m)
+        checks['lowerback'] = R.with_reporting(lower, m)
     wx = checks['walkway_xsens']
     if wx:
         window = np.logical_and.reduce([task[f] for f in wx['feet']])
@@ -63,4 +63,4 @@ def update_report(data, sig, res):
                 window=window, window_kind='walkway passes', name='walkway on ' + key,
                 before_kind='released walkway placement against ' + key + ' insole forces',
                 residual_units='standardized units', role='validation')
-            R.attach(r, m)
+            wx[key] = R.with_reporting(r, m)

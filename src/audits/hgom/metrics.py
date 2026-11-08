@@ -1,6 +1,5 @@
 """HGOM per-foot and Newton reports, separate from clock/crop search diagnostics."""
 
-import numpy as np
 from audit_core import reporting as R, sigproc
 from .settings import INSOLE_FPS
 
@@ -14,4 +13,4 @@ def foot_report(out, ins_ch, ref, ref_raw, m, keep, pok, pt, Tr, ref_use, native
     channels = {c: R.on_sensor_grid(m[f'{c}_m'], ref_raw[:, k], out['tau'], INSOLE_FPS,
         sensor_support=sv, reference_support=rv, ref_use=ref_use, name=c,
         before_kind='coarse_lag', residual=False) for k, c in enumerate(('acc', 'angvel'))}
-    return R.attach(out, metric, channels)
+    return R.with_reporting(out, metric, channels)

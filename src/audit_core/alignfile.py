@@ -105,7 +105,9 @@ def model(reference, sensor='sensor', covered='the take'):
     """The parts of the correction model every audit shares: how a segment's offset and rate put a ``sensor``
     sample on the ``reference`` clock, and what the segments' fields are. ``covered``: what the segments
     cover."""
+    from .fitting import SELECTION_POLICY
     return {
+        'model_selection': SELECTION_POLICY,
         'breakpoint_search': 'Integer-lag NCC proposals use real pairs with independent sensor/reference '
                              'validity and filter-edge exclusion only. Each candidate freezes samples valid '
                              'for its whole-lag nomination and piecewise nomination; gain is one minus '

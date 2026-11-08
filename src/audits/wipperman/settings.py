@@ -1,56 +1,27 @@
 """The configuration: its sections and keys (SPEC, checked on loading) and the paths."""
 
 import os
-from pathlib import Path
 
 os.environ.setdefault('OPENBLAS_NUM_THREADS', '1')
-import yaml
 
-from audit_core.lr_refine import check_refinement, refinement_spec
+from audit_core import configspec as _configspec, runner as _runner
+from audit_core import lr_config as _lr_config
 
-REPO = Path(__file__).resolve().parents[3]
+# Dataset modules retain these shared path/worker helpers as their public entry points.
+resolve = _configspec.resolve
+physical_cores = _runner.physical_cores
 
 # The six channels each foot's reader returns, in their order: the trained L/R encoder's input (the model's
 # config.yaml has the same channels; the corpus readers of the ImbalanSense audit built them on OpenGo's six).
-CHANNELS = ['total_force', 'acc_x', 'acc_y', 'acc_z', 'cop_x', 'cop_y']
+CHANNELS = _lr_config.CHANNELS
 MODEL_SOURCE = 'ImbalanSense L/R model'
 
 
 def spec():
-    """The config's sections, key -> type (audit_core.configspec): every key required, no other."""
-    from audit_core.configspec import list_of, one_of
-    from audit_core.figures import VIEWS
-    ints = list_of(int)
-    return {
-        'paths': {'out': 'path', 'model': 'path', 'model_corpus': 'path', 'wipperman': 'path'},
-        'data': {'grid_ms': int, 'channels': list_of(str), 'window_samples': int, 'min_window': int,
-                 'max_gap_frames': int},
-        'activity': {'min_force_std_n': float, 'min_onsets': int},
-        'session': {'span_ms': int, 'n_windows': int, 'synced_max_ms': float, 'desync_min_ms': float},
-        'wipperman': {**refinement_spec(), 'sweep_ms': int, 'inject_ms': ints},
-        'display': {'curves': one_of(*VIEWS)},
-        'figure': {'min_width_px': int, 'title_px': int, 'row_height_px': int, 'colorbar_space_px': int,
-                   'validate': bool},
-    }
-
-
-def resolve(p):
-    p = Path(p)
-    return p if p.is_absolute() else REPO / p
+    """The existing strict inference schema with this dataset's section names."""
+    return _lr_config.inference_spec('wipperman')
 
 
 def load_config(path):
-    """The YAML config, checked against spec(), with the path it was read from and the channels."""
-    from audit_core.configspec import check_sections
-    with open(path) as f:
-        cfg = yaml.safe_load(f)
-    check_sections(cfg, spec(), path)
-    if cfg['data']['channels'] != CHANNELS:
-        raise SystemExit(f'config: data.channels must be {CHANNELS} (the trained encoder\'s input, in order)')
-    check_refinement(cfg['wipperman'], cfg['data']['grid_ms'])
-    cfg['_path'] = Path(path)
-    cfg['_channels'] = list(cfg['data']['channels'])
-    return cfg
-
-
-from audits.gaitvibe.settings import physical_cores
+    """Load this dataset's unchanged L/R configuration contract."""
+    return _lr_config.load_inference_config(path, 'wipperman')

@@ -51,8 +51,10 @@ methods:
   clip_margin_s: 0.3         # a clipped insole acc sample (+/-16 g) and this much either side are not compared
   coarse_search_s: 5         # a trial without the authors' DeltaT (MVC): each foot (the Xsens suit) starts at its
                              # subject's median DeltaT.Force (DeltaT.Motion), then the NCC maximum of the whole
-                             # recording within +/- this before the breakpoint
-                             # search and correction
+                             # recording within +/- this before the breakpoint search and correction.
+                             # NCC excludes missing sensor samples jointly across channels; a shift needs at
+                             # least half of those joint-valid frames paired with trusted OMC observations.
+                             # Each channel keeps its own valid-frame standardization.
 
 xsens:                       # the Xsens suit (IMC vs OMC): one correction for the suit on every segment's |angular
                              # velocity| at once (feet, shanks, thighs, pelvis); each sensor also aligned on its own,
@@ -82,14 +84,15 @@ reporting:                  # empirical reporting support only; never a search-r
 
 breakpoints:                 # real-pair NCC proposals and common-sample SSE split checks, per pair
   max_shift_s: 0.5           # shift search range, +/- around each segment's center
-  # Estimation removes edge_s only; legacy post-fit decisions retain their scoring windows.
+  # Estimation removes edge_s only. Merge/misfit compares intersected decision masks.
+  # Both candidates need min_common_s of common samples; otherwise retain the current model.
   # Reporting uses the independent reporting guards and common before/after samples.
   # Fine correction freezes support over its box; expanding it recomputes all cells.
   edge_s: 0.1                # exclude filter edges independently on each estimation time axis
   min_search_s: 2
   min_shift_ms: 40
   min_gain: 0.2              # common-sample SSE reduction vs the best feasible constant-lag null
-  min_common_s: 1.0          # minimum sample duration: breakpoint sides, coarse correction cells and fine support
+  min_common_s: 1.0          # minimum sample duration: breakpoint sides, coarse/fine fits and candidate comparisons
   min_split_s: 3
   min_side_ncc: 0.7          # both nominated sides must reach this NCC on the common evaluation samples
   merge_max_step_ms: 10

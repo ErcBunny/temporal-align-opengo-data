@@ -3,7 +3,7 @@ checks."""
 
 import numpy as np
 
-from audit_core import fitting, sigproc
+from audit_core import fitting, pipeline, sigproc
 
 from . import settings as S
 from .settings import FEET
@@ -45,27 +45,13 @@ def audit(data):
         ref_valid[len(ref_valid) - edge:] = False
         ref_use = np.isfinite(ref_raw).all(axis=1) & sigproc.valid_at(ref_valid, np.arange(n) / fps, fps_o)
 
-        def fit(breakpoints, shifts):
-            corr = fitting.correct(ins, ref, breakpoints, shifts, fps, rates=fitting.rates_of(name),
-                                   use=sig[f'{name}_data'],
-                                   ref_use=ref_use)
-            tau = fitting.corrected_times(n, fps, corr)
-            ref_at = sigproc.at_times(ref, tau, fps, ref_use=ref_use)
-            use = scored & np.isfinite(ref_at).all(axis=1) & sigproc.valid_at(sig[f'{name}_omc_valid'], tau, fps_o)
-            return corr, sigproc.ncc0(ins[use], ref_at[use]), tau, ref_at, use
-
-        tests, breakpoints, shifts = fitting.find_breakpoints(
-            ins, ref, fps, use=sig[f'{name}_data'],
-            ref_use=ref_use)
-        breakpoints, shifts, best = fitting.merge_drift(tests, breakpoints, shifts, fit)
-        breakpoints, shifts, (corr, _, tau, ref_at, use), _ = fitting.misfit_check(tests, breakpoints, shifts, best,
-                                                                                 fit)
-        res[name] = dict(corr, tests=tests, breakpoints=breakpoints, tau=tau, ref_at=ref_at, scored=scored,
-                         ncc=(sigproc.ncc0(ins[use0], ref[use0]), sigproc.ncc0(ins[use], ref_at[use])),
-                         rms=(sigproc.rms(ins[use0], ref[use0]), sigproc.rms(ins[use], ref_at[use])),
-                         margin=fitting.peak_margin(ins, ref, corr, fps, use=use0, ref_use=ref_use),
-                         check=fitting.residual_breakpoints(ins, ref_at, use, fps,
-                                                            lambda v: np.interp(v, np.arange(n) / fps, tau)))
+        fit = pipeline.evaluator(ins, ref, fps, scored, rates=fitting.rates_of(name),
+            use=sig[f'{name}_data'], ref_use=ref_use,
+            decision_valid=lambda tau: sigproc.valid_at(sig[f'{name}_omc_valid'], tau, fps_o))
+        selected = pipeline.search(ins, ref, fps, fit, use=sig[f'{name}_data'], ref_use=ref_use)
+        _, _, tau, _, use = selected.best
+        res[name] = pipeline.pair_result(selected, ins, ref, fps, use0, margin_use=use0, ref_use=ref_use)
+        res[name]['scored'] = scored
         if name in FEET:
             ball_at = sigproc.at_times(sigproc.bridge_gaps(sig[f'{name}_ball_at0']), tau, fps)
             res[name]['ball_ncc'] = sigproc.ncc0(sigproc.bridge_gaps(sig[f'{name}_acc_matched'])[use], ball_at[use])
@@ -101,5 +87,3 @@ def audit(data):
     from .metrics import update_report
     update_report(data, sig, res)
     return sig, res
-
-

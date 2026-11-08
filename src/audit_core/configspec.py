@@ -16,6 +16,12 @@ from .figures import CONTOUR_COLORS, VIEWS
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
+def resolve(path):
+    """Resolve an audit path relative to the repository, retaining absolute paths."""
+    path = Path(path)
+    return path if path.is_absolute() else REPO_ROOT / path
+
+
 def subset_of(*options):
     """Config type: a non-empty list of distinct values from ``options``."""
     return ('subset_of', options)

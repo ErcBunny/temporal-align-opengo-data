@@ -27,7 +27,7 @@ def fit_report(out, fps, rel, delta, sensor, refs, aligned, on_frames, tau, sear
     for metric in [m, *channels.values()]:
         metric['baseline_time_origin_s'] = float(rel[0])
         metric['baseline_step_s'] = 1 / fps
-    return R.attach(out, m, channels)
+    return R.with_reporting(out, m, channels)
 
 
 def validation_report(sig, fits, out, *, before_kind='author'):

@@ -24,6 +24,9 @@ The QTM clock, frame / 128. Each insole on an even 100 Hz grid of its own clock 
 authors: frame i at i / 100 - DeltaT.Force (both feet; "before"); the Xsens frame k at k / 240 - DeltaT.Motion. Each
 correction (per segment an offset and a rate) is a correction of that placement. MVC, which the authors did not
 synchronize, starts at its subject's median DeltaT and a coarse lag search (main()'s second pass).
+That coarse NCC compares only joint-valid sensor frames with trusted OMC frames at each lag;
+each lag needs at least 50% of the joint-valid sensor frames. Each channel retains its own
+valid-frame standardization; missing sensor samples contribute neither observations nor energy.
 
 Pairs and checks
 ----------------
@@ -38,15 +41,15 @@ Pairs and checks
 - Treadmill check (validation): per foot the insole's total force vs its belt's vertical force.
 Both checks move each foot's force by its foot's correction; nothing is fitted.
 
-Modules in reading order: settings, data, signals, fit, pages, report.
+Modules in reading order: settings, data, signals, fit, results, pages, report.
 
 Breakpoint search omits filter edges only. Sensor and reference masks are independent;
 NCC nominates whole and side lags on real pairs. Each cut freezes its whole/split common
 sensor samples, then compares split SSE with the best constant-lag SSE covering that
 entire set. Both sides need breakpoints.min_common_s of real pairs and common samples.
 Reference queries may cross the numeric sensor-side boundary. Fine correction freezes one real sample set per box, recomputing the whole box when
-widened and rejecting query intervals crossing reference gaps. Legacy decision metrics and
-post-fit merge/misfit retain their definitions; see audit_core's method docstring.
+widened and rejecting query intervals crossing reference gaps. Candidate fits and quality scores retain their own decision support. Post-fit merge/misfit compares
+candidates on common decision samples; see audit_core's method docstring.
 
 Adaptive rate refinement uses audit_core.fitting on the original frozen fine samples: sparse
 selected plateaus halve their local rate spacing, retaining all near-top basins and reusing
@@ -66,6 +69,9 @@ from raw sums. This diagnostic does not alter fitting, public reporting, validat
 
 Reporting: audit_core.reporting, contract version 1. Paired scores use identical
 samples, empirical reporting.edge_guard_s at recording ends, no extra internal-gap widening or search-radius crop.
-Each channel records support, retaining input-reader joint observation constraints. Original decision_metrics still govern
-post-fit decisions, flags and ownership; signal preprocessing is unchanged.
+Each channel records support, retaining input-reader joint observation constraints. Quality flags keep their
+original per-candidate decision metrics. Merge/misfit compares candidates on intersected decision support
+with at least min_common_s of samples; insufficient or undefined comparisons retain the current model.
+selection_comparisons within decision_metrics records the samples, scores and decision. Reporting guards
+do not enter model selection; signal preprocessing is unchanged.
 """

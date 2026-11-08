@@ -39,6 +39,8 @@ def foot_report(out, s, tx, fps, f0, ins, omc, ins_c, omc_c, tau_u, ref_at):
         out['decision_metrics'] = copy.deepcopy(dict(
             ncc=(out['ncc']['official'], out['ncc_corr']), ncc_candidates=out['ncc'],
             **{k: out[k] for k in ('rms', 'margin', 'ncc_channels')}))
+        if 'selection_comparisons' in out:
+            out['decision_metrics']['selection_comparisons'] = copy.deepcopy(out['selection_comparisons'])
     out['reporting'] = dict(pair=m, channels=channels)
     out['ncc']['official'], out['ncc_corr'] = R.values(m)
     out['rms'] = R.values(m, 'rms')

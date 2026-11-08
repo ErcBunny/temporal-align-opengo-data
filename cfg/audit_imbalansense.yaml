@@ -5,13 +5,15 @@
 # Positives: the six audited public datasets with each foot moved onto its reference clock by its audit correction
 # (alignment files under audit_ws/), so left and right are in sync by construction. Negatives: the same windows with
 # the right foot shifted by 30-200 ms (never near a whole or half stride). The model is a MoCo v3 L/R alignment
-# encoder (src/audits/imbalansense/encoder.py) trained on these; a session's score sweeps the right foot over
-# +/-200 ms, and two heads (Platt on the zero-lag score, a logistic head on the sweep's features) give P(desync),
+# encoder (src/audit_core/lr_model.py) trained on these; a session's wide right-foot shift sweep supplies two
+# heads (Platt on the zero-lag score, logistic on features within +/-session.span_ms) that give P(desync),
 # fitted on held-out subjects; evaluated on held-out public sessions and applied to ImbalanSense.
 
 paths:
   corpus: data/derived/imbalansense/corpus   # the positive corpus, rewritten by the corpus stage: per dataset one
                                              # .npz (its runs) and one .csv (their windows); train reads them
+                                             # model reports use bound corpus/*.csv + training_snapshot.json;
+                                             # legacy models without a snapshot warn and use this workspace
   out: audit_ws/imbalansense                 # the model, calibration, scores and the report
   imbalansense: data/public/imbalansense   # as the download extracts: raw_recordings/*.txt, metadata.csv,
                                            # ml_data.csv, extracted_features/, code/

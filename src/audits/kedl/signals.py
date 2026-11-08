@@ -4,9 +4,12 @@ references of the two validations on the QTM frames (the treadmill's belts, the 
 pelvis)."""
 
 import numpy as np
+
+from audit_core import geometry
+from audit_core.geometry import rigid_rotation
 from scipy.spatial.transform import Rotation
 
-from audit_core import reporting, deleva, inertial, sigproc
+from audit_core import reporting, deleva, inertial, resampling, sigproc
 
 from . import settings as S
 from .settings import DELEVA_MARKERS, FEET, INSOLE_FPS, OMC_FPS, PELVIS_MARKERS, SIDE, XSENS_FPS, XSENS_SEGMENTS
@@ -19,16 +22,13 @@ def unit(v):
 
 def trusted(lost, fps=OMC_FPS):
     """The frames not within omc.dropout_margin_s of a frame in ``lost``."""
-    m = int(round(S.OMC_DROPOUT_MARGIN_S * fps))
-    return ~(np.convolve(lost.astype(float), np.ones(2 * m + 1), 'same') > 0)
+    return geometry.trusted(lost, fps, S.OMC_DROPOUT_MARGIN_S)
 
 
 def marker_set(markers, names):
     """The markers ``names`` (frames, k, 3; m) with their missing frames interpolated, and the frames OMC is trusted in
     (trusted(): none of them missing nearby)."""
-    pts = np.stack([markers[n] for n in names], axis=1)
-    lost = ~np.isfinite(pts).all(axis=(1, 2))
-    return sigproc.bridge_gaps(pts.reshape(len(pts), -1)).reshape(pts.shape), trusted(lost)
+    return geometry.marker_set(markers, names, OMC_FPS, S.OMC_DROPOUT_MARGIN_S)
 
 
 def omc_foot(markers, side, shoe_m, floor, belt):
@@ -148,15 +148,7 @@ def deleva_centre_of_mass(markers, sex, height_m, shoe_m):
                 'MET3': lengths['upper_arm'] + lengths['forearm'] + lengths['hand']}[name]
         return sjc - hang * up
 
-    k = {'female': 2, 'male': 3}[sex]
-    total, weight = 0.0, 0.0
-    for segment, row in deleva.DE_LEVA.items():
-        mass, cm = row[k]
-        for side in (('R', 'L') if segment in deleva.DE_LEVA_BILATERAL else (None,)):
-            o, p = at(row[0], side), at(row[1], side)
-            total = total + mass * (o + cm * (p - o))
-            weight += mass
-    return total / weight, valid
+    return deleva.centre_of_mass(at, sex, sides=('R', 'L'), single_side=None), valid
 
 
 def newton_references(markers, auth, shoe_m):
@@ -170,16 +162,6 @@ def newton_references(markers, auth, shoe_m):
     if pelvis is not None:
         out['pelvis'] = pelvis
     return out
-
-
-def rigid_rotation(points):
-    """The orientation (scipy Rotation, frames) of a rigid marker set (frames, k, 3): per frame the least-squares
-    rotation (Kabsch) taking the first frame's centred markers onto that frame's."""
-    q = points - points.mean(axis=1, keepdims=True)
-    u, _, vt = np.linalg.svd(np.einsum('ki,nkj->nij', q[0], q))
-    v, ut = np.transpose(vt, (0, 2, 1)), np.transpose(u, (0, 2, 1))
-    v[:, :, 2] *= np.sign(np.linalg.det(v @ ut))[:, None]
-    return Rotation.from_matrix(v @ ut)
 
 
 def xsens_signals(mv, markers, auth):
@@ -266,11 +248,4 @@ def on_qtm(t_q, times, y, segs):
     """A series ``y`` whose samples belong at the QTM times ``times`` (s), interpolated onto the QTM frames ``t_q``
     within each segment (frames [a, b) of y) only: NaN where no segment reaches or where the nearest sample is missing,
     the later segment where two do. For low-passed series (and as recorded, for display only)."""
-    out = np.full(len(t_q), np.nan)
-    ok = np.isfinite(y)
-    for a, b in segs:
-        inside = (t_q >= times[a]) & (t_q <= times[b - 1])
-        v = np.interp(t_q[inside], times[a:b], sigproc.bridge_gaps(y[a:b]))
-        near = np.interp(t_q[inside], times[a:b], ok[a:b].astype(float)) > 1 - 1e-9
-        out[inside] = np.where(near, v, np.nan)
-    return out
+    return resampling.on_grid(y, times, segs, t_q, missing='filled_neighbors')

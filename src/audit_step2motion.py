@@ -1,7 +1,7 @@
 """Audit STEP2MOTION insoles against native BVH, with independent Hips Newton validation.
 
 Usage: python src/audit_step2motion.py cfg/audit_step2motion.yaml
-Implementation: audits.step2motion (settings, data, signals, fit, pages, report).
+Implementation: audits.step2motion (settings, data, signals, fit, results, pages, report).
 """
 
 from concurrent.futures import ProcessPoolExecutor

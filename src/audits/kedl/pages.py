@@ -3,16 +3,17 @@ process."""
 
 import numpy as np
 
-from audit_core import reporting, figures, pageshell, sigproc, takefigure
+from .results import summarize
+
+from audit_core import figures, pageshell, sigproc, takefigure
 
 from . import settings as S
 from .settings import FEET, NEWTON_REFS, OMC_FPS, SIDE, XSENS, apply_settings
 from .signals import extract
-from .fit import coarse_start, fit_foot, fit_segment, fit_xsens, validations, xsens_coarse_start, xsens_timeline
+from .fit import coarse_start, fit_foot, fit_segment, fit_xsens, validations, xsens_coarse_start
 
 SVG_MAX_POINTS = 5000
 OMC_LOST = 'OMC lost'
-figures.PAIR_COLORS[OMC_LOST] = figures.GRAY
 
 
 def build_panels(sig, fits, val, start, xr, xfits):
@@ -21,6 +22,7 @@ def build_panels(sig, fits, val, start, xr, xfits):
     per foot fit.coarse_start() (and 'Xsens': fit.xsens_coarse_start()) for a trial the authors did not synchronize
     (else None); ``xr``: fit.fit_xsens(), the suit (None: no Xsens or not fitted); ``xfits``: per Xsens segment label
     fit.fit_segment(), that sensor aligned on its own (None: not fitted)."""
+    summary = summarize(sig, fits, val, start, xr, xfits)
     panels = takefigure.Panels()
     t_q = sig['t_qtm']
     lp = f' (LP {S.IMU_LOWPASS_HZ:g} Hz)' if S.IMU_LOWPASS_HZ > 0 else ''
@@ -116,9 +118,8 @@ def build_panels(sig, fits, val, start, xr, xfits):
 
     # Xsens vs OMC: one correction for the suit, a subplot per segment
     xs = sig['xsens']
-    tl = None
+    tl = None if summary['Xsens'] is None else summary['Xsens']['timeline']
     if xs is not None and xs['segments']:
-        tl = xsens_timeline(xr, {k: r for k, r in xfits.items() if r}, xs)
         title = ('Xsens vs OMC: each segment’s |ω|, one correction for the suit (fitted on its segments at once)',
                  'Xsens: the sensor orientation’s |ω|; OMC: the segment’s rigid marker set (feet: CAL, 1MT, 5MT; '
                  'shanks, thighs: their clusters; pelvis: RASI, LASI, SACR); blue: '
@@ -205,24 +206,6 @@ def build_panels(sig, fits, val, start, xr, xfits):
                 bad |= ~valid
         p['bands'] += [(a / OMC_FPS, (a + k) / OMC_FPS, OMC_LOST) for a, k in sigproc.runs(bad)]
 
-    keys = ('segs', 'cut_times', 'breakpoints', 'offsets', 'centres', 'centres_q', 'rates', 'rate_widths',
-            'rate_spans', 'offset_spans', 'ellipses', 'fit_status', 'fine_samples', 'rate_search', 'ncc', 'rms', 'margin', 'active', 'ncc_channels', 'reporting', 'decision_metrics')
-    point = lambda f: {k: sig['feet'][f]['omc'][k] for k in ('along_m', 'below_m', 'set_on')}
-    summary = {f: {k: fits[f][k] for k in keys} | {'fps': sig['feet'][f]['fps'], 'delta': sig['feet'][f]['delta'],
-                                                   'n_frames': len(sig['feet'][f]['released']), 'point': point(f)}
-               if fits[f] else None for f in FEET}
-    xkeys = keys + ('fps',)
-    summary['Xsens'] = None if xs is None else dict(
-        suit=None if not xr else ({k: xr[k] for k in xkeys} | {'delta': xs['delta'], 'excluded': xr['excluded'],
-                                                                 'channel_ncc': xr['ncc_channels']}),
-        segments={k: ({kk: r[kk] for kk in xkeys} | {'delta': xs['segments'][k]['delta']})
-                  for k, r in xfits.items() if r},
-        present=list(xs['segments']), lost=xs['lost'], n_frames=xs['n_frames'], timeline=tl)
-    summary.update(start=start, Newton=val['newton']['ncc'], Treadmill={f: val['treadmill'][f]['ncc'] for f in FEET},
-                   authors=sig['authors'], shoe_m=sig['shoe_m'], n_qtm=sig['n_qtm'], insole_t0_ms=sig['insole_t0_ms'],
-                   insole_step_ms=sig['insole_step_ms'])
-    summary['reporting'] = reporting.collect(dict(fits=fits, validations=val, suit=xr, sensors=xfits))
-    summary['decision_metrics'] = reporting.collect_decisions(dict(fits=fits, validations=val, suit=xr, sensors=xfits))
     panels.reporting = summary['reporting']
     return panels, summary
 

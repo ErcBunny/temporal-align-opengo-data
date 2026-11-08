@@ -6,7 +6,7 @@ treadmill check (each foot's force vs its belt)."""
 
 import numpy as np
 
-from audit_core import fitting, sigproc
+from audit_core import fitting, pipeline, sigproc
 
 from . import settings as S
 from .settings import FEET, OMC_FPS
@@ -47,21 +47,15 @@ def fit_channels(fps, rel, delta, sensor, refs, stack, *, observed=None, before_
     def trusted_at(tau):
         return np.logical_and.reduce([sigproc.valid_at(refs[c][1], tau - delta, OMC_FPS) for c in names])
 
-    def fit(breakpoints, shifts):
-        corr = fitting.correct(ins, ref, breakpoints, shifts, fps, use=search_data, ref_use=search_reference)
-        tau = fitting.corrected_times(n, fps, corr)
-        ref_at = sigproc.at_times(ref, tau, fps, ref_use=search_reference)
-        use = use0 & np.isfinite(ref_at).all(axis=1) & trusted_at(tau)
-        return corr, sigproc.ncc0(ins[use], ref_at[use]), tau, ref_at, use
-
     search_data = np.logical_and.reduce([sensor[c][2] & np.isfinite(sensor[c][1]) for c in names])
     search_reference = (rel >= S.EDGE_S) & (rel <= t_end - S.EDGE_S)
     for c in names:
         search_reference &= sigproc.valid_at(refs[c][1], rel, OMC_FPS) & np.isfinite(ref_full[c])
-    tests, breakpoints, shifts = fitting.find_breakpoints(
-        ins, ref, fps, use=search_data, ref_use=search_reference)
-    breakpoints, shifts, best = fitting.merge_drift(tests, breakpoints, shifts, fit)
-    breakpoints, shifts, (corr, ncc, tau, ref_at, use), _ = fitting.misfit_check(tests, breakpoints, shifts, best, fit)
+    fit = pipeline.evaluator(ins, ref, fps, use0, use=search_data,
+                             ref_use=search_reference, decision_valid=trusted_at)
+    selected = pipeline.search(ins, ref, fps, fit, use=search_data, ref_use=search_reference)
+    tests = selected.tests
+    corr, ncc, tau, ref_at, use = selected.best
     to_q = lambda v: np.interp(v, t, tau) - delta
     channels = {c: (sigproc.ncc0(aligned[c][use0], on_frames[c][use0]),
                     sigproc.ncc0(aligned[c][use], sigproc.at_times(
@@ -114,22 +108,25 @@ def coarse_shift(pr, sensor, refs):
     """A stream without the authors' placement (a trial they did not synchronize; ``pr`` at its subject's median
     DeltaT): the NCC of its channels (``sensor``: per channel (aligned, data), standardized over its frames with data)
     against the OMC references (``refs``: per channel (y, valid) on the QTM frames) over every whole-frame shift
-    within +/- methods.coarse_search_s (sigproc.masked_ncc_curve(): the OMC side where trusted), the whole recording.
+    within +/- methods.coarse_search_s over the whole recording. NCC uses the intersection of all sensor
+    channels' real samples and the trusted OMC samples at each shift. Each shift needs at least half of the
+    joint-valid sensor frames; per-channel standardization retains its own valid frames.
     Moves the stream there (``pr``'s delta and released) and returns the shift (s, positive: the stream later), its
     NCC and margin (the peak over the best NCC at least correction.margin_exclude_ms away)."""
     fps, rel = pr['fps'], pr['released']
     n, m = len(rel), int(round(S.COARSE_SEARCH_S * fps))
     times = rel[0] + np.arange(-m, n + m) / fps
-    yv = np.ones(len(times), bool)
+    yv, xv = np.ones(len(times), bool), np.ones(n, bool)
     ys, xs = [], []
     for c, (x, data) in sensor.items():
         y = sigproc.at_times(refs[c][0], times, OMC_FPS)
         yv &= np.isfinite(y) & sigproc.valid_at(refs[c][1], times, OMC_FPS)
         ys.append(y)
         ok = data & np.isfinite(x)
+        xv &= ok
         xs.append(np.where(ok, (x - x[ok].mean()) / x[ok].std(), 0.0))
     y = np.column_stack([np.where(yv, (v - v[yv].mean()) / v[yv].std(), 0.0) for v in ys])
-    r = sigproc.masked_ncc_curve(np.column_stack(xs), y, yv)
+    r = sigproc.masked_ncc_curve(np.column_stack(xs), y, yv, x_valid=xv)
     shifts = np.arange(-m, m + 1) / fps
     j = int(np.nanargmax(r))
     far = (np.abs(shifts - shifts[j]) >= S.MARGIN_EXCLUDE_MS / 1000) & np.isfinite(r)
@@ -271,4 +268,3 @@ def validations(sig, fits, *, before_kind='author'):
     from .metrics import validation_report
     validation_report(sig, fits, out, before_kind=before_kind)
     return out
-

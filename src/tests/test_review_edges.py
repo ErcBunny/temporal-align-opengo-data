@@ -299,7 +299,7 @@ def test_underpressure_cut_before_metric_window_uses_its_own_shift():
     with patch.object(S, 'EDGE_S', .1, create=True), \
          patch.object(fit, 'foot_pair', return_value=pair), \
          patch.object(fitting, 'find_breakpoints', return_value=([], [(3., 11., 22., .5)], shifts)), \
-         patch.object(fitting, 'merge_drift', side_effect=lambda tests,bps,s,fn: fn(bps,s)), \
+         patch.object(fitting, 'merge_drift', side_effect=lambda tests,bps,s,fn,**kwargs: fn(bps,s)), \
          patch.object(fitting, 'correct', side_effect=inspect):
         with pytest.raises(Captured):
             fit.segmentation(data, np.arange(n)/100, 100.)

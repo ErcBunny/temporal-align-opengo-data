@@ -31,5 +31,6 @@ def load_config(path):
 
 def apply_settings(settings):
     globals().update(settings)
-    P.apply(settings)
-    figures.NEWTON_LABELS['hips'] = 'Hips joint'
+    configuration = P.configure(settings)
+    figures.apply_style(newton_labels={'hips': 'Hips joint'})
+    return configuration

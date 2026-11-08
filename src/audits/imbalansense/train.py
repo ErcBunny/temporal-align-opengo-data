@@ -5,7 +5,8 @@ encoder's momentum update, early stopping, on the corpus's usable windows of the
 Each epoch is scored on fixed validation windows (the validation subjects): per window the zero-lag score in sync
 against the score at negatives.n_per_item shifts drawn like the training's; val_auc (the AUROC of in-sync against
 shifted) picks best.pt, as the sync score is thresholded on it. Writes to paths.out: config.yaml, norm.npz, split.csv,
-metrics.csv, best.pt, last.pt."""
+metrics.csv, best.pt, last.pt, corpus/*.csv and training_snapshot.json. The snapshot
+records the training input hashes; calibration subsequently binds heads.json."""
 
 import math
 import shutil
@@ -17,7 +18,8 @@ from torch.utils.data import DataLoader
 
 from . import corpus
 from .settings import resolve
-from .windows import ContrastiveWindows, Sessions, sample_deltas, split_subjects, stride_s
+from audit_core.lr_windows import ContrastiveWindows, Sessions, sample_deltas, split_subjects, stride_s
+from audit_core import lr_snapshot
 
 
 def runs_of(data, split, which):
@@ -63,7 +65,7 @@ def val_bank(sessions, cfg, n=2048, seed=1234):
 def val_scores(model, bank, device, batch=256):
     """The AUROC of the zero-lag score in sync against shifted, and the share of windows whose in-sync score beats
     every shifted one."""
-    from .encoder import align_hard, align_pair
+    from audit_core.lr_model import align_hard, align_pair
     Ls, Rp, Rn = bank
     pos, neg = [], []
     for a in range(0, len(Ls), batch):
@@ -80,7 +82,7 @@ def val_scores(model, bank, device, batch=256):
 
 
 def train(cfg, config_path):
-    from .encoder import MoCoV3, compute_norm_stats
+    from audit_core.lr_model import MoCoV3, compute_norm_stats
     out = resolve(cfg['paths']['out'])
     out.mkdir(parents=True, exist_ok=True)
     shutil.copy(config_path, out / 'config.yaml')
@@ -88,6 +90,7 @@ def train(cfg, config_path):
     torch.manual_seed(cfg['data']['seed'])
 
     data = corpus.load(cfg)
+    lr_snapshot.capture(out, resolve(cfg['paths']['corpus']), data)
     table = pd.concat([t for _, _, t in data.values()], ignore_index=True)
     split = split_subjects(table, cfg)
     pd.DataFrame([dict(dataset=d, subject=s, split=v) for (d, s), v in split.items()]).to_csv(out / 'split.csv',
@@ -154,4 +157,5 @@ def train(cfg, config_path):
             if ep + 1 >= es['min_epochs'] and wait >= es['patience']:
                 print(f'early stop at epoch {ep} (best val AUROC {best:.4f})', flush=True)
                 break
+    lr_snapshot.bind(out, heads=False)
     return out

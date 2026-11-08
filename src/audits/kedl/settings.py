@@ -23,8 +23,8 @@ XSENS_SEGMENTS = [('L foot', 'LeftFoot', ['LCAL', 'L1MT', 'L5MT']),
                   ('L thigh', 'LeftUpperLeg', ['LT1', 'LT2', 'LT3']),
                   ('R thigh', 'RightUpperLeg', ['RT1', 'RT2', 'RT3']),
                   ('pelvis', 'Pelvis', ['RASI', 'LASI', 'SACR'])]
-figures.PAIR_LABELS[XSENS] = 'Xsens'
-figures.PAIR_COLORS[XSENS] = figures.C4
+PAIR_LABELS = {XSENS: 'Xsens'}
+PAIR_COLORS = {XSENS: figures.C4, 'OMC lost': figures.GRAY}
 # The trials the authors synchronized (the paper's 13 movements), and those they did not (no DeltaT): MVC is placed
 # by its subject's median DeltaT (Force, Motion) and a coarse lag search (main()'s second pass); static_pose is not
 # audited.
@@ -37,7 +37,7 @@ NEWTON_REFS = ['com', 'pelvis']
 PELVIS_MARKERS = ['RASI', 'LASI', 'SACR']
 DELEVA_MARKERS = ['RASI', 'LASI', 'SACR', 'CLAV', 'RACR', 'LACR'] + [
     f'{s}{m}' for s in 'LR' for m in ('CAL', '1MT', '5MT', 'LM', 'MM', 'LFE', 'MFE')]
-figures.NEWTON_LABELS.update({'com': 'OMC de Leva CoM', 'pelvis': 'OMC pelvis'})
+NEWTON_LABELS = {'com': 'OMC de Leva CoM', 'pelvis': 'OMC pelvis'}
 NEWTON_DESCRIPTIONS = {
     'com': "the whole-body centre of mass by de Leva's (1996) segmental method on the OMC markers, female / male "
            'parameters: feet (CAL to the toe tip, CAL + the shoe length), shanks (the malleoli midpoints), thighs (the '
@@ -48,10 +48,10 @@ NEWTON_DESCRIPTIONS = {
     'pelvis': 'the centre of the OMC pelvis markers (RASI, LASI, SACR), a proxy for the centre of mass'}
 # The treadmill check: each insole's force vs its belt's vertical force.
 TREADMILL = 'Treadmill'
-figures.PAIR_COLORS[TREADMILL] = figures.C3
+PAIR_COLORS[TREADMILL] = figures.C3
 # The group backgrounds of the pages, by group.
 # feet, breakpoints, newton, treadmill, xsens, xsens breakpoints, ncc delta
-figures.GROUP_BG = [figures.GROUP_BG[k] for k in (0, 1, 2, 3, 0, 1, 5)]
+GROUPS = (0, 1, 2, 3, 0, 1, 5)
 
 SETTINGS = {
     'constants': configspec.CONSTANTS,
@@ -124,7 +124,10 @@ def apply_settings(settings):
     """Overwrite the tunable module constants, here and the shared code's (worker processes do not see main()'s
     values)."""
     globals().update(settings)
-    P.apply(settings)
+    configuration = P.configure(settings)
+    figures.apply_style(pair_labels=PAIR_LABELS, pair_colors=PAIR_COLORS,
+                        newton_labels=NEWTON_LABELS, groups=GROUPS)
+    return configuration
 
 
 def load_config(path):

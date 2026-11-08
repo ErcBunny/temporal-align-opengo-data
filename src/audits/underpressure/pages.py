@@ -10,6 +10,7 @@ from . import settings as S
 from .settings import FEET, NEWTON_REFS, OUTSIDE, apply_settings
 from .signals import at_times, extract, metrics, ncc_delta_pairs
 from .fit import correction, segmentation
+from .results import summarize
 
 
 # Curves with at most this many points (the NCC delta) are drawn as SVG instead of WebGL, so they show
@@ -169,31 +170,7 @@ def build_panels(sig, met, cor):
                  for j, (a, b) in enumerate(sg['segs_x'])]
     takefigure.search_rows(panels, rows, S.SEARCH_ROW_HEIGHT)
 
-    def foot_summary(foot):
-        """The per-pair summary (for the index cells, indexpage.index_cells()) and the numbers of the alignment file."""
-        s, sg, m = sig[foot], sig[foot]['seg'], met[foot]
-        c = sg['corr']
-        return dict(segs=c['segs'], fps=fi, midpoints=sg['midpoints'], cut_times=c['cut_times'],
-                    breakpoints=sg['breakpoints'], offsets=c['offsets'],
-                    centres=c['centres'], active=c['active'], rates=c['rates'], rate_widths=c['rate_widths'],
-                    fit_status=c['fit_status'], fine_samples=c['fine_samples'], rate_search=c['rate_search'],
-                    rate_spans=c['rate_spans'], offset_spans=c['offset_spans'], ellipses=c['ellipses'],
-                    ncc=(sg['ncc']['official'], sg['ncc_corr']), rms=sg['rms'],
-                    margin=sg['margin'], official_rate=s['rate_ppm'],
-                    clock_rates=[s['rate_ppm'] - rate for rate in c['rates']],
-                    candidates=sg['candidates'], merged=sg['merged'], misfit_removed=sg['misfit_removed'],
-                    keep=sg['keep'],
-                    insole_segs=sg['segs'], seg_index=sg['seg_index'], maps=sg['maps'], centres_x=sg['centres_x'],
-                    sync_frames=s['sync_frames'], empty_frac=m['empty_frac'], ncc_window=m['ncc_in'],
-                    ncc_extrapolated=m['ncc_out'], ncc_channels=sg['ncc_channels'], reporting=sg['reporting'],
-                    decision_metrics=sg['decision_metrics'])
-
-    summary = {foot: foot_summary(foot) for foot in FEET}
-    summary.update(Newton={r: (met['Newton'][r], cor['newton_ncc'][r]) for r in NEWTON_REFS}, window_s=(t0, t1),
-                   fps_insole=fi, fps_xsens=sig['fps_xsens'], n_frames_insole=len(sig['L_Foot']['t']),
-                   n_rows=sig['n_rows'], n_frames_xsens=len(tx), sync_rows=sig['sync_rows'], gaps=sig['gaps'])
-    summary['reporting'] = reporting.collect(dict(feet={f: sig[f]['seg'] for f in FEET}, Newton=cor))
-    summary['decision_metrics'] = reporting.collect_decisions(dict(feet={f: sig[f]['seg'] for f in FEET}, Newton=cor))
+    summary = summarize(sig, met, cor)
     panels.reporting = summary['reporting']
     return panels, summary
 

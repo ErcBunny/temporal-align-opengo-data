@@ -47,21 +47,18 @@ def site_label(name):
     return f'{side[0]} {base.lower()}'
 
 
-for _name in ALL_IMU_SITES:
-    figures.PAIR_LABELS[_name] = site_label(_name)
+PAIR_LABELS = {name: site_label(name) for name in ALL_IMU_SITES}
 # The site colors, one per site and none of the feet's or 'Force''s (they keep the shared colors); a
 # site's light version (released()) is its pair color mixed with white, as for the feet.
 _SITE_COLORS = ['#AB63FA', '#FFA15A', '#19D3F3'] + [c for c in qualitative.Dark24
                                                     if c not in (figures.C0, figures.C1, figures.C2)]
-for _k, _name in enumerate(ALL_IMU_SITES):
-    figures.PAIR_COLORS[_name] = _SITE_COLORS[_k]
+PAIR_COLORS = {name: _SITE_COLORS[k] for k, name in enumerate(ALL_IMU_SITES)}
 # The bands of the OMC time left out (the frames the skeleton lost), drawn in its light version.
-figures.PAIR_COLORS['OMC lost'] = figures.GRAY
+PAIR_COLORS['OMC lost'] = figures.GRAY
 
 # The Newton check's references, both OMC (the keys of methods.newton_refs): their short labels and
 # what they are.
 NEWTON_LABELS = {'com': 'de Leva CoM', 'hips': 'Hips joint'}
-figures.NEWTON_LABELS.update(NEWTON_LABELS)
 NEWTON_DESCRIPTIONS = {
     'com': "the whole-body centre of mass from the QTM skeleton joints (de Leva's 1996 segmental method "
            'with approximations; see the de Leva section of src/audit_humaps.py), differentiated like the '
@@ -74,7 +71,9 @@ def apply_settings(settings):
     """Overwrite the tunable module constants, here and the shared code's (worker processes do not see
     main()'s values)."""
     globals().update(settings)
-    P.apply(settings)
+    configuration = P.configure(settings)
+    figures.apply_style(pair_labels=PAIR_LABELS, pair_colors=PAIR_COLORS, newton_labels=NEWTON_LABELS)
+    return configuration
 
 
 # The settings, all from the config (load_config); main() and the worker processes set these module

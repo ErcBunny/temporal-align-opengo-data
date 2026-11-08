@@ -1,11 +1,11 @@
 """The pages of one HUMAPS-4D take: its figure (build_panels(), audit_core.takefigure) and page_job(), the work of one
 worker process."""
 
-import re
-
 import numpy as np
 
-from audit_core import reporting, figures, fitting, pageshell, sigproc, takefigure
+from .results import mark_foot_poses, summarize
+
+from audit_core import figures, fitting, pageshell, sigproc, takefigure
 
 from . import settings as S
 from .settings import FEET, NEWTON_LABELS, apply_settings, site_joints
@@ -14,12 +14,12 @@ from .signals import ncc_force_valid, ncc_pairs, sensor_fps
 from .fit import audit
 
 
-def build_panels(data):
+def build_panels(data, *, sig=None, res=None, summary=None):
     """Everything to draw for one take (a takefigure.Panels, top to bottom) and the per-take results."""
-    sig, res = audit(data)
-    for name in fitting.pairs():
-        res[name]['flags'] = (fitting.quality_flags(res[name])
-                              + ([] if sig.get(f'{name}_flat', True) else ['no flat stance']))
+    if sig is None or res is None:
+        sig, res = audit(data)
+    if summary is None:
+        summary = summarize(data, sig, res)
     fps_o = data['fps']['omc']
     t_o = sig['t_omc']
     lp = f' (LP {S.IMU_LOWPASS_HZ:g} Hz)' if S.IMU_LOWPASS_HZ > 0 else ''
@@ -172,21 +172,6 @@ def build_panels(data):
         p['bands'] += [(a / fps_o, (a + k) / fps_o, 'OMC lost') for a, k in sigproc.runs(bad)]
     # The triggers: one starts and one stops every system (the paper), so each stream's first and last
     # sample mark them (on the OMC clock; the markers on the curves' ends).
-    omc_last = t_o[-1]
-    ends = {name: dict(first_s=float(res[name]['tau'][0]), last_s=float(res[name]['tau'][-1]),
-                       last_released_s=float(sig[f'{name}_t'][-1])) for name in fitting.pairs()}
-    keys = ('segs', 'cut_times', 'breakpoints', 'offsets', 'centres', 'rates', 'rate_widths', 'rate_spans',
-            'offset_spans', 'ellipses', 'fit_status', 'fine_samples', 'rate_search', 'ncc', 'rms', 'margin', 'active', 'flags', 'ncc_channels', 'ball_ncc', 'reporting', 'decision_metrics')
-    summary = ({name: {key: res[name][key] for key in keys if key in res[name]}
-                | {'ends': ends[name], 'fps': sensor_fps(data, name)}
-                for name in fitting.pairs()}
-               | {'Newton': res['Newton']['ncc'], 'fps_check': res['fps_check'], 'fps': fps_o,
-                  'n_frames': len(t_o), 'n_frames_insole': len(sig[f'{FEET[0]}_t']), 'omc_last_s': float(omc_last),
-                  'insole_gaps': data['insoles']['gaps'], 'omc_gaps': data['skeleton']['gaps'],
-                  'feet_difference_ms': res['feet_difference_ms'], 'time0': data['time0'],
-                  'foot_pitch_deg': {foot: sig[f'{foot}_pitch_deg'] for foot in FEET}})
-    summary['reporting'] = reporting.collect(res)
-    summary['decision_metrics'] = reporting.collect_decisions(res)
     panels.reporting = summary['reporting']
     return panels, summary
 
@@ -198,7 +183,9 @@ def page_job(job):
     subj, take, files, duplicates, out_dir, prev_name, next_name, settings = job
     apply_settings(settings)
     data = load_take(files)
-    panels, summary = build_panels(data)
+    sig, res = audit(data)
+    summary = summarize(data, sig, res)
+    panels, summary = build_panels(data, sig=sig, res=res, summary=summary)
     summary['duplicates'] = duplicates
     m = data['measures']
     lost = sum(k for _, k, *_ in summary['omc_gaps'])
@@ -207,7 +194,8 @@ def page_job(job):
              + (f'  · OMC lost a joint in {lost} frames (shaded gray where a pair uses it, left out)' if lost else '')
              + (f'  · {same}' if same else ''))
     out = pageshell.write_pages(out_dir, subj, take, panels, title, f'{subj}/{take}: correction search', prev_name,
-                                next_name, pageshell.page_curve_toggle(figures.smoothed_like_omc(), filtered=True))
+                                next_name, pageshell.page_curve_toggle(figures.smoothed_like_omc(), filtered=True),
+                                pending_metadata=True)
     return out, f'{subj}/{take}', summary
 
 
@@ -238,19 +226,8 @@ def flag_foot_poses(results):
     of the take; its reference point and NCC are then off. Needs 3 or more of the subject's takes among
     those run. Returns {'subj/take': [text]} for the pages (mark_pages())."""
     notes = {}
-    for foot in FEET:
-        by_subject = {}
-        for _, name, summary in results:
-            by_subject.setdefault(name.split('/')[0], []).append((name, summary))
-        for runs_ in by_subject.values():
-            if len(runs_) < 3:
-                continue
-            med = float(np.median([s_['foot_pitch_deg'][foot] for _, s_ in runs_]))
-            for name, s_ in runs_:
-                pitch = s_['foot_pitch_deg'][foot]
-                if abs(pitch - med) > S.QUALITY_MAX_PITCH_DEV_DEG and 'foot pose off' not in s_[foot]['flags']:
-                    s_[foot]['flags'].append('foot pose off')
-                    notes.setdefault(name, []).append(foot_pose_note(foot, pitch, med, s_))
+    for name, foot, pitch, median, summary in mark_foot_poses(results):
+        notes.setdefault(name, []).append(foot_pose_note(foot, pitch, median, summary))
     return notes
 
 
@@ -262,23 +239,24 @@ def withheld_text(withheld):
     return [f'{reason}: {", ".join(names)} withheld' for reason, names in by_reason.items()]
 
 
-def mark_pages(results, notes):
-    """A banner at the top of the page and the search page of each take with withheld results
-    (withhold_duplicates(): the curves of those pairs are drawn, but compare another recording) or with
-    ``notes`` found after its page was written (flag_foot_poses())."""
-    for out, name, summary in results:
+def mark_pages(results, notes, out_dir=None):
+    """Finalize staged pages after duplicate ownership and foot-pose decisions.
+
+    Figure rendering remains parallel; only lightweight HTML slots are filled
+    after cross-take checks. Temporary stages never enter the distributed batch.
+    """
+    for i, (out, name, summary) in enumerate(results):
         lines = []
         if summary['withheld']:
             lines.append('<br>'.join(withheld_text(summary['withheld']))
                          + ' (the index and the alignment file leave them out; the curves below compare two '
                          'different recordings)')
         lines += notes.get(name, [])
-        if not lines:
-            continue
         banner = ('<div style="background:#FDECEA;color:#8A1C1C;border:1px solid #E5A3A3;padding:6px 10px;'
-                  'margin:4px 0;font:13px sans-serif">' + '<br>'.join(lines) + '</div>')
+                  'margin:4px 0;font:13px sans-serif">' + '<br>'.join(lines) + '</div>') if lines else ''
+        destination = out if out_dir is None else out_dir / f'{name}.html'
         for path in (out, out.with_name(f'{out.stem}_search.html')):
-            content = re.sub(r'<details><summary>Reporting samples</summary>.*?</details>',
-                             lambda _: reporting.summary_html(summary['reporting'], summary['withheld']),
-                             path.read_text(), count=1, flags=re.S)
-            path.write_text(content.replace('<div id="toolbar">', banner + '<div id="toolbar">', 1))
+            target = destination if path == out else destination.with_name(f'{destination.stem}_search.html')
+            pageshell.finalize_metadata(path, target, banner=banner,
+                comparisons=summary['reporting'], withheld=summary['withheld'])
+        results[i] = destination, name, summary

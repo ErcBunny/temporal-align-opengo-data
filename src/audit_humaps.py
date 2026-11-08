@@ -3,12 +3,14 @@ interactive plotly page per take plus an index of the per-take results (the audi
 doc/audit_note/dataset/humaps.md).
 
 The method, the pages, the index and the alignment file: the humaps package (src/audits/humaps/__init__.py; its
-modules in reading order: settings, data, signals, fit, pages, report) on the shared audit_core.
+modules in reading order: settings, data, signals, fit, results, pages, report) on the shared audit_core.
 
 Usage
 -----
 The only argument is the path of a YAML config; every setting is in it (see cfg/audit_humaps.yaml,
 which documents each key). Relative paths in the config are relative to the repository root.
+Page staging uses scratch/humaps-pages; AUDIT_SCRATCH_DIR selects a writable scratch
+root when the checkout is read-only. It never uses the release output as a fallback.
 
     # pages to <output.dir>/<subj>/<take>.html (and <take>_search.html) plus <output.dir>/index.html,
     # a copy of the config and <output.alignment_dir>/humaps_alignment.json (all it takes to build the
@@ -32,6 +34,7 @@ import os
 # The takes run in parallel processes; multithreaded BLAS inside each would oversubscribe the CPUs.
 os.environ.setdefault('OPENBLAS_NUM_THREADS', '1')
 from concurrent.futures import ProcessPoolExecutor
+import shutil
 
 from audit_core import runner
 
@@ -65,12 +68,16 @@ def main():
             duplicates.setdefault(name, []).append((kind, [n for n in names if n != name]))
     neighbor = runner.neighbors([f'{subj}/{t}' for subj, t, _ in every])
     full = subject is None and take is None
-    with runner.gpu_server(), ProcessPoolExecutor(max_workers=runner.n_workers(run['run']['jobs'], len(takes))) as pool:
-        jobs = [(subj, t, files, duplicates.get(f'{subj}/{t}', []), out_dir, neighbor(f'{subj}/{t}', -1),
-                 neighbor(f'{subj}/{t}', 1), settings) for subj, t, files in takes]
-        results = runner.run_jobs(pool, page_job, jobs, 'page')
-    withhold_duplicates(results, groups)
-    mark_pages(results, flag_foot_poses(results))
+    out_dir.mkdir(parents=True, exist_ok=True)
+    with runner.staging_directory('humaps-pages', output_dirs=[out_dir, run['output']['alignment_dir']]) as stage:
+        with runner.gpu_server(), ProcessPoolExecutor(max_workers=runner.n_workers(run['run']['jobs'], len(takes))) as pool:
+            jobs = [(subj, t, files, duplicates.get(f'{subj}/{t}', []), stage, neighbor(f'{subj}/{t}', -1),
+                     neighbor(f'{subj}/{t}', 1), settings) for subj, t, files in takes]
+            results = runner.run_jobs(pool, page_job, jobs, 'page', result_name=lambda result: result[1])
+        withhold_duplicates(results, groups)
+        mark_pages(results, flag_foot_poses(results), out_dir)
+        if not (out_dir / 'plotly.min.js').exists():
+            shutil.copyfile(stage / 'plotly.min.js', out_dir / 'plotly.min.js')
     print_summary(results)
     # A partial run (data.subject / data.take) keeps the index, config copy and alignment file of the
     # last full run.

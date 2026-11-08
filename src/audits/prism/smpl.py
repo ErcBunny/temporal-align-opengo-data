@@ -161,12 +161,4 @@ def centre_of_mass(smpl_params, model_dir):
             return axis[:, -1]
         return vert[name if name == 'VERT' else f'{name}_{side}']
 
-    k = {'female': 2, 'male': 3}[gender]
-    total, weight = 0.0, 0.0
-    for segment, row in deleva.DE_LEVA.items():
-        mass, cm = row[k]
-        for side in (('L', 'R') if segment in deleva.DE_LEVA_BILATERAL else ('L',)):
-            origin, other = at(row[0], side), at(row[1], side)
-            total = total + mass * (origin + cm * (other - origin))
-            weight += mass
-    return total / weight
+    return deleva.centre_of_mass(at, gender, sides=('L', 'R'), single_side='L')

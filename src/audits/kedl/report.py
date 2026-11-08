@@ -162,6 +162,9 @@ def index_notes(n_takes, skipped, out_dir, alignment):
             f'(insole IMU vs OMC foot) within ±{S.COARSE_SEARCH_S:g} s (the shift in the Trial cell, per foot; '
             'positive: the insole later). That is its “before”; the correction follows as for the others. Its mass, '
             'shoe size, height and sex are the subject’s (its other trials’ Datastr).',
+            'MVC coarse NCC uses only frames valid in every participating sensor channel and trusted OMC '
+            'observations at each shift. Each shift needs at least half of the joint-valid sensor frames; '
+            'each channel retains its own valid-frame standardization.',
             f'<b>{feet}</b>: insole IMU {m("|<i>a</i>|·<i>g</i>")} vs the OMC foot '
             f'{m("|<i>a</i> + <i>g</i>|")} of a point on the sole, per foot: {S.SOLE_POINT:g} of the shoe length (EU '
             'size × 2/3 cm) from the heel marker (CAL) along CAL → the metatarsal heads’ midpoint (1MT, 5MT), at the '
@@ -229,6 +232,12 @@ def write_index(out_dir, results, skipped, alignment):
 
 
 ALIGNMENT_MODEL = {
+    'coarse_search': 'MVC only: each foot and the Xsens suit start from the subject median DeltaT. Coarse NCC '
+                    'uses frames jointly valid across the participating sensor channels and trusted OMC samples '
+                    'at each lag. A lag needs at least 50% of the joint-valid sensor frames. Each channel is '
+                    'standardized on its own valid frames; missing sensor samples are excluded. The whole-frame '
+                    'lag maximizing NCC within +/-methods.coarse_search_s is used; the peak margin excludes '
+                    'lags nearer than correction.margin_exclude_ms.',
     'time': "the time base is the QTM clock: q = frame / 128 from the QTM export's first frame (markers and the "
             "treadmill's belts).",
     'insole_grid': "per foot, the insole's samples (the text file's rows of that side, its time column in ms from its "

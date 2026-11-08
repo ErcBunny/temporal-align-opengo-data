@@ -6,13 +6,16 @@ from pathlib import Path
 os.environ.setdefault('OPENBLAS_NUM_THREADS', '1')
 import yaml
 
+from audit_core import configspec as _configspec, runner as _runner
 from audit_core.lr_refine import check_refinement, refinement_spec
 
-REPO = Path(__file__).resolve().parents[3]
+# Dataset modules retain these shared path/worker helpers as their public entry points.
+resolve = _configspec.resolve
+physical_cores = _runner.physical_cores
 
 DATASETS = ('hgom', 'humaps', 'kedl', 'prism', 'underpressure', 'wgpd')
 # The channels the corpus readers and ImbalanSense's reader give per foot, in their order (data.channels names them).
-CHANNELS = ['total_force', 'acc_x', 'acc_y', 'acc_z', 'cop_x', 'cop_y']
+from audit_core.opengo import CHANNELS
 
 
 def spec():
@@ -47,11 +50,6 @@ def spec():
     }
 
 
-def resolve(p):
-    p = Path(p)
-    return p if p.is_absolute() else REPO / p
-
-
 def load_config(path):
     """The YAML config, checked against spec(), with the channel count for the model."""
     from audit_core.configspec import check_sections
@@ -65,19 +63,3 @@ def load_config(path):
     cfg['_channels'] = list(cfg['data']['channels'])
     cfg['model']['in_channels'] = len(cfg['_channels'])
     return cfg
-
-
-def physical_cores():
-    try:
-        cores = set()
-        with open('/proc/cpuinfo') as f:
-            phys = core = None
-            for line in f:
-                if line.startswith('physical id'):
-                    phys = line.split(':')[1].strip()
-                elif line.startswith('core id'):
-                    core = line.split(':')[1].strip()
-                    cores.add((phys, core))
-        return max(1, len(cores))
-    except OSError:
-        return os.cpu_count() or 1

@@ -1,6 +1,6 @@
 """STEP2MOTION native insole timing against BVH motion capture.
 
-Reading order: settings, data, signals, fit, pages, report. The entry script only
+Reading order: settings, data, signals, fit, results, pages, report. The entry script only
 runs these dataset adapters on audit_core's existing algorithms and page components.
 Each foot jointly fits acceleration and angular-speed magnitudes; pressure, total
 force and CoP follow that foot's map. The acceleration reference is the configured
@@ -28,6 +28,9 @@ style remains shared. This plot-only policy does not change fitting or metrics.
 
 Reporting: audit_core.reporting, contract version 1. Paired scores use identical
 samples, empirical reporting.edge_guard_s at recording ends, no extra internal-gap widening or search-radius crop.
-Each channel records support, retaining input-reader joint observation constraints. Original decision_metrics still govern
-post-fit decisions, flags and ownership; signal preprocessing is unchanged.
+Each channel records support, retaining input-reader joint observation constraints. Quality flags keep their
+original per-candidate decision metrics. Merge/misfit compares candidates on intersected decision support
+with at least min_common_s of samples; insufficient or undefined comparisons retain the current model.
+selection_comparisons within decision_metrics records the samples, scores and decision. Reporting guards
+do not enter model selection; signal preprocessing is unchanged.
 """

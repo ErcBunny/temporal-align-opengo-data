@@ -4,7 +4,7 @@ Physilog, and the master on the QTM clock (the rod impacts and the Physilogs' ma
 trial's crop start; one interactive plotly page per session plus an index and an alignment file.
 
 The pages and the index: the hgom package (src/audits/hgom/__init__.py; its modules in reading order: settings,
-data, signals, fit, pages, report) on the shared audit_core.
+data, signals, fit, results, pages, report) on the shared audit_core.
 
 Usage
 -----

@@ -5,28 +5,13 @@ The raw-score gain and gait-period guards do not use P(desync) as an optimizatio
 
 import hashlib
 import json
-import time
 
-import numpy as np
-import pandas as pd
-
-from audits.imbalansense.calibrate import MODELS, predict
-from audits.imbalansense.score import Scorer, features, refinement
+from audit_core.lr_audit import (CORRECTED_COLUMNS, DATA_COLUMNS, MODELS, copy_model,
+    print_session_summary, score_recordings, session_metadata as meta, signed, write_scores)
+from audit_core.lr_score import Scorer
 
 from .data import insole_files, read
 from .settings import MODEL_SOURCE, resolve
-
-from audits.gaitvibe.fit import meta, prepare_model as copy_model, signed
-from audit_core.lr_refine import REFINEMENT_COLUMNS
-
-DATA_COLUMNS = ['take', 'subject', 'condition', 'duration_s', 'timing', 'start_off_ms', 'span_diff_ms', 'end_off_ms',
-                'gap_rows_l', 'gap_rows_r', 'omitted_rows', 'long_gap_rows', 'model', 'shift_ms', 'n_windows', 's0',
-                'sbest', 'abs_best_ms', 'sharp', 'best_ms', 'label', 'p_platt', 'p_logit']
-CORRECTED_COLUMNS = ['take', 'subject', 'condition', 'duration_s', 'timing', 'start_off_ms', 'span_diff_ms',
-                     'end_off_ms', 'gap_rows_l', 'gap_rows_r', 'omitted_rows', 'long_gap_rows', 'correction_ms',
-                     'correction_rows', 'candidate', 'model', 'when', 'shift_ms', 'n_windows', 's0', 'sbest',
-                     'abs_best_ms', 'sharp', 'best_ms', 'label', 'p_platt', 'p_logit']
-CORRECTED_COLUMNS += REFINEMENT_COLUMNS
 
 
 def prepare_model(cfg):
@@ -50,92 +35,17 @@ def wide_span(cfg):
 
 
 def run(cfg):
-    """Score and correct every session; write the tables."""
+    """Score bilateral exports, retaining the established short-recording fallback."""
     out = resolve(cfg['paths']['out'])
     out.mkdir(parents=True, exist_ok=True)
     model_dir = prepare_model(cfg)
-    sc = {m: Scorer(model_dir) for m in MODELS}
-    heads = json.load(open(model_dir / 'heads.json'))
-    g = cfg['data']['grid_ms']
-    span, inner = wide_span(cfg), cfg['session']['span_ms'] // g
-    shifts = signed(cfg['wipperman']['inject_ms'])
-    half = max(cfg['wipperman']['max_refine_ms'] // g + inner, cfg['wipperman']['rescue_max_ms'] // g + 1)
+    sc = {model: Scorer(model_dir) for model in MODELS}
+    heads = json.loads((model_dir / 'heads.json').read_text())
+    span = wide_span(cfg)
     files = insole_files(resolve(cfg['paths']['wipperman']))
-    rows, corr, takes = [], [], []
-    curves = {m: [] for m in MODELS}
-    local_centre, locals_ = [], {m: [] for m in MODELS}
-    started = time.time()
-    for k, path in enumerate(files, 1):
-        L, R, bad, info = read(path, cfg['data']['max_gap_frames'])
-        takes.append(info['take'])
-        mean = {}
-        for model in MODELS:
-            c, starts = sc[model].curves(L, R, span, cfg, bad=bad, shrink=True)
-            # Short recordings cannot cover +/-2.2 s plus a scoring window. Keep the trained head's
-            # full +/-200 ms sweep and all injected shifts; unsearched outer shifts remain NaN.
-            used_span = span
-            if c is None:
-                used_span = max(inner + max(abs(d) for d in shifts) // g, half)
-                c, starts = sc[model].curves(L, R, used_span, cfg, bad=bad, shrink=True)
-            if c is None:
-                rows.append(dict(meta(info), model=model, shift_ms=0, n_windows=0))
-                curves[model].append(np.full(2 * span + 1, np.nan, np.float32))
-                continue
-            curve = np.full(2 * span + 1, np.nan)
-            curve[span - used_span:span + used_span + 1] = c.mean(axis=0)
-            mean[model] = curve
-            curves[model].append(curve.astype(np.float32))
-            for d in shifts:
-                rows.append(dict(meta(info), model=model, shift_ms=d, n_windows=len(starts),
-                                 **features(curve, int(round(d / g)), inner, g)))
-
-        best, around, half = refinement(sc, L, R, bad, info, cfg, cfg['wipperman'], mean, span)
-        empty = dict(correction_ms=None, correction_rows=None, candidate=None,
-                     **{key: None for key in REFINEMENT_COLUMNS})
-        c = dict(meta(info), **(empty if best is None else best))
-        local = {m: np.full(2 * half + 1, np.nan, np.float32) for m in MODELS}
-        centre = 0
-        if best is not None:
-            for model in MODELS:
-                for when, d in (('before', 0), ('after', best['correction_rows'])):
-                    got = around(model, d)
-                    if got is None:
-                        continue
-                    cv, cen, hw = got
-                    corr.append(dict(c, model=model, when=when, shift_ms=d * g, n_windows=1,
-                                     **features(cv, d - cen, inner, g)))
-                    if when == 'after' and hw == half:
-                        local[model], centre = cv.astype(np.float32), cen
-        else:
-            corr.append(dict(c, model='ours', when='before', n_windows=0))
-        local_centre.append(centre)
-        for m in MODELS:
-            locals_[m].append(local[m])
-        if k % 10 == 0 or k == len(files):
-            print(f'  fit [{k}/{len(files)}] {info["take"]} ({time.time() - started:.0f} s)', flush=True)
-
-    df = pd.DataFrame(rows).reindex(columns=DATA_COLUMNS)
-    df['label'] = -1
-    usable = df['n_windows'] > 0
-    df = pd.concat([predict(df[usable].reset_index(drop=True), heads), df[~usable]], ignore_index=True)
-    df = df.reindex(columns=DATA_COLUMNS)
-    df.to_csv(out / 'wipperman.csv', index=False)
-    np.savez(out / 'wipperman_curves.npz', take=np.array(takes), span=span, grid_ms=g, local_half=half,
-             local_centre=np.array(local_centre), **{m: np.stack(v) for m, v in curves.items()},
-             **{f'local_{m}': np.stack(v) for m, v in locals_.items()})
-    cd = pd.DataFrame(corr).reindex(columns=CORRECTED_COLUMNS)
-    cd['label'] = -1
-    ok = cd['n_windows'] > 0
-    cd = pd.concat([predict(cd[ok].reset_index(drop=True), heads), cd[~ok]], ignore_index=True)
-    cd = cd.reindex(columns=CORRECTED_COLUMNS)
-    cd.to_csv(out / 'wipperman_corrected.csv', index=False)
-    d0 = df[df['shift_ms'] == 0]
-    usable = d0[d0['n_windows'] > 0]
-    print(f'Wipperman: {d0["take"].nunique()} sessions; usable: '
-          + ', '.join(f'{m} {g["take"].nunique()}' for m, g in usable.groupby('model')), flush=True)
-    best_of = cd[cd['model'] == 'ours'].drop_duplicates('take').set_index('take')
-    print('  corrections (ms): ' + str(best_of['correction_ms'].value_counts(dropna=False).head(12).to_dict()))
-    print(f'  flagged before (logit): '
-          f'{int((best_of[best_of["when"] == "before"]["p_logit"] >= 0.5).sum()) if (best_of["when"] == "before").any() else 0}',
-          flush=True)
+    scores = score_recordings(files, lambda path: read(path, cfg['data']['max_gap_frames']), cfg,
+        sc, cfg['wipperman'], span, signed(cfg['wipperman']['inject_ms']), metadata=meta, short_sweep=True)
+    frame, corrected = write_scores(out, 'wipperman', scores, cfg, heads, span,
+                                    columns=DATA_COLUMNS, corrected_columns=CORRECTED_COLUMNS)
+    print_session_summary('Wipperman', frame, corrected)
     return out

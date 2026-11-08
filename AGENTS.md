@@ -7,11 +7,29 @@
 - Keep `src/reconstruct.py` standalone: it must not import this repository's packages. When readers, frame
   grids or alignment-file fields change, update it alongside the audit implementation and run
   `python src/tests/test_reconstruct.py`.
+- Don't always rely on full runs to test your code, they can be time consuming and expensive. Plan wisely.
+  Actually, prefer not running full audit when there are other ways to verify changes. Only run full audits
+  if asked or when necessary.
 
 ## Repository cleanliness and path boundaries
 
 - Keep raw datasets, participant records, temporary files, logs, caches, exploratory code/results and ignored
   files out of tracked changes. Never force-add ignored files or introduce symlinks to expose them.
+- Reserve `audit_ws/<dataset>/` exclusively for that dataset's latest final audit deliverables: its index,
+  recording pages, alignment file, standalone reconstruction script, release configuration, required assets
+  and final model/report tables. Keep `audit_ws` organized by dataset, ready to browse and use. It is not an
+  experiment workspace; being ignored by Git does not relax this boundary.
+- Put experimental work under `scratch/<task>/`: experiment and comparison scripts, test harnesses,
+  source/configuration snapshots, before/after runs, candidate outputs, intermediate data, caches, logs,
+  profiling results, pytest/JUnit reports, rendering/staging directories, and local preview-server code,
+  logs and PID files. Do not put these in `audit_ws`, including hidden working directories.
+- Choose output locations before starting a run. Generate and compare experimental batches in `scratch`,
+  then move only the validated final dataset deliverables into `audit_ws/<dataset>/`. Archive superseded
+  batches in `scratch`; do not leave historical, comparison or backup batch directories in `audit_ws`.
+- Before reporting completion, inspect `audit_ws` itself: only dataset directories and their final
+  deliverables may remain. Check the final index and its relative assets/links at the published location.
+  When providing a local preview, verify the actual HTTP entry point; keep its supporting files in
+  `scratch`. Report the canonical dataset location and working entry point, not an experiment directory.
 - Do not leak machine-specific paths, usernames, mount points, parent/sibling repository paths or private
   download/share URLs into code defaults, examples, documentation, HTML, embedded data or comments. Use
   configurable data roots and portable placeholders such as `DATA_DIR`. A generic dataset-relative layout

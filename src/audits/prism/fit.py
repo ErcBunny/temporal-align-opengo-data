@@ -3,7 +3,7 @@ checks."""
 
 import numpy as np
 
-from audit_core import fitting, sigproc
+from audit_core import fitting, pipeline, sigproc
 
 from .data import check_fps
 from .signals import extract_signals, pair_signals
@@ -11,18 +11,14 @@ from .signals import extract_signals, pair_signals
 
 def fit_pair(ins, omc, fps, rates, sl):
     """One pair's breakpoint search (tests, breakpoints, shifts) and its correction (corr) over ``rates``,
-    the breakpoints that are a change of rate only merged (merge_drift(), the NCC over the scored frames
-    ``sl``) and those left kept only if they remove enough of the misfit (misfit_check(): ``check``)."""
-    def fit(breakpoints, shifts):
-        corr = fitting.correct(ins, omc, breakpoints, shifts, fps, rates=rates)
-        ref_at = sigproc.at_times(omc, fitting.corrected_times(len(ins), fps, corr), fps)[sl]
-        use = np.isfinite(ref_at).all(axis=1)
-        return corr, sigproc.ncc0(ins[sl][use], ref_at[use])
-
-    tests, breakpoints, shifts = fitting.find_breakpoints(ins, omc, fps)
-    breakpoints, shifts, best = fitting.merge_drift(tests, breakpoints, shifts, fit)
-    breakpoints, shifts, (corr, _), check = fitting.misfit_check(tests, breakpoints, shifts, best, fit)
-    return dict(tests=tests, breakpoints=breakpoints, shifts=shifts, corr=corr, check=check)
+    the breakpoints that are a change of rate only merged (merge_drift(), the NCC over both candidates' common valid frames
+    within ``sl``) and those left kept only if they remove enough of the misfit (misfit_check(): ``check``)."""
+    decision_use = np.zeros(len(ins), bool)
+    decision_use[sl] = True
+    fit = pipeline.evaluator(ins, omc, fps, decision_use, rates=rates)
+    selected = pipeline.search(ins, omc, fps, fit)
+    return dict(tests=selected.tests, breakpoints=selected.breakpoints, shifts=selected.shifts,
+                corr=selected.best[0], check=selected.check)
 
 
 def audit(data):

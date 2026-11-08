@@ -3,7 +3,7 @@ run at the same time as its left, or is it shifted?), trained on the audited pub
 
 Method
 ------
-An L/R alignment encoder (encoder: MoCo v3): a time-resolved encoder whose score for a left and a right window is the
+An L/R alignment encoder (audit_core.lr_model: MoCo v3): a time-resolved encoder whose score for a left and a right window is the
 mean per-timestep cosine of their embeddings, high only when both feet are read at the same instant. Trained
 contrastively: per left window, the right window in sync (the positive) against the right window shifted by 30-200 ms
 (the negatives).
@@ -24,7 +24,11 @@ contrastively: per left window, the right window in sync (the positive) against 
   and Wipperman. The initial fixed-radius choice and refinement diagnostics accompany the final correction.
 
 Run as python src/audit_imbalansense.py cfg/audit_imbalansense.yaml. Modules in reading order: settings (the
-config), encoder (the model), corpus (the positive corpus), windows (activity, strides, negatives), train, score (a
-session's sweep and features), calibrate (the heads), data (the ImbalanSense recordings), fit (their audit: scores and
-correction), report, pages.
+config), corpus (the positive corpus), train, calibrate (the heads), data (the ImbalanSense recordings), fit (their
+audit: scores and correction), report, pages. encoder, windows and score are compatibility exports; their
+implementations live in audit_core.lr_model (the model), audit_core.lr_windows (activity, strides, negatives) and
+audit_core.lr_score (a session's sweep and features).
+
+Shared page construction and diagnostics use audit_core.lr_pages; shared report tables
+and release projections use audit_core.lr_report. Dataset modules retain their metadata and adapters.
 """

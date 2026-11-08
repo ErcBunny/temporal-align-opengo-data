@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from audit_core import deleva, figures, fitting, inertial, sigproc
+from audit_core import geometry, deleva, figures, fitting, inertial, sigproc
 
 from . import settings as S
 from .settings import ALL_IMU_SITES, FEET, FOOT_SIDES, JOINT_NAMES, NEWTON_LABELS, OMC_FPS, site_joints
@@ -65,24 +65,14 @@ def centre_of_mass(joints, gender, height_m):
             return joints[f'{side}ToeBase']
         raise ValueError(f'no landmark for de Leva name {name}')
 
-    k = {'female': 2, 'male': 3}[gender]
-    total = 0.0
-    weight = 0.0
-    for segment, row in deleva.DE_LEVA.items():
-        mass, cm = row[k]
-        for side in (('Left', 'Right') if segment in deleva.DE_LEVA_BILATERAL else (None,)):
-            o, p = at(row[0], side), at(row[1], side)
-            total = total + mass * (o + cm * (p - o))
-            weight += mass
-    return total / weight
+    return deleva.centre_of_mass(at, gender, sides=('Left', 'Right'), single_side=None)
 
 
 def omc_valid(lost, fps):
     """Per OMC frame, whether its reference is trusted: not within OMC_DROPOUT_MARGIN_S of a frame the
     skeleton lost (the interpolation across it bends the positions, which the differentiation and its
     filters spread out)."""
-    m = int(round(S.OMC_DROPOUT_MARGIN_S * fps))
-    return ~(np.convolve(lost.astype(float), np.ones(2 * m + 1), 'same') > 0)
+    return geometry.trusted(lost, fps, S.OMC_DROPOUT_MARGIN_S)
 
 
 def foot_point(joints, side):
@@ -215,13 +205,7 @@ def warp_to(x, fps, corr, t_dst):
     samples (sensor time t) belong at t - d(t), within that segment only (never across a breakpoint);
     target times no segment reaches stay NaN; where two segments reach the same time the later one
     wins (fitting.warp(), but onto another grid: the Newton check's force on the OMC frames)."""
-    t = np.arange(len(x)) / fps
-    out = np.full(len(t_dst), np.nan)
-    for (a, b), d0, tc, rate in zip(corr['segs'], corr['offsets'], corr['centres'], fitting.segment_rates(corr)):
-        tau = t[a:b] - d0 / 1000 - rate * 1e-6 * (t[a:b] - tc)
-        inside = (t_dst >= tau[0]) & (t_dst <= tau[-1])
-        out[inside] = np.interp(t_dst[inside], tau, x[a:b])
-    return out
+    return fitting.warp(x, fps, corr, grid=t_dst)
 
 
 def ncc_pairs(sig, res):

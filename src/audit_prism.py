@@ -2,7 +2,7 @@
 plotly page per take plus an index of the per-take results (the audit note: doc/audit_note/dataset/prism.md).
 
 The method, the pages, the index and the alignment file: the prism package (src/audits/prism/__init__.py; its
-modules in reading order: settings, data, smpl, signals, fit, pages, report) on the shared audit_core.
+modules in reading order: settings, data, smpl, signals, fit, results, pages, report) on the shared audit_core.
 
 Usage
 -----

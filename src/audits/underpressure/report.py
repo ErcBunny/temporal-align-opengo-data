@@ -218,11 +218,23 @@ def write_alignment(path, results, skipped, config):
                     newton_references=NEWTON_DESCRIPTIONS, takes=takes)
 
 
+def misfit_text(summary):
+    """Explain an undefined comparison without presenting it as measured improvement."""
+    removed = summary['misfit_removed']
+    if removed is None:
+        return ''
+    if np.isfinite(removed):
+        return f' misfit removed {removed:.1%}'
+    comparisons = summary.get('decision_metrics', {}).get('selection_comparisons', [])
+    check = next((c for c in reversed(comparisons) if c['stage'] == 'misfit'), {})
+    reason = check.get('status', 'undefined common NCC')
+    return f' misfit not comparable ({reason}); current segments retained'
+
+
 def print_summary(results):
     """The takes with candidate breakpoints and with breakpoints, per foot; the medians of the NCC as
     officially aligned and corrected, the Newton check's, and over the takes without breakpoints, the clock
     rates and the rate plateau widths."""
-    med = lambda f: float(np.nanmedian([f(s) for *_, s in results]))
     print('\n' + '=' * 100)
     flagged = sorted((r for r in results if any(r[2][f]['candidates'] for f in FEET)), key=lambda r: r[0])
     print(f'Breakpoints in {sum(any(r[2][f]["keep"] for f in FEET) for r in results)}/{len(results)} takes '
@@ -231,7 +243,7 @@ def print_summary(results):
     for name, _, s in flagged:
         parts = [f'{figures.PAIR_LABELS[f]} ' + ', '.join(f'{ts:.2f} s' + (' merged' if ts in s[f]['merged'] else '')
                                                           for ts, _ in s[f]['candidates'])
-                 + ('' if s[f]['misfit_removed'] is None else f' misfit removed {s[f]["misfit_removed"]:.1%}')
+                 + misfit_text(s[f])
                  + (' KEPT' if s[f]['keep'] else '')
                  for f in FEET if s[f]['candidates']]
         print(f'  {name:36s} ' + '; '.join(parts))

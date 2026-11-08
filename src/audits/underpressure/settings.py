@@ -11,13 +11,13 @@ SIDES = {'L_Foot': ('left', 'Left', 'left_insole'), 'R_Foot': ('right', 'Right',
 INSOLE_FRAMERATES = [10.0, 25.0, 50.0, 100.0]      # parsing.MoticonTXT._FRAMERATES
 # The extrapolated parts are shaded in the light version of this (figures.released()).
 OUTSIDE = 'Outside'
-figures.PAIR_COLORS[OUTSIDE] = figures.GRAY
+PAIR_COLORS = {OUTSIDE: figures.GRAY}
 # The group backgrounds of the pages, by group (the NCC delta's is the sixth of the shared colours).
-figures.GROUP_BG = [figures.GROUP_BG[k] for k in (0, 1, 2, 5)]          # feet, feet breakpoints, newton, ncc delta
+GROUPS = (0, 1, 2, 5)          # feet, feet breakpoints, newton, ncc delta
 # The Newton check's references, both from Xsens (labels in figures.NEWTON_LABELS): the de Leva
 # centre of mass first (the NCC delta's force sum is against it), then the pelvis origin, a proxy.
 NEWTON_REFS = ['com', 'pelvis']
-figures.NEWTON_LABELS.update({'com': 'de Leva CoM', 'pelvis': 'Pelvis origin'})
+NEWTON_LABELS = {'com': 'de Leva CoM', 'pelvis': 'Pelvis origin'}
 NEWTON_DESCRIPTIONS = {
     'com': "the whole-body centre of mass from the Xsens segments (de Leva's 1996 segmental method, female / male "
            'parameters per subjects.csv)',
@@ -72,7 +72,9 @@ def apply_settings(settings):
     """Overwrite the tunable module constants, here and the shared code's (worker processes do not see
     main()'s values)."""
     globals().update(settings)
-    P.apply(settings)
+    configuration = P.configure(settings)
+    figures.apply_style(pair_colors=PAIR_COLORS, newton_labels=NEWTON_LABELS, groups=GROUPS)
+    return configuration
 
 
 def load_config(path):

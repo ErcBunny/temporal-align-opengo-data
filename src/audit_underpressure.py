@@ -4,7 +4,7 @@ validated by the Newton check, one interactive plotly page per take, an index of
 and an alignment file (the audit note: doc/audit_note/dataset/underpressure.md).
 
 The method, the pages, the index and the alignment file: the underpressure package
-(src/audits/underpressure/__init__.py; its modules in reading order: settings, data, signals, fit, pages, report) on
+(src/audits/underpressure/__init__.py; its modules in reading order: settings, data, signals, fit, results, pages, report) on
 the shared audit_core.
 
 Usage

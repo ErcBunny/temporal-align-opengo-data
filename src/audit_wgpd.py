@@ -5,7 +5,7 @@ the ProtoKinetics walkway and the Newton check; one interactive plotly page per 
 results and an alignment file (the audit note: doc/audit_note/dataset/wgpd.md).
 
 The method, the pages, the index and the alignment file: the wgpd package (src/audits/wgpd/__init__.py; its modules
-in reading order: settings, data, signals, fit, pages, report) on the shared audit_core.
+in reading order: settings, data, signals, fit, results, pages, report) on the shared audit_core.
 
 Usage
 -----

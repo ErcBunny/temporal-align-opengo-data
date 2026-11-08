@@ -3,7 +3,9 @@ worker process."""
 
 import numpy as np
 
-from audit_core import reporting, figures, fitting, pageshell, sigproc, takefigure
+from .results import summarize
+
+from audit_core import figures, fitting, pageshell, sigproc, takefigure
 
 from . import settings as S
 from .settings import apply_settings
@@ -12,10 +14,13 @@ from .signals import ncc_pairs
 from .fit import audit
 
 
-def build_panels(data):
+def build_panels(data, *, sig=None, res=None, summary=None):
     """Everything to draw for one take (a takefigure.Panels, top to bottom) and the per-take results."""
     fps = data['info']['data_info']['fps']
-    sig, res = audit(data)
+    if sig is None or res is None:
+        sig, res = audit(data)
+    if summary is None:
+        summary = summarize(data, sig, res)
     lp = f' (LP {S.IMU_LOWPASS_HZ:g} Hz)' if S.IMU_LOWPASS_HZ > 0 else ''
     t = np.arange(len(sig['force_sum'])) / fps
     panels = takefigure.Panels()
@@ -134,14 +139,6 @@ def build_panels(data):
         figures.PAIR_LABELS[name], res[name], j, a / fps, b / fps, res[name]['centres'][j]))
         for name in fitting.pairs() for j, (a, b) in enumerate(res[name]['segs'])], S.SEARCH_ROW_HEIGHT)
     takefigure.breakpoint_marks(panels, {name: takefigure.marks_of(res[name]) for name in fitting.pairs()})
-    keys = ('segs', 'cut_times', 'breakpoints', 'offsets', 'centres', 'rates', 'rate_widths', 'rate_spans',
-            'offset_spans', 'ellipses', 'fit_status', 'fine_samples', 'rate_search', 'ncc', 'rms', 'margin', 'active', 'ncc_channels', 'reporting', 'decision_metrics')
-    summary = ({name: {key: res[name][key] for key in keys if key in res[name]} | {'fps': fps}
-                for name in fitting.pairs()}
-               | {'Newton': res['Newton']['ncc'], 'fps_check': res['fps_check'], 'fps': fps,
-                  'n_frames': len(t)})
-    summary['reporting'] = reporting.collect(res)
-    summary['decision_metrics'] = reporting.collect_decisions(res)
     panels.reporting = summary['reporting']
     return panels, summary
 
@@ -154,7 +151,9 @@ def page_job(job):
     data = load_take(path)
     info = data['info']
     trial = info['data_info']['trial_name'].strip()
-    panels, summary = build_panels(data)
+    sig, res = audit(data)
+    summary = summarize(data, sig, res)
+    panels, summary = build_panels(data, sig=sig, res=res, summary=summary)
     title = f"{subj}/{take}  {trial}  ({info['subj_info']['weight']:g} kg)"
     out = pageshell.write_pages(out_dir, subj, take, panels, title, f'{subj}/{take}  {trial}: correction search',
                                 prev_name, next_name,

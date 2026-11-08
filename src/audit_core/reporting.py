@@ -22,8 +22,9 @@ DESCRIPTION = (
     'never a search-radius margin. Each channel records its support, retaining any '
     'joint observation constraints imposed by the input reader. '
     'Support runs are half-open evaluation-grid indices; duration is frames / fps. '
-    'Quality flags and selection retain their original decision_metrics, including '
-    'their original scoring support; they are not thresholds on the new report scores.')
+    'Quality flags use their original decision_metrics, not thresholds on these report scores. '
+    'Merge/misfit selection compares candidates on intersected decision masks; selection_comparisons '
+    'records that support and both scores. Insufficient or undefined common support retains the current model.')
 
 
 def finite(value):
@@ -279,17 +280,24 @@ def summary_html(comparisons, withheld=None):
             + '</p><ul>' + ''.join(lines) + '</ul></details>') if lines else ''
 
 
-def attach(result, comparison, channels=None):
-    """Preserve all legacy decision scores before installing public report aliases."""
+def with_reporting(result, comparison, channels=None):
+    """Return a report view, preserving the input's decision scores and arrays."""
+    result = dict(result)
     if 'decision_metrics' not in result:
         result['decision_metrics'] = copy.deepcopy({k: result[k] for k in
-            ('ncc', 'rms', 'margin', 'ncc_channels', 'ncc_corr') if k in result})
+            ('ncc', 'rms', 'margin', 'ncc_channels', 'ncc_corr', 'selection_comparisons') if k in result})
     result['reporting'] = dict(pair=comparison, channels=channels or {})
     result['ncc'] = values(comparison)
     if 'rms' in comparison:
         result['rms'] = values(comparison, 'rms')
     if channels is not None:
         result['ncc_channels'] = {c: values(v) for c, v in channels.items()}
+    return result
+
+
+def attach(result, comparison, channels=None):
+    """Compatibility adapter for callers expecting an in-place report view."""
+    result.update(with_reporting(result, comparison, channels))
     return result
 
 
@@ -306,5 +314,3 @@ def support_text(metric):
             + f"; empirical edges {metric['edge_guard_s']:g} s; "
             + (f"gap neighborhoods {metric['gap_guard_s']:g} s; " if metric.get('gap_guard_s', 0) else '')
             + f"{metric['clock']} clock; before: {metric['before_kind']}")
-
-

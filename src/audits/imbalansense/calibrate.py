@@ -23,10 +23,13 @@ import pandas as pd
 
 from . import corpus
 from .settings import resolve
-from .score import FEATURES, Scorer, features
-from .windows import locks, split_subjects, stride_s
+from audit_core import lr_audit as _lr_audit
+from audit_core.lr_score import FEATURES, Scorer, features
+from audit_core.lr_windows import locks, split_subjects, stride_s
 
-MODELS = ('ours',)
+from audit_core.lr_audit import MODELS, predict, signed
+# Compatibility export of the calibration helper previously defined here.
+sigmoid = _lr_audit.sigmoid
 
 
 def scorers(cfg):
@@ -41,6 +44,9 @@ def wide_span(cfg):
 
 def held_out_sessions(cfg, which):
     """[(dataset, subject, take, L, R)] of split ``which``: runs cut into session_s pieces, capped per dataset."""
+    from audit_core import lr_snapshot
+    lr_snapshot.verify_inputs(resolve(cfg['paths']['out']), resolve(cfg['paths']['corpus']),
+                              cfg['corpus']['datasets'])
     data = corpus.load(cfg)
     table = pd.concat([t for _, _, t in data.values()], ignore_index=True)
     split = split_subjects(table, cfg)
@@ -109,14 +115,6 @@ def expand(cfg, meta, curves, nwin, shifts_ms, large_ms=()):
     return pd.DataFrame(rows)
 
 
-def signed(shifts):
-    return sorted({s for v in shifts for s in (v, -v)})
-
-
-def sigmoid(x):
-    return 1 / (1 + np.exp(-x))
-
-
 def fit_heads(rows):
     """platt (s0) and logit (FEATURES, standardized) logistic regressions, classes weighted equally."""
     from sklearn.linear_model import LogisticRegression
@@ -132,19 +130,6 @@ def fit_heads(rows):
                            intercept=float(lr.intercept_[0]))
         heads[m] = h
     return heads
-
-
-def predict(rows, heads):
-    """P(desync) per head on the rows (p_platt, p_logit)."""
-    out = rows.copy()
-    for name in ('platt', 'logit'):
-        out[f'p_{name}'] = np.nan
-        for m, h in heads.items():
-            sel = out['model'] == m
-            hh = h[name]
-            X = (out.loc[sel, hh['columns']].to_numpy(float) - hh['mean']) / hh['std']
-            out.loc[sel, f'p_{name}'] = sigmoid(X @ np.array(hh['coef']) + hh['intercept'])
-    return out
 
 
 def ece(p, y, bins=10):
@@ -180,7 +165,11 @@ def run(cfg):
         expand(cfg, meta, curves, nwin, shifts, signed(cfg['evaluation']['large_shifts_ms'])).to_csv(
             out / f'features_{which}.csv', index=False)
     heads = fit_heads(pd.read_csv(out / 'features_val.csv', dtype={'subject': str}))
-    json.dump(heads, open(out / 'heads.json', 'w'), indent=1)
+    with open(out / 'heads.json', 'w') as stream:
+        json.dump(heads, stream, indent=1)
+    from audit_core import lr_snapshot
+    if (out / lr_snapshot.MANIFEST).exists():
+        lr_snapshot.bind(out)
     print('heads fitted:', {m: {k: dict(zip(v['columns'], np.round(v['coef'], 3))) for k, v in h.items()}
                             for m, h in heads.items()}, flush=True)
 

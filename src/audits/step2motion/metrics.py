@@ -1,6 +1,5 @@
 """STEP2MOTION reports retain native reference support and the nominal baseline."""
 
-import numpy as np
 from audit_core import reporting as R, sigproc
 
 
@@ -12,4 +11,4 @@ def foot_report(s, result, fps):
     m = R.on_sensor_grid(s['fitted'], s['fit_ref'], result['tau'], fps,
         sensor_valid=s['valid'], reference_support=s['report_reference_support'],
         ref_use=s['ref_valid'], after_reference=result['ref_at'], before_kind='nominal_sync')
-    return R.attach(result, m, channels)
+    return R.with_reporting(result, m, channels)

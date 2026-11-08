@@ -1,0 +1,130 @@
+"""Candidate selection compares actual sample identities, with conservative undefined support."""
+
+import json
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'src'))
+
+from audit_core import alignfile, fitting, pipeline, sigproc
+from audit_core import params as P
+
+
+@pytest.fixture(autouse=True)
+def settings():
+    with P.scope(dict(CP_MIN_COMMON_S=1., MERGE_MAX_STEP_MS=10., MERGE_MAX_NCC_LOSS=.002,
+                      MIN_MISFIT_REMOVED=.1)):
+        yield
+
+
+def evaluation(sensor, reference, use, split):
+    n, fps = len(sensor), 100.
+    edges = [0, n // 2, n] if split else [0, n]
+    segs = list(zip(edges[:-1], edges[1:]))
+    corr = dict(segs=segs, centres=[(a + b - 1) / (2 * fps) for a, b in segs],
+                offsets=[0.] * len(segs), rates=[0.] * len(segs), cut_times=[n / (2 * fps)] if split else [])
+    with np.errstate(divide='ignore', invalid='ignore'):
+        ncc = sigproc.ncc0(sensor[use], reference[use])
+    return pipeline.PairEvaluation(corr, ncc,
+                                   np.arange(n) / fps, reference, use)
+
+
+def test_misfit_rejects_sample_deletion_disguised_as_improvement():
+    rng = np.random.default_rng(3)
+    x = rng.normal(size=(1000, 2))
+    single_ref = x.copy()
+    single_ref[700:] += rng.normal(size=(300, 2))
+    segmented_ref = x + rng.normal(scale=.1, size=x.shape)
+    full, short = np.ones(len(x), bool), np.arange(len(x)) < 700
+    one = evaluation(x, single_ref, full, False)
+    best = evaluation(x, segmented_ref, short, True)
+    assert 1 - (1 - best.ncc) / (1 - one.ncc) > P.MIN_MISFIT_REMOVED
+    events = []
+    tests = [[0, None, None, 5., None, True]]
+    cuts, _, chosen, check = fitting.misfit_check(tests, [(5.,)], [0., 0.], best, lambda *_: one,
+        compare=lambda a, b: pipeline.compare_candidates(x, 100., a, b), comparisons=events)
+    assert cuts == [] and chosen is one and not check['kept'] and not tests[0][5]
+    assert check['single'] == 1. and check['segmented'] < 1.
+    assert events[0]['support_frames'] == 700 and events[0]['support_runs'] == [[0, 700]]
+    assert events[0]['candidate_frames'] == [1000, 700]
+
+
+def test_merge_does_not_reward_a_candidate_for_dropping_hard_samples():
+    rng = np.random.default_rng(5)
+    x = rng.normal(size=(1000, 2))
+    current_ref = x + rng.normal(scale=.01, size=x.shape)
+    current_ref[700:] += rng.normal(size=(300, 2))
+    merged_ref = x + rng.normal(scale=.1, size=x.shape)
+    best = evaluation(x, current_ref, np.ones(len(x), bool), True)
+    merged = evaluation(x, merged_ref, np.arange(len(x)) < 700, False)
+    assert best.ncc - merged.ncc < P.MERGE_MAX_NCC_LOSS
+    cuts = [(5.,)]
+    events = []
+    result, _, chosen = fitting.merge_drift([], cuts, [0., 0.], lambda b, _: best if b else merged,
+        compare=lambda a, b: pipeline.compare_candidates(x, 100., a, b), comparisons=events)
+    assert result == cuts and chosen is best
+    assert events[0]['ncc'][0] - events[0]['ncc'][1] > P.MERGE_MAX_NCC_LOSS
+    assert not events[0]['accepted']
+
+
+@pytest.mark.parametrize('reason', ['insufficient common support', 'undefined common NCC'])
+def test_incomparable_models_keep_current_segments(reason):
+    rng = np.random.default_rng(7)
+    x = rng.normal(size=(1000, 2))
+    a, b = np.ones(len(x), bool), np.ones(len(x), bool)
+    if reason == 'insufficient common support':
+        a[600:] = False
+        b[:550] = False
+    else:
+        x[:700] = 0.
+        b[700:] = False
+    best, one = evaluation(x, x.copy(), a, True), evaluation(x, x.copy(), b, False)
+    events = []
+    compare = lambda a, b: pipeline.compare_candidates(x, 100., a, b)
+    cuts, _, chosen = fitting.merge_drift([], [(5.,)], [0., 0.], lambda b, _: best if b else one,
+                                          compare=compare, comparisons=events)
+    assert cuts == [(5.,)] and chosen is best and events[-1]['status'] == reason
+    tests = [[0, None, None, 5., None, True]]
+    cuts, _, chosen, check = fitting.misfit_check(tests, cuts, [0., 0.], best, lambda *_: one,
+                                                compare=compare, comparisons=events)
+    assert cuts == [(5.,)] and chosen is best and check['kept'] and tests[0][5]
+    assert check['status'] == reason
+    json.dumps(alignfile.finite(events), allow_nan=False)
+
+
+@pytest.mark.parametrize('threshold', [0., .1])
+def test_perfect_common_single_segment_rejects_unnecessary_splits(threshold):
+    x = np.random.default_rng(9).normal(size=(1000, 2))
+    use = np.ones(len(x), bool)
+    one, best = evaluation(x, x.copy(), use, False), evaluation(x, x.copy(), use, True)
+    with P.scope(dict(P.current()) | {'MIN_MISFIT_REMOVED': threshold}):
+        cuts, _, chosen, check = fitting.misfit_check([], [(5.,)], [0., 0.], best, lambda *_: one,
+            compare=lambda a, b: pipeline.compare_candidates(x, 100., a, b))
+    assert cuts == [] and chosen is one and not check['kept']
+
+
+@pytest.mark.parametrize('reason', ['insufficient common support', 'undefined common NCC'])
+def test_underpressure_explains_incomparable_misfit(reason, capsys, monkeypatch):
+    from audits.underpressure.report import misfit_text, print_summary, FEET, NEWTON_REFS
+    from audit_core import figures
+    summary = dict(misfit_removed=float('nan'), decision_metrics=dict(selection_comparisons=[
+        dict(stage='misfit', status=reason, kept=True)]))
+    text = misfit_text(summary)
+    assert reason in text and 'current segments retained' in text
+    assert 'nan%' not in text and 'misfit removed' not in text
+    assert misfit_text(dict(misfit_removed=None)) == ''
+    assert misfit_text(dict(misfit_removed=.25)) == ' misfit removed 25.0%'
+    foot = dict(summary, candidates=[(1., 10.)], merged=[], keep=True, ncc=(.2, .8),
+                rates=[0.], clock_rates=[0.], rate_widths=[1.])
+    take = {f: foot for f in FEET} | {'Newton': {ref: (.2, .8) for ref in NEWTON_REFS}}
+    monkeypatch.setattr(figures, 'NEWTON_LABELS', {ref: ref for ref in NEWTON_REFS})
+    print_summary([('subject/take', None, take)])
+    console = capsys.readouterr().out
+    assert reason in console and 'nan%' not in console
+    released = alignfile.finite(foot)
+    assert released['misfit_removed'] is None
+    assert released['decision_metrics']['selection_comparisons'][0]['status'] == reason

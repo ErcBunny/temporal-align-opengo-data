@@ -39,7 +39,7 @@ def update_report(data, sig, res):
                 channels[c] = R.on_sensor_grid(sigproc.bridge_gaps(a), sigproc.bridge_gaps(b), r['tau'], fps,
                     sensor_valid=observed[c], reference_support=np.isfinite(b) & rv,
                     ref_use=ref_use, name=c, residual=False)
-        R.attach(r, metric, channels)
+        res[name] = R.with_reporting(r, metric, channels)
     nw = res['Newton']
     nw['decision_metrics'] = {'ncc': dict(nw['ncc'])}
     nw['reporting'] = {}

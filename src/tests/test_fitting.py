@@ -16,7 +16,7 @@ sys.path.insert(0, str(ROOT / 'src'))
 
 import numpy as np
 
-from audit_core import fitting, sigproc
+from audit_core import fitting, pipeline, sigproc
 from audit_core import params as P
 
 FPS = 100.0
@@ -49,16 +49,16 @@ def fit(ins, ref):
 
     def one(breakpoints, shifts):
         corr = fitting.correct(ins, ref, breakpoints, shifts, FPS)
-        ref_at = sigproc.at_times(ref, fitting.corrected_times(n, FPS, corr), FPS)
+        tau = fitting.corrected_times(n, FPS, corr)
+        ref_at = sigproc.at_times(ref, tau, FPS)
         use = np.zeros(n, bool)
         use[sl] = True
         use &= np.isfinite(ref_at).all(axis=1)
-        return corr, sigproc.ncc0(ins[use], ref_at[use])
+        return pipeline.PairEvaluation(corr, sigproc.ncc0(ins[use], ref_at[use]), tau, ref_at, use)
 
     tests, breakpoints, shifts = fitting.find_breakpoints(ins, ref, FPS)
-    breakpoints, shifts, best = fitting.merge_drift(tests, breakpoints, shifts, one)
-    breakpoints, shifts, best, _ = fitting.misfit_check(tests, breakpoints, shifts, best, one)
-    return breakpoints, best[0]
+    selected = pipeline.select_candidates(tests, breakpoints, shifts, one, sensor=ins, fps=FPS)
+    return selected.breakpoints, selected.best.correction
 
 
 def test_offset_and_rate():

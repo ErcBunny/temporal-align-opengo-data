@@ -27,8 +27,7 @@ import pandas as pd
 from .settings import physical_cores, resolve
 
 G = 9.81
-FEET = ('L_Foot', 'R_Foot')
-TXT_SIDE = {'L_Foot': 'left', 'R_Foot': 'right'}
+from audit_core.opengo import FEET, TXT_SIDE, bridge, txt_columns
 
 
 # --------------------------------------------------------------------------------------------------------------------
@@ -66,9 +65,6 @@ def good_pair(feet, min_ncc, ignore_flags=()):
 # --------------------------------------------------------------------------------------------------------------------
 # Readers: per foot (channels (n, 6), fps) on the frames the alignment file counts
 # --------------------------------------------------------------------------------------------------------------------
-def txt_columns(side):
-    return ([f'{side} total force[N]'] + [f'{side} acceleration {a}[g]' for a in 'XYZ']
-            + [f'{side} center of pressure {a}[-0.5...+0.5]' for a in 'XY'])
 
 
 def read_hgom(data_dir, name, take):
@@ -227,21 +223,6 @@ def on_grid(x, times, seg, grid):
         vals = np.column_stack([np.interp(grid[inside], tt[ok], x[idx][ok, c]) for c in range(x.shape[1])])
         out[np.flatnonzero(inside)[near]] = vals[near]
     return out
-
-
-def bridge(x, max_gap):
-    """Interior NaN runs of at most ``max_gap`` frames (any channel) filled linearly."""
-    bad = ~np.isfinite(x).all(axis=1)
-    if not bad.any():
-        return x
-    x = x.copy()
-    d = np.diff(np.concatenate([[0], bad.astype(int), [0]]))
-    starts, ends = np.flatnonzero(d == 1), np.flatnonzero(d == -1)
-    for a, b in zip(starts, ends):
-        if a > 0 and b < len(x) and b - a <= max_gap:
-            w = (np.arange(a, b) - (a - 1)) / (b - (a - 1))
-            x[a:b] = x[a - 1] + w[:, None] * (x[b] - x[a - 1])
-    return x
 
 
 def take_runs(cfg, dataset, name, take):

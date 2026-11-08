@@ -1,8 +1,22 @@
-"""The tunable settings the shared code reads, as ``P.NAME`` (``from audit_core import params as P``).
+"""Explicit configuration snapshots with the existing ``P.NAME`` read interface.
 
-Every audit reads them from its YAML config (configspec.load()) and sets them here with apply(), in main()
-and again in each worker process (a worker does not see main()'s values). An audit that has no use for one
-(e.g. no Xsens sites, no OMC smoothing) leaves it unset; the code that reads it is then never reached."""
+Every audit reads them from its YAML config (configspec.load()) and selects a complete configuration with configure(), in main()
+and again in each worker process. configure() replaces the complete audit state;
+apply() overlays partial display settings for compatibility. scope() supports
+isolated calls without leaving another dataset's parameters installed.
+
+Configuration belongs to the current context. New threads do not automatically
+inherit it: pass a snapshot to configure() inside each task, or submit each task
+through its own copy_context().run. Do not share one Context across concurrent
+tasks. Dataset settings modules and figure styles remain process-wide; concurrent
+dataset audits use separate worker processes, not threads.
+"""
+
+from collections.abc import Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass
+from types import MappingProxyType
 
 # signal processing (sigproc)
 OMC_LP_HZ: float
@@ -12,7 +26,7 @@ GLITCH_SIGMAS: float
 GLITCH_WINDOW_S: float
 MATCH_OMC: bool
 FOOT_CHANNELS: list
-INSOLE_ACC_SIGNAL = 'vqf_world'
+INSOLE_ACC_SIGNAL: str
 IMU_LOWPASS_HZ: float
 NCC_LP_HZ: float
 NCC_LP_ORDER: int
@@ -66,6 +80,69 @@ XSENS_SITES: list
 NEWTON_REFS: list
 
 
+@dataclass(frozen=True)
+class Configuration(Mapping):
+    """A read-only settings mapping, also usable through named attributes."""
+    settings: Mapping
+
+    def __post_init__(self):
+        object.__setattr__(self, 'settings', MappingProxyType(dict(self.settings)))
+
+    def __getitem__(self, name):
+        return self.settings[name]
+
+    def __iter__(self):
+        return iter(self.settings)
+
+    def __len__(self):
+        return len(self.settings)
+
+    def __getattr__(self, name):
+        try:
+            return self.settings[name]
+        except KeyError:
+            raise AttributeError(name) from None
+
+
+_DEFAULTS = {'INSOLE_ACC_SIGNAL': 'vqf_world'}
+_configuration = ContextVar('audit_configuration', default=Configuration(_DEFAULTS))
+_known_names = set(__annotations__)
+
+
+def __getattr__(name):
+    return getattr(_configuration.get(), name)
+
+
+def current():
+    """Snapshot of the active configuration, including explicit compatibility overrides."""
+    return Configuration(dict(_configuration.get()) | {k: globals()[k] for k in _known_names if k in globals()})
+
+
+def configure(settings):
+    """Install a complete configuration; omitted dataset settings do not leak."""
+    _known_names.update(settings)
+    for name in _known_names:
+        globals().pop(name, None)
+    configuration = Configuration(_DEFAULTS | dict(settings))
+    _configuration.set(configuration)
+    return configuration
+
+
 def apply(settings):
-    """Set the settings ({NAME: value}; names the shared code does not read are kept too, unused)."""
-    globals().update(settings)
+    """Overlay partial settings, retaining the existing compatibility interface."""
+    return configure(dict(current()) | dict(settings))
+
+
+@contextmanager
+def scope(settings):
+    """Temporarily select a complete configuration and restore it on every exit."""
+    previous = _configuration.get()
+    overrides = {k: globals()[k] for k in _known_names if k in globals()}
+    configure(settings)
+    try:
+        yield current()
+    finally:
+        for name in _known_names:
+            globals().pop(name, None)
+        globals().update(overrides)
+        _configuration.set(previous)

@@ -5,6 +5,10 @@ next to every alignment file (<dataset>_alignment.json) and is meant to be read 
 function, rebuild_<dataset>(), that states which files it reads, how it puts their samples on frames and how it
 applies the correction; the two shared steps are segment_times() and resample().
 
+The audits share their OpenGo format and segment-interpolation helpers internally.
+This script keeps its own implementations so a release has no repository-package
+dependency; reconstruction tests check their frame grids and saved mappings together.
+
 For the reference-based audits with segment mappings (hgom, humaps, kedl, prism, underpressure, wgpd, step2motion),
 the model.breakpoint_search and model.fine_search descriptions and the breakpoints.min_common_s setting document
 how the audit estimated its segments. Reconstruction applies the saved segment mappings; it does not rerun that search.

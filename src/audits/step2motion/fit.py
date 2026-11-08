@@ -2,8 +2,7 @@
 
 import numpy as np
 
-from audit_core import fitting, sigproc, reporting as R
-from . import settings as S
+from audit_core import fitting, pipeline, sigproc, reporting as R
 from .signals import extract_signals, finite_filter
 
 
@@ -16,24 +15,13 @@ def fit_pair(s, fps):
     scored &= s['valid']
     use0 = scored & s['ref_valid']
 
-    def fit(breakpoints, shifts):
-        corr = fitting.correct(ins, ref, breakpoints, shifts, fps, use=s['valid'], ref_use=s['ref_valid'])
-        tau = fitting.corrected_times(n, fps, corr)
-        ref_at = sigproc.at_times(ref, tau, fps, ref_use=s['ref_valid'])
-        use = scored & np.isfinite(ref_at).all(axis=1)
-        return corr, sigproc.ncc0(ins[use], ref_at[use]), tau, ref_at, use
-
-    tests, breakpoints, shifts = fitting.find_breakpoints(ins, ref, fps, use=s['valid'], ref_use=s['ref_valid'])
-    breakpoints, shifts, best = fitting.merge_drift(tests, breakpoints, shifts, fit)
-    breakpoints, _, (corr, _, tau, ref_at, use), _ = fitting.misfit_check(tests, breakpoints, shifts, best, fit)
-    result = dict(corr, tests=tests, breakpoints=breakpoints, tau=tau, ref_at=ref_at,
-                ncc=(sigproc.ncc0(ins[use0], ref[use0]), sigproc.ncc0(ins[use], ref_at[use])),
-                rms=(sigproc.rms(ins[use0], ref[use0]), sigproc.rms(ins[use], ref_at[use])),
-                margin=fitting.peak_margin(ins, ref, corr, fps, use=scored, ref_use=s['ref_valid']),
-                ncc_channels=sigproc.channel_nccs(s['aligned'], s['reference'], tau, fps, use0, use,
-                                                 ref_use=s['ref_valid']),
-                check=fitting.residual_breakpoints(ins, ref_at, use, fps,
-                      lambda v: np.interp(v, np.arange(n) / fps, tau)))
+    fit = pipeline.evaluator(ins, ref, fps, scored, use=s['valid'], ref_use=s['ref_valid'])
+    selected = pipeline.search(ins, ref, fps, fit, use=s['valid'], ref_use=s['ref_valid'])
+    result = pipeline.pair_result(selected, ins, ref, fps, use0,
+                                  margin_use=scored, ref_use=s['ref_valid'])
+    _, _, tau, _, use = selected.best
+    result['ncc_channels'] = sigproc.channel_nccs(s['aligned'], s['reference'], tau, fps, use0, use,
+                                                ref_use=s['ref_valid'])
     from .metrics import foot_report
     return foot_report(s, result, fps)
 

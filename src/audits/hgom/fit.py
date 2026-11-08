@@ -4,8 +4,12 @@ comparison is the NCC of the same channels, both low-passed alike (signals.smoot
 samples (data.compared()) left out."""
 
 import numpy as np
+
+from audit_core import geometry
+from audit_core.geometry import rigid_rotation
 from scipy.interpolate import CubicSpline
 
+from audit_core import pipeline, resampling
 from audit_core.sigproc import masked_ncc_curve
 
 from . import settings as S
@@ -63,15 +67,7 @@ def on_grid(grid, x, y, segs, bridge=False):
     """A series ``y`` whose samples belong at the times ``x`` (s), interpolated onto the times ``grid`` within each
     segment only (samples [a, b) of y): NaN where no segment reaches or y is NaN (``bridge``: interpolated across
     its NaN samples instead), the later segment where two do. For low-passed series only."""
-    out = np.full(len(grid), np.nan)
-    for a, b in segs:
-        inside = (grid >= x[a]) & (grid <= x[b - 1])
-        ok = np.isfinite(y[a:b])
-        if ok.sum() > 1:
-            v = np.interp(grid[inside], x[a:b][ok], y[a:b][ok])
-            near = bridge or np.interp(grid[inside], x[a:b], ok.astype(float)) > 1 - 1e-9
-            out[inside] = np.where(near, v, np.nan)
-    return out
+    return resampling.on_grid(y, x, segs, grid, missing='bridge' if bridge else 'neighbors')
 
 
 def lowpassed(y, fps):
@@ -135,8 +131,7 @@ def newton_check(forces, phy, sync):
         before_valid=np.logical_and.reduce([f['placed_support'] for f in forces['feet'].values()]),
         after_valid=np.logical_and.reduce([f['corrected_support'] for f in forces['feet'].values()]),
         reference_valid=reference_valid)
-    R.attach(out, metric)
-    return out
+    return R.with_reporting(out, metric)
 
 
 # --- the master clock on the QTM clock ---
@@ -145,23 +140,7 @@ def marker_set(markers, names):
     """The markers ``names`` (frames, k, 3) with their missing frames interpolated, and the frames OMC is trusted in:
     not within omc.dropout_margin_s of a frame any of them is missing in (the interpolation bends the positions,
     which the differentiation and its filters spread out)."""
-    from audit_core import sigproc
-    pts = np.stack([markers[n] for n in names], axis=1)
-    lost = ~np.isfinite(pts).all(axis=(1, 2))
-    m = int(round(S.OMC_DROPOUT_MARGIN_S * S.OMC_FPS))
-    valid = ~(np.convolve(lost.astype(float), np.ones(2 * m + 1), 'same') > 0)
-    return sigproc.bridge_gaps(pts.reshape(len(pts), -1)).reshape(pts.shape), valid
-
-
-def rigid_rotation(points):
-    """The orientation (scipy Rotation, frames) of a rigid marker set (frames, k, 3): per frame the least-squares
-    rotation (Kabsch) taking the first frame's centred markers onto that frame's."""
-    from scipy.spatial.transform import Rotation
-    q = points - points.mean(axis=1, keepdims=True)
-    u, _, vt = np.linalg.svd(np.einsum('ki,nkj->nij', q[0], q))
-    v, ut = np.transpose(vt, (0, 2, 1)), np.transpose(u, (0, 2, 1))
-    v[:, :, 2] *= np.sign(np.linalg.det(v @ ut))[:, None]
-    return Rotation.from_matrix(v @ ut)
+    return geometry.marker_set(markers, names, S.OMC_FPS, S.OMC_DROPOUT_MARGIN_S)
 
 
 def omc_reference(markers, names, spin):
@@ -632,18 +611,11 @@ def insole_master_fit(ins, phy, sync, master_start):
     ref_use = valid_at(Tr) & (Tr >= pt[0] + b * S.EDGE_S) & (Tr <= pt[-1] - b * S.EDGE_S)
     t = np.arange(n) / INSOLE_FPS
 
-    def fit(breakpoints, shifts):
-        corr = fitting.correct(ins_ch, ref, breakpoints, shifts, INSOLE_FPS, use=keep, ref_use=ref_use)
-        tau = fitting.corrected_times(n, INSOLE_FPS, corr)
-        ref_at = sigproc.at_times(ref, tau, INSOLE_FPS, ref_use=ref_use)
-        use = use0 & np.isfinite(ref_at).all(axis=1) & valid_at(T0 + tau + lag)
-        return corr, sigproc.ncc0(ins_ch[use], ref_at[use]), tau, ref_at, use
-
-    tests, breakpoints, shifts = fitting.find_breakpoints(
-        ins_ch, ref, INSOLE_FPS, use=keep, ref_use=ref_use)
-    breakpoints, shifts, best = fitting.merge_drift(tests, breakpoints, shifts, fit)
-    breakpoints, shifts, (corr, ncc, tau, ref_at, use), _ = fitting.misfit_check(tests, breakpoints, shifts, best, fit)
-    out = dict(corr, tests=tests, breakpoints=breakpoints, tau=tau,
+    fit = pipeline.evaluator(ins_ch, ref, INSOLE_FPS, use0, use=keep, ref_use=ref_use,
+                             decision_valid=lambda tau: valid_at(T0 + tau + lag))
+    selected = pipeline.search(ins_ch, ref, INSOLE_FPS, fit, use=keep, ref_use=ref_use)
+    corr, ncc, tau, ref_at, use = selected.best
+    out = dict(corr, tests=selected.tests, breakpoints=selected.breakpoints, tau=tau,
                 ncc=(sigproc.ncc0(ins_ch[use0], ref[use0]), ncc),
                 rms=(sigproc.rms(ins_ch[use0], ref[use0]), sigproc.rms(ins_ch[use], ref_at[use])),
                 margin=fitting.peak_margin(ins_ch, ref, corr, INSOLE_FPS, use=use0, ref_use=ref_use),

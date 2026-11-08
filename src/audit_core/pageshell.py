@@ -63,6 +63,8 @@ TOOLBAR_JS = '''<script>
 # The toolbar's link separator (non-breaking spaces around a bar).
 SEP = ' \u00a0|\u00a0 '
 MODEBAR_SLOT = '<span id="modebar-slot" class="js-plotly-plot"><span class="plotly"></span></span>'
+PENDING_BANNER = '<!--audit-page-banner-->'
+PENDING_REPORTING = '<!--audit-page-reporting-->'
 
 
 def curve_toggle(aligned_how, lp='', filtered=False):
@@ -145,14 +147,16 @@ def write_figure(fig, path, post_script, head, bar, root=None):
 
 
 def write_pages(out_dir, subj, take, panels, title, search_title, prev_name, next_name, view_toggle, banner='',
-                svg_max_points=None):
+                svg_max_points=None, pending_metadata=False):
     """A take's page (<out_dir>/<subj>/<take>.html: the panels on the time axis under the toolbar, ``title``)
     and its correction-search page (<take>_search.html: the wide panels, ``search_title``; none when that is
     None). ``panels``: a takefigure.Panels; ``view_toggle``: the curves toggle (curve_toggle()); ``banner``:
     HTML above both bars; curves with at most ``svg_max_points`` points are drawn as SVG instead of WebGL
     (whatever the browser's WebGL does). Returns the take page's path."""
     from .reporting import summary_html
-    reporting_banner = summary_html(getattr(panels, 'reporting', {}), getattr(panels, 'withheld', {}))
+    reporting_banner = (PENDING_REPORTING if pending_metadata else
+                        summary_html(getattr(panels, 'reporting', {}), getattr(panels, 'withheld', {})))
+    pending_banner = PENDING_BANNER if pending_metadata else ''
     out = out_dir / subj / f'{take}.html'
     out.parent.mkdir(parents=True, exist_ok=True)
     timed, wide = panels.timed(), panels.wide()
@@ -163,10 +167,24 @@ def write_pages(out_dir, subj, take, panels, title, search_title, prev_name, nex
                          if tr.type == 'scattergl' and len(tr.x) <= svg_max_points else tr for tr in fig.data],
                         fig.layout, _validate=P.VALIDATE_FIGURES)
     bar = toolbar(take, len(timed), prev_name, next_name, view_toggle, P.CURVES, search=search_title is not None)
-    write_figure(fig, out, figures.autorange_script(timed), head_html(), banner + reporting_banner + bar)
+    write_figure(fig, out, figures.autorange_script(timed), head_html(),
+                 banner + reporting_banner + pending_banner + bar)
     if search_title is None:
         return out
     fig = figures.render_plotly(wide, search_title)
     write_figure(fig, out_dir / subj / f'{take}_search.html', figures.wide_script(wide, fig), head_html(),
-                 banner + search_bar(take, prev_name, next_name))
+                 banner + pending_banner + search_bar(take, prev_name, next_name))
     return out
+
+
+def finalize_metadata(source, destination, *, banner='', comparisons=None, withheld=None):
+    """Finish a staged page after cross-take checks, using explicit template slots."""
+    from .reporting import summary_html
+    content = source.read_text(encoding='utf-8')
+    if content.count(PENDING_BANNER) != 1:
+        raise ValueError('A staged page must contain exactly one banner slot')
+    content = content.replace(PENDING_BANNER, banner)
+    if PENDING_REPORTING in content:
+        content = content.replace(PENDING_REPORTING, summary_html(comparisons or {}, withheld or {}))
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    destination.write_text(content, encoding='utf-8')

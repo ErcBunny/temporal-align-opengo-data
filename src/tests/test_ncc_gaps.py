@@ -175,7 +175,8 @@ def test_underpressure_keeps_cell_and_row_support_before_filling(tmp_path):
 
 def test_underpressure_window_diagnostic_restores_filled_imu_and_force_gaps(monkeypatch):
     from audits.underpressure import signals
-    monkeypatch.setattr(signals.S, 'NEWTON_REFS', ['com'])
+    monkeypatch.setattr(signals, 'NEWTON_REFS', ['com'])
+    monkeypatch.setitem(figures.NEWTON_LABELS, 'com', 'Centre of mass')
     a, t = waves()
     valid = np.ones(len(t), bool)
     valid[2000:2004] = False

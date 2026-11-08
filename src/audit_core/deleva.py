@@ -22,3 +22,21 @@ DE_LEVA_TRUNK_MM = {'female': (142.5, 204.5, 181.5), 'male': (170.7, 215.5, 145.
 # (SJC-EJC), forearm (EJC-WJC), hand (WJC-MET3).
 DE_LEVA_LENGTH_MM = {'female': dict(head=243.7, upper_arm=275.1, forearm=264.3, hand=78.0),
                      'male': dict(head=242.9, upper_arm=281.7, forearm=268.9, hand=86.2)}
+
+
+def centre_of_mass(landmark, gender, *, sides=('L', 'R'), single_side=None):
+    """Mass-weighted segment centres; dataset adapters define all landmarks.
+
+    Side labels and iteration order remain explicit, including the label used
+    for unpaired segments. No landmark or coordinate-system approximation is
+    shared by this calculation.
+    """
+    index = {'female': 2, 'male': 3}[gender]
+    total, weight = 0.0, 0.0
+    for segment, row in DE_LEVA.items():
+        mass, cm = row[index]
+        for side in (sides if segment in DE_LEVA_BILATERAL else (single_side,)):
+            origin, other = landmark(row[0], side), landmark(row[1], side)
+            total = total + mass * (origin + cm * (other - origin))
+            weight += mass
+    return total / weight

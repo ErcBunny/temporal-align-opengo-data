@@ -179,6 +179,25 @@ X_TITLE_PX = 22              # below a subplot with an x axis title
 COLUMN_DOMAINS = {None: (0, 1), 'wide': (0, 0.92)}
 # Background of each subplot group (light tints of the template background, gridlines stay white).
 GROUP_BG = ['#E3ECF8', '#FBEFE1', '#E6F4EA', '#F1E8F6', '#F9E6E6', '#EDEDED']
+
+# Dataset styles are installed when a run selects its configuration, never at
+# import time. Keep defaults independent of any previously selected dataset.
+DEFAULT_GROUP_BG = tuple(GROUP_BG)
+_DEFAULT_PAIR_LABELS = dict(PAIR_LABELS)
+_DEFAULT_PAIR_COLORS = dict(PAIR_COLORS)
+
+
+def apply_style(*, pair_labels=None, pair_colors=None, newton_labels=None, groups=None):
+    """Select dataset metadata without retaining labels or colors from another run."""
+    PAIR_LABELS.clear()
+    PAIR_LABELS.update(_DEFAULT_PAIR_LABELS | (pair_labels or {}))
+    PAIR_COLORS.clear()
+    PAIR_COLORS.update(_DEFAULT_PAIR_COLORS | (pair_colors or {}))
+    NEWTON_LABELS.clear()
+    NEWTON_LABELS.update(newton_labels or {})
+    GROUP_BG[:] = DEFAULT_GROUP_BG if groups is None else [DEFAULT_GROUP_BG[k] for k in groups]
+
+
 # The cursor: a line with the values of every curve at that time. Each subplot has its own x axis
 # (matched to the others), so both stay in the subplot under the cursor.
 CURSOR_SPIKES = dict(showspikes=True, spikemode='across', spikesnap='cursor', spikethickness=1,

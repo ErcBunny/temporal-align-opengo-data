@@ -1,11 +1,28 @@
 """The breakpoint search and the per-segment correction of a pair (sensor vs reference): see the
 Breakpoints and Correction sections of the package docstring."""
 
+from dataclasses import dataclass
+
 import numpy as np
 
-from . import accel, sigproc
+from . import accel, resampling, sigproc
+from . import legacy_costs as _legacy_costs
 from . import params as P
-from .sigproc import FEET, bridge_gaps, interp, ncc0, scored
+from .sigproc import FEET, bridge_gaps, scored
+
+# Compatibility exports for callers using the original fitting-module names.
+CumulativeCosts = _legacy_costs.CumulativeCosts
+coarse_ncc_costs = _legacy_costs.coarse_ncc_costs
+
+SELECTION_POLICY = (
+    'Merge/misfit compares each candidate pair on the intersection of its original decision masks, '
+    'excluding non-finite sensor/reference values. Both NCCs use the same sensor frames, with '
+    'channel demeaning on that common set. It needs at least max(2, ceil(breakpoints.min_common_s * fps)) '
+    'frames. Insufficient support or undefined NCC leaves the current model unchanged. Candidate fits '
+    'retain their estimation samples; reporting guards are not used for selection. '
+    'decision_metrics records selection_comparisons: both scores, own-support scores, frame counts, '
+    'half-open support_runs on the sensor evaluation grid, native_frame_origin for padded grids, '
+    'and the accept/retain decision.')
 
 
 def breakpoint_costs(ins, omc, fps, sl=None, use=None, ref_use=None):
@@ -41,49 +58,11 @@ def find_breakpoints(ins, omc, fps, sl=None, use=None, ref_use=None):
                                (lo + np.arange(hi - lo + 1)) / fps, fps)
 
 
-def coarse_ncc_costs(ins, omc, fps, sl=None, use=None):
-    """Legacy fixed-support integer-lag NCC utility; current breakpoint search uses breakpoint_costs()."""
-    from .ncc_costs import NumpyNccCosts
-    sl = scored(len(omc), fps) if sl is None else sl
-    x, y = (np.ascontiguousarray(v.T) for v in (ins[sl], omc))
-    data = None if use is None else use[sl]
-    return (accel.correlation_costs(x, y, sl.start, data) if accel.device() == 'cuda'
-            else NumpyNccCosts(x, y, sl.start, data))
-
-
 def best_constant_shift(ins, omc, fps, sl=None, use=None, ref_use=None):
     """Whole-frame NCC lag on real pairs, with the breakpoint search's minimum overlap."""
     sl = sigproc.breakpoint_scored(len(ins), fps) if sl is None else sl
     return breakpoint_costs(ins, omc, fps, sl, use, ref_use).best(
         0, int(round(P.CP_MAX_SHIFT_S * fps)), 0, sl.stop - sl.start) * 1000 / fps
-
-
-class CumulativeCosts:
-    """Legacy residual-only adapter for binary_segmentation(), used by compatibility tests.
-
-    Built from ``cumulative(s)``, the cumulative per-frame
-    squared residual (L + 1 values) at a shift of s frames; accel.residual_costs() is the same on the GPU."""
-
-    def __init__(self, cumulative):
-        self.cumulative = cumulative
-
-    def window(self, center, m):
-        S = np.arange(center - m, center + m + 1)
-        return S, np.array([self.cumulative(s) for s in S])
-
-    def split(self, center, m, a, b, k):
-        """The removed fraction of the residual at each split k (array) of [a, b), each side at its best shift
-        within +/- m of ``center``; the best split's index into k and its two sides' shifts."""
-        S, C = self.window(center, m)
-        before, after = C[:, k] - C[:, [a]], C[:, [b]] - C[:, k]
-        gain = 1 - (before.min(axis=0) + after.min(axis=0)) / (C[:, b] - C[:, a]).min()
-        j = int(np.argmax(gain))
-        return gain, int(S[np.argmin(before[:, j])]), int(S[np.argmin(after[:, j])]), j
-
-    def best(self, center, m, a, b):
-        """The shift within +/- m of ``center`` with the least residual over [a, b)."""
-        S, C = self.window(center, m)
-        return int(S[np.argmin(C[:, b] - C[:, a])])
 
 
 def binary_segmentation(costs, side_ncc, L, t, fps):
@@ -317,6 +296,49 @@ def correct(ins, omc, breakpoints, shifts, fps, sl=None, rates=None, use=None, r
     (rates x absolute offsets in ms), plus these diagnostics.
     """
     n = len(omc)
+    cuts = [0] + [int(round(ts * fps)) for ts, *_ in breakpoints] + [n]
+    segs = list(zip(cuts, cuts[1:]))
+    fit_segment, grid = _segment_fitter(ins, omc, fps, sl, rates, use, ref_use)
+    fitted = [fit_segment(a, b, shift) for (a, b), shift in zip(segs, shifts)]
+    search = dict(coarse_steps=(grid.coarse_step, P.CORR_OFFSETS_MS.coarse_step),
+                  coarse=[s.coarse for s in fitted], fine=[s.fine for s in fitted],
+                  offset_windows=[s.offset_window for s in fitted], support=[s.support for s in fitted],
+                  rate_levels=[s.rate_levels for s in fitted])
+    return dict(segs=segs, cut_times=[a / fps for a, _ in segs[1:]], offsets=[s.offset for s in fitted],
+                rates=[s.rate for s in fitted], centres=[s.centre for s in fitted],
+                active=[s.active for s in fitted], fit_status=[s.status for s in fitted],
+                rate_search=[s.rate_search for s in fitted],
+                fine_samples=[s.support[-1]['samples'] if s.support else None for s in fitted],
+                rate_spans=[s.rate_span for s in fitted],
+                rate_widths=[s.rate_span[1] - s.rate_span[0] if s.rate_span else float('inf') for s in fitted],
+                offset_spans=[s.offset_span for s in fitted], ellipses=[s.ellipse for s in fitted], search=search)
+
+
+@dataclass
+class _SegmentFit:
+    offset: float
+    rate: float
+    centre: float
+    active: bool
+    status: str
+    rate_search: dict
+    rate_span: tuple | None
+    offset_span: tuple | None
+    ellipse: dict | None
+    coarse: dict
+    fine: dict | None
+    offset_window: tuple | None
+    support: list
+    rate_levels: list
+
+
+def _segment_fitter(ins, omc, fps, sl, rates, use, ref_use):
+    """Prepare immutable pair inputs, then fit one segment at a time.
+
+    Each segment owns its support history and diagnostics. Local grid refinement
+    remains inside that segment's original frozen box.
+    """
+    n = len(omc)
     t = np.arange(n) / fps
     sl = sigproc.breakpoint_scored(n, fps) if sl is None else sl
     sensor = np.isfinite(ins).all(axis=1)
@@ -329,8 +351,6 @@ def correct(ins, omc, breakpoints, shifts, fps, sl=None, rates=None, use=None, r
     valid[:edge.start], valid[edge.stop:] = False, False
     grid = P.CORR_RATES_PPM if rates is None else rates
     rates, offsets_ms = grid.values, P.CORR_OFFSETS_MS.values
-    cuts = [0] + [int(round(ts * fps)) for ts, *_ in breakpoints] + [n]
-    segs = list(zip(cuts, cuts[1:]))
     w, activity = reference_motion(omc, fps, valid)
     moving = activity > P.MIN_EXCITATION
     ref = accel.reference(np.ascontiguousarray(sigproc.supported_reference(omc, fps, valid).T))
@@ -353,21 +373,17 @@ def correct(ins, omc, breakpoints, shifts, fps, sl=None, rates=None, use=None, r
         return (max(lo - step, 0) if top[0] == 0 else lo,
                 min(hi + step, length - 1) if top[-1] == hi - lo else hi)
 
-    keep = dict(coarse=[], fine=[], offset_windows=[], support=[], rate_levels=[])
-    offs, seg_rates, centres, active, statuses = [], [], [], [], []
-    rate_searches = []
-    rate_spans, offset_spans, ellipses = [], [], []
-    for (a, b), d0 in zip(segs, shifts):
+    def fit_segment(a, b, d0):
         fr = np.arange(max(a, sl.start, 0), min(b, sl.stop, n))
         fr = fr[sensor[fr]]
         ts = np.ascontiguousarray(t[fr])
         ws = w[fr]
         tc = float(np.dot(ws, ts) / ws.sum()) if ws.sum() else (a + b - 1) / (2 * fps)
-        centres.append(tc)                  # fixed while the fine support changes
+        # tc stays fixed while the fine support changes.
         cr, co = np.meshgrid(coarse_rows, coarse_cols, indexing='ij')
         cg = accel.intersection_nccs(ref, ts, np.ascontiguousarray(ins[fr].T),
             rates[cr.ravel()], d0 + offsets_ms[co.ravel()], tc, per_s, valid, fps, min_samples).reshape(cr.shape)
-        keep['coarse'].append(dict(rates=rates[coarse_rows], offsets=d0 + offsets_ms[coarse_cols], grid=cg))
+        coarse = dict(rates=rates[coarse_rows], offsets=d0 + offsets_ms[coarse_cols], grid=cg)
         history, fine, rate_span, off_span, ellipse = [], None, None, None, None
         levels = []
         rate_search = dict(initial_step_ppm=step_r, final_step_ppm=None, refinements=0,
@@ -440,27 +456,14 @@ def correct(ins, omc, breakpoints, shifts, fps, sl=None, rates=None, use=None, r
                                else peak_ellipse(fg, oo, rr))
                     break
                 rw, ow = wider_r, wider_o  # rebuild support AND every cell next round
-        on = status == 'fitted'
-        active.append(on)
-        statuses.append(status)
-        if not on:
+        active = status == 'fitted'
+        if not active:
             rate_search['status'] = 'not fitted'
-        rate_searches.append(rate_search)
-        offs.append(offset if on else float(d0))
-        seg_rates.append(rate if on else float('nan'))
-        rate_spans.append(rate_span)
-        offset_spans.append(off_span)
-        ellipses.append(ellipse)
-        keep['fine'].append(fine)
-        keep['rate_levels'].append(levels if on else [])
-        keep['offset_windows'].append((float(fine['offsets'][0]), float(fine['offsets'][-1])) if on else None)
-        keep['support'].append(history)
-    search = dict(coarse_steps=(grid.coarse_step, P.CORR_OFFSETS_MS.coarse_step), **keep)
-    return dict(segs=segs, cut_times=[a / fps for a, _ in segs[1:]], offsets=offs,
-                rates=seg_rates, centres=centres, active=active, fit_status=statuses, rate_search=rate_searches,
-                fine_samples=[h[-1]['samples'] if h else None for h in keep['support']], rate_spans=rate_spans,
-                rate_widths=[s_[1] - s_[0] if s_ else float('inf') for s_ in rate_spans],
-                offset_spans=offset_spans, ellipses=ellipses, search=search)
+        window = (float(fine['offsets'][0]), float(fine['offsets'][-1])) if active else None
+        return _SegmentFit(offset if active else float(d0), rate if active else float('nan'),
+                           tc, active, status, rate_search, rate_span, off_span, ellipse,
+                           coarse, fine, window, history, levels if active else [])
+    return fit_segment, grid
 
 
 def peak_ellipse(g, offsets, rates):
@@ -574,14 +577,8 @@ def warp(x, fps, corr, grid=None):
     frame, so only for series low-passed well below that already (the Newton check's forces; unfiltered
     only for display). ``grid`` optionally supplies a different reference grid in
     the same time origin, e.g. native mocap frames for a Newton check."""
-    t = np.arange(len(x)) / fps
-    grid = t if grid is None else np.asarray(grid)
-    out = np.full((len(grid),) + x.shape[1:], np.nan)
-    for (a, b), d0, tc, rate in zip(corr['segs'], corr['offsets'], corr['centres'], segment_rates(corr)):
-        tau = t[a:b] - d0 / 1000 - rate * 1e-6 * (t[a:b] - tc)
-        inside = (grid >= tau[0]) & (grid <= tau[-1])
-        out[inside] = interp(grid[inside], tau, x[a:b])
-    return out
+    grid = np.arange(len(x)) / fps if grid is None else np.asarray(grid)
+    return resampling.on_grid(x, corrected_times(len(x), fps, corr), corr['segs'], grid)
 
 
 def segment_rates(corr):
@@ -612,7 +609,7 @@ def merged_centre(corr, segs):
     return sum(corr['centres'][k] * n for k, n in zip(segs, lens)) / sum(lens)
 
 
-def merge_drift(tests, breakpoints, shifts, fit):
+def merge_drift(tests, breakpoints, shifts, fit, *, compare=None, comparisons=None):
     """The breakpoints that are a change of rate only, merged. The breakpoint search gives each segment a
     constant shift, so over a long take a steady clock drift alone can pass its tests (each half its own
     shift); the correction then fits each segment's rate and the two lines meet. A breakpoint whose step
@@ -622,7 +619,10 @@ def merge_drift(tests, breakpoints, shifts, fit):
     offset there is off the longer part's own by the rate times the distance of the centres, which can lie
     beyond the offsets searched. ``fit(breakpoints, shifts)`` is the pair's correction as a tuple (corr
     (correct()), its corrected NCC, ...). The tests (find_breakpoints()) of the dropped breakpoints are
-    marked as not accepted. Returns the breakpoints, shifts and fit kept."""
+    marked as not accepted. ``compare(first, second)`` supplies common-support NCCs and a status;
+    incomparable candidates cannot replace the current model. ``comparisons`` collects decision records.
+    Omitting compare retains the scalar-score callback interface for compatibility.
+    Returns the breakpoints, shifts and fit kept."""
     best = fit(breakpoints, shifts)
     while breakpoints:
         corr = best[0]
@@ -635,7 +635,15 @@ def merge_drift(tests, breakpoints, shifts, fit):
             merged = (breakpoints[:k] + breakpoints[k + 1:],
                       shifts[:k] + [line_at(corr, longer, merged_centre(corr, (k, k + 1)))] + shifts[k + 2:])
             trial = fit(*merged)
-            if best[1] - trial[1] <= P.MERGE_MAX_NCC_LOSS:
+            comparison = (compare(best, trial) if compare is not None else
+                          dict(status='ok', ncc=[best[1], trial[1]]))
+            accepted = bool(comparison['status'] == 'ok'
+                            and comparison['ncc'][0] - comparison['ncc'][1] <= P.MERGE_MAX_NCC_LOSS)
+            if comparisons is not None:
+                comparisons.append(dict(comparison, stage='merge', order=['current', 'merged'],
+                                        breakpoint_s=float(breakpoints[k][0]),
+                                        max_ncc_loss=float(P.MERGE_MAX_NCC_LOSS), accepted=accepted))
+            if accepted:
                 for test in tests:
                     if test[3] == breakpoints[k][0]:
                         test[5] = False
@@ -646,23 +654,36 @@ def merge_drift(tests, breakpoints, shifts, fit):
     return breakpoints, shifts, best
 
 
-def misfit_check(tests, breakpoints, shifts, best, fit):
+def misfit_check(tests, breakpoints, shifts, best, fit, *, compare=None, comparisons=None):
     """The breakpoints left after merge_drift() (``best``: their fit) against none: the pair as one segment,
     searched around the longest segment's line at the take's centre. They are kept when they remove at least
     MIN_MISFIT_REMOVED of the misfit 1 - NCC of the one segment (a drift is taken up by the rate in either, a step
     only by the segments); otherwise the one segment is used and their tests are marked as not accepted.
     A perfect one-segment fit has no misfit to remove and rejects the breakpoints.
     ``fit`` as in merge_drift(). Returns the breakpoints, shifts and fit used, and the check: the NCC of the one
-    segment and of the segments, the misfit removed and whether they are kept (None without breakpoints)."""
+    segment and of the segments on common support, the misfit removed and whether they are kept
+    (None without breakpoints). An insufficient/undefined common comparison keeps the current segmented model.
+    Omitting compare retains the scalar-score callback interface for compatibility."""
     if not breakpoints:
         return breakpoints, shifts, best, None
     corr = best[0]
     longest = max(range(len(corr['segs'])), key=lambda k: corr['segs'][k][1] - corr['segs'][k][0])
     one_shift = [line_at(corr, longest, merged_centre(corr, range(len(corr['segs']))))]
     one = fit([], one_shift)
-    removed = 0.0 if one[1] >= 1 else 1 - (1 - best[1]) / (1 - one[1])
-    check = dict(single=float(one[1]), segmented=float(best[1]), removed=float(removed),
-                 kept=bool(one[1] < 1 and removed >= P.MIN_MISFIT_REMOVED))
+    comparison = (compare(one, best) if compare is not None else
+                  dict(status='ok', ncc=[one[1], best[1]]))
+    single, segmented = comparison['ncc']
+    if comparison['status'] == 'ok':
+        removed = 0.0 if single >= 1 else 1 - (1 - segmented) / (1 - single)
+        check = dict(single=float(single), segmented=float(segmented), removed=float(removed),
+                     kept=bool(single < 1 and removed >= P.MIN_MISFIT_REMOVED))
+    else:
+        check = dict(single=float(single), segmented=float(segmented), removed=float('nan'),
+                     kept=True, status=comparison['status'])
+    if comparisons is not None:
+        comparisons.append(dict(comparison, stage='misfit', order=['single', 'segmented'],
+                                min_misfit_removed=float(P.MIN_MISFIT_REMOVED),
+                                removed=check['removed'], kept=check['kept']))
     if check['kept']:
         return breakpoints, shifts, best, check
     for test in tests:

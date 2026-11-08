@@ -28,41 +28,41 @@
 
 ## 校正结果与固定半径基线的比较
 
-828 条双脚记录全部可评分并给出校正。相对固定 ±50 ms 的基线，自适应与弱峰回退共改变 32 条校正量，240 条最终选择 0 ms；最终范围 **-1000…+970 ms**，86 条绝对校正量 ≥100 ms。
+以下统计使用 [ImbalanSense 模型评估](imbalansense.md#结果)所标识的固定模型；概率和回退触发情况依赖该模型，不能作为其他模型必须满足的测试常量。
+
+828 条双脚记录全部可评分并给出校正。相对固定 ±50 ms 的基线，自适应与弱峰回退共改变 33 条校正量，240 条最终选择 0 ms；最终范围 **-1000…+970 ms**，86 条绝对校正量 ≥100 ms。
 
 | 判别头 | 导出时 P(desync) ≥0.5 | 固定 ±50 ms 基线校正后 | 边界扩展及弱峰回退校正后 | 相对基线增加的标记 |
 |---|---:|---:|---:|---:|
-| logistic | 309 / 828 | 28 / 828 | 0 / 828 | 0 |
-| Platt | 175 / 828 | 19 / 828 | 1 / 828 | 0 |
+| logistic | 308 / 828 | 28 / 828 | 0 / 828 | 0 |
+| Platt | 175 / 828 | 19 / 828 | 0 / 828 | 0 |
 
-带边界扩展和弱峰回退的校正后，仍被判别头标记的仅 **1 条**（HC_18/13_f，Platt≈0.511，logistic≈0.021）。它的 0.340 已是整条扫描最高评分，保留校正与概率。仅使用上升边界扩展、不启用弱峰回退时，另有 4 条记录停在弱内部峰，logistic≈0.97；这些记录的限定邻域内存在强峰，由下节的回退规则处理。另有 4 条记录的搜索边界仍在上升，但评分改善不足 0.02，因此保留初始校正并单列 caveat。校正后的分数来自同一条模型评分曲线，是一致性检查，不是独立验证。起止差只是假设锚点，不能作为时钟偏差真值；大幅校正仍有整步/半步周期混叠歧义。每条记录仅拟合常数平移，不估计漂移或中途跳变。
+带边界扩展和弱峰回退的校正后，两个判别头均无记录达到 0.5。HC_18/13_f 的最高评分约 0.350，校正保留初始的 +20 ms；Platt≈0.49685，logistic≈0.01485。低于概率阈值不等于独立确认同步，也不应通过调整校正或判别头把该记录推到阈值另一侧。当前模型的 HC_05/06_f、HC_05/08_s 两条记录触发经窗口确认的弱峰回退；HC_05/07_s、HC_05/11_n 则通过上升边界扩展恢复强峰。另有 3 条记录的搜索边界仍在上升，但评分改善不足 0.02，因此保留初始校正并单列 caveat。校正后的分数来自同一条模型评分曲线，是一致性检查，不是独立验证。起止差只是假设锚点，不能作为时钟偏差真值；大幅校正仍有整步/半步周期混叠歧义。每条记录仅拟合常数平移，不估计漂移或中途跳变。
 
 ### 弱内部峰的回退条件
 
 仅当选中原始评分 <0.1，才在原始 0/head/tail 候选的完整邻域中搜索（允许越过局部低谷），上限 `min(300 ms, 估计步幅周期 ×30%)`，仍拒绝整步/半步跳转和仍在上升的边界。新峰须达到 0.5；再重新逐窗口扫描，至少 3 个窗口，至少 75% 窗口同时满足“新零点评分 ≥0.5、最佳残差 ≤30 ms”才接受。窗口可能重叠，这是一致性证据，不是独立时间真值。
 
-| 记录 | 仅边界扩展的校正 | 加入弱峰回退的校正 | 回退校正的宽扫描评分 | 窗口支持 |
+| 记录 | 初始固定半径校正 | 加入弱峰回退的校正 | 回退校正的宽扫描评分 | 窗口支持 |
 |---|---:|---:|---:|---:|
-| HC_05/06_f | −340 ms | −600 ms | 0.836 | 9/9 |
-| HC_05/07_s | 0 ms | −280 ms | 0.733 | 9/9 |
-| HC_05/08_s | −50 ms | −330 ms | 0.728 | 9/9 |
-| HC_05/11_n | −10 ms | −290 ms | 0.817 | 9/9 |
+| HC_05/06_f | −320 ms | −600 ms | 0.842 | 9/9 |
+| HC_05/08_s | +50 ms | −330 ms | 0.741 | 9/9 |
 
 alignment JSON 中的 `rescue_status`、`rescue_correction_ms`、`rescue_score`、`rescue_vote_fraction` 和 `rescue_windows` 记录回退候选及窗口确认结果。index 主表的 after 列表示 logistic，两个判别头的完整结果在单记录页面、诊断报告和 alignment 中。
 
 ## 三数据集的固定半径与自适应搜索对照
 
-对照包含 ImbalanSense（720 条）、GaitVibe（74 条）与 Wipperman（828 条），共 1622 条。两种搜索使用同一份预训练模型、窗口和评分曲线：**基线**仅在 0/head/tail 各自固定 ±50 ms 内取峰；**自适应方法**增加上升边界扩展和受限弱峰回退。曲线覆盖不足时补算候选局部扫描（ImbalanSense 10 次、Wipperman 7 次）。三个审计均采用同一受限自适应方法，以下以固定 ±50 ms 搜索作为比较基线。
+对照包含 ImbalanSense（720 条）、GaitVibe（74 条）与 Wipperman（828 条），共 1622 条。两种搜索使用同一份预训练模型、窗口和评分曲线：**基线**仅在 0/head/tail 各自固定 ±50 ms 内取峰；**自适应方法**增加上升边界扩展和受限弱峰回退。曲线覆盖不足时补算候选局部扫描。三个审计均采用同一受限自适应方法，以下以固定 ±50 ms 搜索作为比较基线。
 
 | 数据集 | 相对基线的校正量改变 | logistic 标记数，基线→自适应 | Platt 标记数，基线→自适应 | 相对基线增加的标记（任一头） | 接近整步/半步的额外跳转 |
 |---|---:|---:|---:|---:|---:|
 | ImbalanSense | 0 / 720 | 0→0 | 0→0 | 0 | 0 |
 | GaitVibe | 1 / 74 | 0→0 | 9→9 | 0 | 0 |
-| Wipperman | 32 / 828 | 28→0 | 19→1 | 0 | 0 |
+| Wipperman | 33 / 828 | 28→0 | 19→0 | 0 | 0 |
 
-GaitVibe 的自适应候选只有 `P4/foot_drag` 与固定半径基线不同：+70→+90 ms，模型评分约 0.537→0.566，检查窗口内的最佳残余平移从 +20 ms 变为 0。其终点差代理误差由 50 增至 70 ms，说明时间戳代理与模型评分并不总一致；评分提升不是独立验证的改善。GaitVibe 正式审计采用 +90 ms；其余 73 条与固定半径基线的校正量一致。GaitVibe index 的 after 列表示 logistic，Platt 的高值在单记录页面和诊断报告中保留。
+GaitVibe 的自适应候选只有 `P4/foot_drag` 与固定半径基线不同：+70→+90 ms，模型评分约 0.553→0.574，检查窗口内的最佳残余平移从 +20 ms 变为 0。其终点差代理误差由 50 增至 70 ms，说明时间戳代理与模型评分并不总一致；评分提升不是独立验证的改善。GaitVibe 正式审计采用 +90 ms；其余 73 条与固定半径基线的校正量一致。GaitVibe index 的 after 列表示 logistic，Platt 的高值在单记录页面和诊断报告中保留。
 
-自适应搜索实现见 [lr_refine.py](../../../src/audit_core/lr_refine.py)，由三个审计入口共同调用；窗口确认和候选局部扫描共用 ImbalanSense 的评分模块。三个数据集使用的编码器、归一化和判别头哈希一致。
+自适应搜索实现见 [lr_refine.py](../../../src/audit_core/lr_refine.py)，由三个审计入口共同调用；窗口确认和候选局部扫描共用 [lr_score.py](../../../src/audit_core/lr_score.py)。三个数据集使用的编码器、归一化和判别头哈希一致。
 
 ## 运行与产物
 
@@ -71,7 +71,7 @@ OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
   python src/audit_wipperman.py cfg/audit_wipperman.yaml
 ```
 
-入口 `src/audit_wipperman.py`，包 `src/audits/wipperman/`，配置 `cfg/audit_wipperman.yaml`。阶段 `model fit report pages` 可单独运行；没有训练阶段。读取格点复用 GaitVibe 的 OpenGo reader，编码器与评分器复用 ImbalanSense，自适应校正复用共享模块 `audit_core.lr_refine`，步幅估计与窗口确认也由共享评分模块实现。
+入口 `src/audit_wipperman.py`，包 `src/audits/wipperman/`，配置 `cfg/audit_wipperman.yaml`。阶段 `model fit report pages` 可单独运行；没有训练阶段。直接使用 ImbalanSense 审计训练的模型与判别头；读取格点、编码器与评分器的共享实现分别位于 `audit_core.opengo`、`audit_core.lr_model` 和 `audit_core.lr_score`，自适应校正位于 `audit_core.lr_refine`。
 
 运行后在输出目录生成：`index.html`、828 份每记录 before / after / shift-search 交互图、`wipperman.html` 汇总图、`training.html` 与 `calibration.html`（原模型在六个参考数据集上的训练与评估结果）、`report.md`、逐记录分数与校正 CSV、评分曲线 NPZ、`wipperman_alignment.json` 和独立 `reconstruct.py`。alignment 包含 sources、coverage、caveats、excluded 与模型 provenance，以及 `initial_correction_ms`、`refinement_ms`、`refinement_limit_ms`、`refinement_status`、`score_gain`、`stride_ms`、`search_boundary` 和 `periodic_rejected`。index 主表给出校正与概率；邻域半径和搜索状态见说明、单记录页面及 alignment，单记录图同时标出固定半径初始校正与自适应校正。
 

@@ -3,7 +3,7 @@ OpenGo insole text exports (Dong, Rose & Noh 2026).
 
 Method (the model is the ImbalanSense audit's, trained there and not retrained here)
 --------------------------------------------------------------------------------------
-An L/R alignment encoder (encoder: MoCo v3): a time-resolved encoder whose score for a left and a right window is the
+An L/R alignment encoder (audit_core.lr_model: MoCo v3): a time-resolved encoder whose score for a left and a right window is the
 mean per-timestep cosine of their embeddings, high only when both feet are read at the same instant. Trained
 contrastively on six audited public datasets (both feet moved onto the reference clock by their audit corrections: in
 sync by construction; the right foot shifted by 30-200 ms as the negatives). Two heads give P(desync): Platt on the
@@ -24,4 +24,7 @@ adaptive neighbourhoods, score-gain and period guards, and window-confirmed weak
 Run as python src/audit_gaitvibe.py cfg/audit_gaitvibe.yaml. Modules in reading order: settings (the config), data
 (the sessions), fit (scores and corrections), report (report.md and the alignment file), pages (index.html, the session
 pages). The dataset and the audit's results in prose: the audit note doc/audit_note/dataset/gaitvibe.md.
+
+Shared page construction and diagnostics use audit_core.lr_pages; shared report tables
+and release projections use audit_core.lr_report. Dataset modules retain their metadata and adapters.
 """

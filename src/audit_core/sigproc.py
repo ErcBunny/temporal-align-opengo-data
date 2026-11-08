@@ -8,6 +8,7 @@ from scipy.ndimage import median_filter
 from scipy.signal import butter, fftconvolve, filtfilt
 
 from . import params as P
+from .resampling import interpolate as interp
 
 FEET = ['L_Foot', 'R_Foot']
 # The channels a foot pair can be fitted on (methods.foot_channels): the |acc| and the |angular velocity|.
@@ -125,13 +126,6 @@ def channel_nccs(aligned, ref, tau, fps, use0, use, ref_use=None):
             for c in FOOT_CHANNEL_NAMES}
 
 
-def interp(x, xp, fp):
-    """np.interp of fp, 1-D or each column of (n, channels)."""
-    if fp.ndim == 1:
-        return np.interp(x, xp, fp)
-    return np.column_stack([np.interp(x, xp, fp[:, k]) for k in range(fp.shape[1])])
-
-
 def breakpoint_scored(n, fps):
     """Sensor frames available to estimation in both stages: filter edges only, no lag pre-crop."""
     edge = int(round(P.EDGE_S * fps))
@@ -140,8 +134,9 @@ def breakpoint_scored(n, fps):
 
 def scored(n, fps):
     """Legacy post-fit decision window: the take without CP_MAX_SHIFT_S + EDGE_S.
-    Keep this unchanged for merge/misfit and quality decisions. New reports use
-    audit_core.reporting; estimation uses breakpoint_scored()."""
+    Candidate decision masks are based on this window; merge/misfit uses their
+    intersection and quality scores retain their own support. Public reports
+    use audit_core.reporting; estimation uses breakpoint_scored()."""
     margin = int(round((P.CP_MAX_SHIFT_S + P.EDGE_S) * fps))
     return slice(margin, n - margin)
 

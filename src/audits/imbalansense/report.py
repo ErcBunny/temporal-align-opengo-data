@@ -7,33 +7,19 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from audit_core import lr_report as _lr_report
+from audit_core import lr_snapshot
+
 from audit_core import lr_refine
 
 from .calibrate import OUTPUTS
 from .settings import resolve
 from .data import TIMING, read
 
-LABELS = {('ours', 'p_platt'): 'Platt (zero-lag score)', ('ours', 'p_logit'): 'logistic (the sweep)'}
-
-
-def label_of(model, head):
-    """LABELS for a model and an evaluation.csv / rates_by_shift.csv head ('platt', 'logit')."""
-    return LABELS[(model, 'p_' + head)]
-
-
-def table(df, floatfmt=3):
-    cols = list(df.columns)
-    fmt = lambda v: (f'{v:.{floatfmt}f}' if isinstance(v, float) and np.isfinite(v) else
-                     '' if isinstance(v, float) else str(v))
-    lines = ['| ' + ' | '.join(cols) + ' |', '|' + '---|' * len(cols)]
-    lines += ['| ' + ' | '.join(fmt(v) for v in r) + ' |' for r in df.itertuples(index=False)]
-    return '\n'.join(lines)
-
-
-def timing_text():
-    return ('Timing class, by each foot\'s first and last sample in the export (right minus left, within 40 ms): '
-            'both ends agree; starts agree (the ends do not); ends agree (the starts do not); shifted, same length '
-            '(neither, but the spans are equal: the whole recording shifted); neither agrees.')
+LABELS = _lr_report.LABELS
+label_of = _lr_report.label_of
+table = _lr_report.table
+timing_text = _lr_report.timing_text
 
 
 ALIGNMENT_FILE = 'imbalansense_alignment.json'
@@ -144,7 +130,7 @@ def write(cfg):
     config = Path(cfg['_path'])
     if config.resolve() != (out / 'config.yaml').resolve():
         shutil.copyfile(config, out / 'config.yaml')
-    root = resolve(cfg['paths']['corpus'])
+    corpus_tables = lr_snapshot.tables(out, fallback=resolve(cfg['paths']['corpus']))
     s = cfg['session']
     md = ['# ImbalanSense (Liu 2026) L/R sync audit', '',
           'The L/R alignment encoder trained here; two heads give P(desync): Platt on the zero-lag score, logistic on '
@@ -152,8 +138,8 @@ def write(cfg):
 
     split = pd.read_csv(out / 'split.csv', dtype={'subject': str})
     rows = []
-    for d in cfg['corpus']['datasets']:
-        t = pd.read_csv(root / f'{d}.csv', dtype={'subject': str})
+    for d, path in corpus_tables.items():
+        t = pd.read_csv(path, dtype={'subject': str})
         sp = split[split['dataset'] == d]['split'].value_counts()
         rows.append(dict(dataset=d, takes=t['take'].nunique(), runs=len(t),
                          hours=t['length'].sum() * cfg['data']['grid_ms'] / 3.6e6,

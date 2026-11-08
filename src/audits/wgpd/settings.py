@@ -20,14 +20,13 @@ WALKWAY = {'L_Foot': 'walkway_L', 'R_Foot': 'walkway_R'}
 WALKWAY_LABELS = {'walkway_L': 'L Walkway', 'walkway_R': 'R Walkway'}
 # The Newton check's reference (labels in figures.NEWTON_LABELS).
 NEWTON_REFS = ['lowerback']
-figures.NEWTON_LABELS['lowerback'] = 'L4/L5 IMU'
+NEWTON_LABELS = {'lowerback': 'L4/L5 IMU'}
 NEWTON_DESCRIPTIONS = {
     'lowerback': 'the LowerBack (L4/L5) Xsens FreeAcc_U, its vertical acc in the earth frame with gravity removed '
                  'by the Xsens filter: a proxy for the centre of mass (the 13 IMUs give no segment positions)',
 }
 # The bands of the Xsens error frames and of the walkway check's frames off the mat, in their light versions.
-figures.PAIR_COLORS['Xsens error'] = figures.GRAY
-figures.PAIR_COLORS['off mat'] = '#A0A0A0'
+PAIR_COLORS = {'Xsens error': figures.GRAY, 'off mat': '#A0A0A0'}
 
 
 # The settings, all from the config (load_config); main() and the worker processes set these module
@@ -151,7 +150,9 @@ def apply_settings(settings):
     """Overwrite the tunable module constants, here and the shared code's (worker processes do not see
     main()'s values)."""
     globals().update(settings)
-    P.apply(settings)
+    configuration = P.configure(settings)
+    figures.apply_style(pair_colors=PAIR_COLORS, newton_labels=NEWTON_LABELS)
+    return configuration
 
 
 def load_config(path):

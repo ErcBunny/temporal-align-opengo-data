@@ -3,7 +3,7 @@ and checks."""
 
 import numpy as np
 
-from audit_core import fitting, sigproc
+from audit_core import fitting, pipeline, sigproc
 
 from . import settings as S
 from .settings import FEET
@@ -107,12 +107,20 @@ def segmentation(s, tx, fps):
 
     def fit(bps, search_shifts):
         seg = align([int(round(ts * fps)) for ts, *_ in bps], search_shifts)
-        return seg, aligned_ncc(ins, omc, seg, fps, sl, data)
+        tau = fitting.corrected_times(len(ins), fps, seg)
+        ref_at = sigproc.at_times(omc, tau, fps)
+        use = np.zeros(len(ins), bool)
+        use[sl] = True
+        use &= data & np.isfinite(ref_at).all(axis=1)
+        return pipeline.PairEvaluation(seg, sigproc.ncc0(ins[use], ref_at[use]), tau, ref_at, use)
 
-    unmerged, left, check = [], [], None
+    unmerged, left, check, comparisons = [], [], None, []
     if candidates:
-        unmerged, d_left, best = fitting.merge_drift(tests, list(candidates), list(shifts), fit)
-        left, _, (seg, _), check = fitting.misfit_check(tests, unmerged, d_left, best, fit)
+        selected = pipeline.select_candidates(tests, list(candidates), list(shifts), fit,
+                                               sensor=ins, fps=fps, native_frame_origin=f0)
+        unmerged, left, check = selected.merged_breakpoints, selected.breakpoints, selected.check
+        seg = selected.best.correction
+        comparisons = seg.get('selection_comparisons', [])
     corr = align([], [best_constant_shift(ins, omc, fps, search_sl, search_data, search_reference)])
     out = dict(candidates=[(float(xs(ts)), d2 - d1) for ts, d1, d2, _ in candidates],
                merged=[float(xs(c[0])) for c in candidates if c not in unmerged],
@@ -120,6 +128,8 @@ def segmentation(s, tx, fps):
                ncc=dict(official=sigproc.ncc0(ins[sl][data[sl]], omc[sl][data[sl]]),
                         single=aligned_ncc(ins, omc, corr, fps, sl, data), segmented=None),
                misfit_removed=None, keep=False)
+    if comparisons:
+        out['selection_comparisons'] = comparisons
     cuts = []
     if check:
         out['ncc'].update(single=check['single'], segmented=check['segmented'])
@@ -147,7 +157,7 @@ def segmentation(s, tx, fps):
         maps.append((float(tau[a] - slope * a), float(slope)))
     out.update(corr=corr, r0=0, tau=tau, ref_at=at_times(s['xsens_acc'], tx, tau), segs=segs, seg_index=seg_index,
                maps=maps, midpoints=[(a + b - 1 - 2 * f0) / (2 * fps) for a, b in segs],
-               ncc_corr=out['ncc']['segmented'] if out['keep'] else out['ncc']['single'],
+               ncc_corr=sigproc.ncc0(ins[use], ref_at[use]),
                rms=(sigproc.rms(ins[sl][data[sl]], omc[sl][data[sl]]), sigproc.rms(ins[use], ref_at[use])),
                margin=fitting.peak_margin(ins, omc, corr, fps, sl=sl, use=data, ref_use=search_reference),
                ncc_channels=sigproc.channel_nccs(ins_c, omc_c, tau_u, fps, use0, use),

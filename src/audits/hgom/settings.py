@@ -26,8 +26,10 @@ def apply_settings(settings):
     """Overwrite the tunable module constants, here and the shared code's (worker processes do not see
     main()'s values)."""
     globals().update(settings)
-    P.apply(settings)
-    figures.NEWTON_LABELS[NEWTON_REF] = f'{settings["NEWTON_SITE"]} Physilog |a|'
+    configuration = P.configure(settings)
+    figures.apply_style(pair_colors=PAIR_COLORS,
+                        newton_labels={NEWTON_REF: f'{settings["NEWTON_SITE"]} Physilog |a|'})
+    return configuration
 
 
 # The settings, all from the config (load_config); main() and the worker processes set these module
@@ -153,11 +155,11 @@ def load_config(path):
 
 
 # The bands of the QTM recordings on the session pages, drawn in their light version.
-figures.PAIR_COLORS.update({'uncropped trial': '#7F8FAD', 'cropped trial': '#E69F00', 'rod impact': '#D1495B'})
+PAIR_COLORS = {'uncropped trial': '#7F8FAD', 'cropped trial': '#E69F00', 'rod impact': '#D1495B'}
 # The OMC references of the trials (the anatomical foot) and the plate force of each foot.
 OMC_COLOR = figures.C3
 PLATE_COLORS = {'L_Foot': figures.C5, 'R_Foot': figures.C4}
 # The colors of the Physilog sync subplot: one per slave site.
-figures.PAIR_COLORS.update({site: color for site, color in zip(
+PAIR_COLORS.update({site: color for site, color in zip(
     ['LF', 'RF', 'LS', 'RS', 'LT', 'RT', 'SA', 'TR'],
     [figures.C0, figures.C1, figures.C2, figures.C3, figures.C4, figures.C5, '#FF6692', '#B6E880'])})

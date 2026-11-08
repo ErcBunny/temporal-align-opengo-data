@@ -3,13 +3,26 @@ src/audits/<dataset>/) is built on it with its own loading, signals, figure, ind
 
 Modules
 -------
-- params: the tunable settings the shared code reads (P.NAME), set from the audit's config (apply())
+- params: configuration snapshots and scopes, with compatible P.NAME reads; configure() selects an audit
 - configspec: config types, the sections every audit has, load()
 - sigproc: filters, OMC-style derivatives, the feet's channels, NCC and residual, NCC delta
 - inertial: selectable insole acc magnitude (offlineVQF world frame by default, Mahony world frame, or body frame)
 - deleva: de Leva's segment parameters (the centre of mass of the Newton check)
+- geometry: rigid marker rotations, filled marker positions and trusted optical-reference support
+- resampling: segment-local interpolation with explicit missing-sample policies
+- opengo: text-export parsing, timing classes and bounded gap filling; dataset adapters retain their grids
 - lr_refine: bounded adaptive refinement of the learned L/R timing candidates
+- lr_model, lr_windows, lr_score: shared encoder, training windows and learned L/R score sweeps
+- lr_audit: learned L/R inference, calibrated heads and output tables
+- lr_config: shared inference-only L/R configuration schema and validation
+- lr_pages: learned L/R recording, training and calibration figures and page workers
+- lr_report: learned L/R report statistics and per-recording alignment projections
+- lr_snapshot: training-corpus table and array identities bound to model, split and head hashes
 - fitting: the breakpoint search and the per-segment correction of a pair
+- pipeline: common reference-pair orchestration, retaining each dataset's decision support
+- results: lightweight pair projections; datasets project their own take summaries before rendering
+- reporting: paired empirical report metrics, separate from legacy decision metrics
+- legacy_costs: compatibility residual/fixed-support objectives, outside current breakpoint estimation
 - breakpoint_costs: real-pair NCC lag proposals and common-sample SSE split gains
 - ncc_costs: fixed-support NCC statistics used by the legacy acceleration utilities
 - ncc_best_gpu: fused float64 sufficient statistics for those NCC refits on the GPU
@@ -60,8 +73,13 @@ is below merge_max_step_ms and without which the corrected NCC drops by no more 
 merged (smallest step first, the merged segment searched around its longer part's line; fitting.merge_drift()).
 The breakpoints left are kept only if they remove at least min_misfit_removed of the misfit 1 - NCC of the pair
 as one segment (fitting.misfit_check()): splitting must explain clearly more than a drift does. A perfect
-one-segment fit has no misfit to remove and keeps no breakpoints. All of these are
-in the config's breakpoints section.
+one-segment fit has no misfit to remove and keeps no breakpoints. Each candidate pair is scored on
+the intersection of its original decision masks, with finite sensor/reference values, at least
+max(2, ceil(min_common_s * fps)) frames, and channel demeaning on that same sample set.
+An insufficient or undefined comparison keeps the current model. Its sample identities, counts,
+own-support/common NCCs and decision are recorded in decision_metrics.selection_comparisons
+within each pair's namespace. These comparisons do not refit candidates or use reporting guards.
+Thresholds are in the config's breakpoints section.
 
 Correction
 ----------

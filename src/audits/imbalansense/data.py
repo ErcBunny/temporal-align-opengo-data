@@ -10,19 +10,18 @@ first samples were simultaneous (head), the residual shift would be +start_off (
 ones (tail), +end_off."""
 
 import numpy as np
-import pandas as pd
 
-from .corpus import FEET, TXT_SIDE, bridge, txt_columns
+from audit_core import opengo as _opengo
+from audit_core.opengo import FEET, TXT_SIDE, bridge, parse, txt_columns
+
+# Compatibility exports used by reports and reader/reconstruction checks.
+TIMING = _opengo.TIMING
+timing_class = _opengo.timing_class
 
 
 def read(path, max_gap):
     """(L, R, bad, timing) of one export."""
-    with open(path, encoding='utf-8') as f:
-        lines = [line for line in f if line.startswith('#')]
-    header = next(line for line in lines if line.startswith('# time'))[2:].rstrip('\r\n').split('\t')
-    df = pd.read_csv(path, sep='\t', comment='#', header=None, index_col=False)
-    df = df.iloc[:, :len(header)]
-    df.columns = header[:df.shape[1]]
+    df, _ = parse(path)
     x = {f: df[txt_columns(TXT_SIDE[f])].to_numpy(np.float64) for f in FEET}
     t = df['time'].to_numpy(np.float64)
     has = {f: np.isfinite(x[f]).all(axis=1) for f in FEET}
@@ -43,13 +42,3 @@ def read(path, max_gap):
     rgap = int((~has['R_Foot'][idx['R_Foot'][0]:idx['R_Foot'][-1]]).sum())
     return L, R, bad, dict(start_off_ms=start_off, span_diff_ms=span_diff, end_off_ms=start_off + span_diff,
                            overlap_s=(b - a) / 100, gap_rows_l=lgap, gap_rows_r=rgap, t0_s=float(t[a]))
-
-
-TIMING = ['both ends agree', 'starts agree', 'ends agree', 'shifted, same length', 'neither agrees']
-
-
-def timing_class(start_off, span_diff, t=40):
-    """The recording's timing class (TIMING) by its feet's first and last samples."""
-    end = start_off + span_diff
-    s0, e0, es = abs(start_off) <= t, abs(end) <= t, abs(span_diff) <= t
-    return TIMING[0] if s0 and e0 else TIMING[1] if s0 else TIMING[2] if e0 else TIMING[3] if es else TIMING[4]

@@ -86,18 +86,19 @@ def split_tests_text():
             f'{P.CP_MIN_SHIFT_MS:g} ms, sides spanning {P.CP_MIN_SPLIT_S:g} s and common-sample side NCC '
             f'at least {P.CP_MIN_SIDE_NCC:g}; lag search is ±{P.CP_MAX_SHIFT_S:g} s around the inherited lag. '
             'Different cuts may have different common samples. Final segment lags are refitted by '
-            'real-pair NCC. Fine correction freezes support in each box; reports use independent common-sample support; post-fit decisions retain their original scoring windows.')
+            'real-pair NCC. Fine correction freezes support in each box; reports use independent common-sample support; post-fit selection intersects the candidates\' original decision masks.')
 
 
 
 def merge_text(what='A breakpoint'):
     """The merge of breakpoints that only split a steady drift (fitting.merge_drift()) and the misfit check of
     those left (fitting.misfit_check())."""
+    from .fitting import SELECTION_POLICY
     return (f'{what} whose step is below {P.MERGE_MAX_STEP_MS:g} ms and without which the corrected NCC drops by at '
             f'most {P.MERGE_MAX_NCC_LOSS:g} is merged: a steady drift alone can pass the split tests, which give each '
             f'side a constant shift. The breakpoints left are kept only if they remove at least '
             f'{P.MIN_MISFIT_REMOVED:.0%} of the misfit 1 - NCC of the pair as one segment. '
-            'A perfect one-segment fit has no misfit to remove and keeps no breakpoints.')
+            'A perfect one-segment fit has no misfit to remove and keeps no breakpoints. ' + SELECTION_POLICY)
 
 
 def breaks_section(sensor='sensor', unit='frame', tests=None):
@@ -195,7 +196,8 @@ def reporting_window():
     return (f'identical common samples, with empirical native-recording edges {P.REPORT_EDGE_S:g} s '
             'and original missing observations excluded; internal gaps are not extended. No search-radius crop. '
             'Support counts, duration and coverage are in tooltips, take notes and alignment metadata. '
-            'Quality flags and selection retain their original decision scores')
+            'Quality flags use the selected model\'s own decision scores; merge/misfit compares candidates '
+            'on their intersected decision support')
 
 
 def ncc_section(over, details=(), before='as released'):

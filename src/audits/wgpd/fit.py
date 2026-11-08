@@ -3,10 +3,10 @@ and checks."""
 
 import numpy as np
 
-from audit_core import fitting, sigproc, reporting
+from audit_core import fitting, pipeline, sigproc, reporting
 
 from . import settings as S
-from .settings import FEET, FPS, SIDE, WALKWAY, WALKWAY_LABELS
+from .settings import FEET, FPS, WALKWAY, WALKWAY_LABELS
 from .signals import extract, force_series, on_mat, shank_sync, stride_period
 
 
@@ -100,11 +100,8 @@ def fit_foot(ins, ref, breakpoints, shifts, sensor_data, base, xsens_ok):
     """One foot's correction (fitting.correct()) for these breakpoints and search shifts, the corrected NCC, the
     corrected times, the reference at them and the frames counted as corrected (``base``: scored insole data,
     where the Xsens is error-free at the corrected time)."""
-    corr = fitting.correct(ins, ref, breakpoints, shifts, FPS, use=sensor_data, ref_use=xsens_ok)
-    tau = fitting.corrected_times(len(ins), FPS, corr)
-    ref_at = sigproc.at_times(ref, tau, FPS, ref_use=xsens_ok)
-    use = base & np.isfinite(ref_at).all(axis=1) & sigproc.valid_at(xsens_ok, tau, FPS)
-    return corr, sigproc.ncc0(ins[use], ref_at[use]), tau, ref_at, use
+    return pipeline.evaluator(ins, ref, FPS, base, use=sensor_data, ref_use=xsens_ok,
+        decision_valid=lambda tau: sigproc.valid_at(xsens_ok, tau, FPS))(breakpoints, shifts)
 
 
 def audit(data):
@@ -117,7 +114,6 @@ def audit(data):
     corrected (``use``) where the Xsens is error-free at its corrected time."""
     sig = extract(data)
     n = data['n']
-    t = np.arange(n) / FPS
     scored = np.zeros(n, bool)
     scored[sigproc.scored(n, FPS)] = True
     res = {}
@@ -125,21 +121,14 @@ def audit(data):
         s = sig[foot]
         ins, ref = s['fit'], s['fit_ref']
         use0 = scored & s['data'] & s['xsens_ok']
-        tests, breakpoints, shifts = fitting.find_breakpoints(
-            ins, ref, FPS, use=s['data'], ref_use=s['xsens_ok'])
         fit = lambda b, d: fit_foot(ins, ref, b, d, s['data'], scored & s['data'], s['xsens_ok'])
-        breakpoints, shifts, best = fitting.merge_drift(tests, breakpoints, shifts, fit)
-        breakpoints, shifts, (corr, _, tau, ref_at, use), _ = fitting.misfit_check(tests, breakpoints, shifts, best,
-                                                                                 fit)
-        res[foot] = dict(corr, tests=tests, breakpoints=breakpoints, tau=tau, ref_at=ref_at,
-                         ncc=(sigproc.ncc0(ins[use0], ref[use0]), sigproc.ncc0(ins[use], ref_at[use])),
-                         rms=(sigproc.rms(ins[use0], ref[use0]), sigproc.rms(ins[use], ref_at[use])),
-                         margin=fitting.peak_margin(ins, ref, corr, FPS, use=use0, ref_use=s['xsens_ok']),
-                         ncc_channels=sigproc.channel_nccs(
-                             {c: sigproc.bridge_gaps(s[f'{c}_lp']) for c in sigproc.FOOT_CHANNEL_NAMES},
-                             {c: sigproc.bridge_gaps(s[f'x{c}_lp']) for c in sigproc.FOOT_CHANNEL_NAMES},
-                             tau, FPS, use0, use, ref_use=s['xsens_ok']),
-                         check=fitting.residual_breakpoints(ins, ref_at, use, FPS, lambda v: np.interp(v, t, tau)))
+        selected = pipeline.search(ins, ref, FPS, fit, use=s['data'], ref_use=s['xsens_ok'])
+        _, _, tau, _, use = selected.best
+        res[foot] = pipeline.pair_result(selected, ins, ref, FPS, use0, margin_use=use0, ref_use=s['xsens_ok'])
+        res[foot]['ncc_channels'] = sigproc.channel_nccs(
+            {c: sigproc.bridge_gaps(s[f'{c}_lp']) for c in sigproc.FOOT_CHANNEL_NAMES},
+            {c: sigproc.bridge_gaps(s[f'x{c}_lp']) for c in sigproc.FOOT_CHANNEL_NAMES},
+            tau, FPS, use0, use, ref_use=s['xsens_ok'])
     force = {}
     for foot in FEET:
         raw, lp = force_series(data['feet'][foot])

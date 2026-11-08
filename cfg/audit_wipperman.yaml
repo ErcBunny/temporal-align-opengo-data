@@ -7,7 +7,7 @@
 paths:
   out: audit_ws/wipperman                 # report, alignment file, tables and pages
   model: audit_ws/imbalansense           # the trained L/R encoder and heads (best.pt, norm.npz, heads.json, ...)
-  model_corpus: data/derived/imbalansense/corpus   # the six audited datasets' corpus tables (report)
+  model_corpus: data/derived/imbalansense/corpus   # legacy fallback only; bound models supply their own corpus tables
   wipperman: data/public/wipperman_digital_wearable_insole_ML  # data/Moticon_timeseries/raw/*.txt
 
 data:

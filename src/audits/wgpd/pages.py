@@ -3,14 +3,15 @@ one worker process."""
 
 import numpy as np
 
-from audit_core import reporting, figures, fitting, pageshell, sigproc, takefigure
+from .results import summarize
+
+from audit_core import figures, pageshell, sigproc, takefigure
 from audit_core.inertial import acceleration_description
 
 from . import settings as S
-from .settings import FEET, FPS, NEWTON_REFS, SIDE, WALKWAY, WALKWAY_LABELS, apply_settings
+from .settings import FEET, FPS, WALKWAY, WALKWAY_LABELS, apply_settings
 from .data import load_take
-from .signals import sync_flags
-from .fit import audit, decide_status, take_flags
+from .fit import audit
 
 
 # Takes reviewed by hand: the Xsens reference is suspect though no automatic check can decide it. The flag is
@@ -48,13 +49,13 @@ def walkway_note(wx):
             + (f'; {", ".join(fit["flags"])}' if fit['flags'] else '') + (f'; per pass {passes} ms' if passes else ''))
 
 
-def build_panels(data):
+def build_panels(data, *, sig=None, res=None, summary=None):
     """Everything to draw for one take (a takefigure.Panels, top to bottom) and the per-take results for the index
     and the alignment file."""
-    sig, res = audit(data)
-    for foot in FEET:
-        res[foot]['flags'] = fitting.quality_flags(res[foot]) + sync_flags(res['sync'][foot])
-    status = decide_status(data, res)
+    if sig is None or res is None:
+        sig, res = audit(data)
+    if summary is None:
+        summary = summarize(data, sig, res)
     n = data['n']
     t = np.arange(n) / FPS
     lp = f' (LP {S.IMU_LOWPASS_HZ:g} Hz)' if S.IMU_LOWPASS_HZ > 0 else ''
@@ -206,41 +207,6 @@ def build_panels(data):
         p['vlines'] += [dict(x=i / FPS, color=figures.GRAY, ls='dot', width=2,
                              label=f'Xsens splice {i / FPS:.2f} s') for i in cont['splices']]
 
-    def ends(foot):
-        has, tau = sig[foot]['data'], res[foot]['tau']
-        a, b = int(np.argmax(has)), int(n - 1 - np.argmax(has[::-1]))
-        return dict(first_released_s=a / FPS, last_released_s=b / FPS, first_s=float(tau[a]), last_s=float(tau[b]))
-
-    keys = ('segs', 'cut_times', 'breakpoints', 'offsets', 'centres', 'rates', 'rate_widths', 'rate_spans',
-            'offset_spans', 'ellipses', 'fit_status', 'fine_samples', 'rate_search', 'ncc', 'rms', 'margin', 'active', 'flags', 'ncc_channels', 'reporting', 'decision_metrics')
-    nan2 = (float('nan'), float('nan'))
-    checks = {key: (res['checks'][key]['ncc'] if res['checks'][key] else nan2) for key in WALKWAY_LABELS}
-
-    def walkway_xsens(wx):
-        """The walkway on the Xsens clock (and on the insoles' as released) for the summary."""
-        if wx is None:
-            return None
-        fit = lambda f: None if f is None else dict(
-            offset=f['offsets'][0], offset_span=f['offset_spans'][0], rate=f['rates'][0],
-            rate_span=f['rate_spans'][0], centre=f['centres'][0], flags=f['flags'],
-            fit_status=f['fit_status'][0], fine_samples=f['fine_samples'][0], rate_search=f['rate_search'][0],
-            midpoint=(sum(f['segs'][0]) - 1) / (2 * FPS),
-            ncc=f['ncc'], rms=f['rms'], margin=f['margin'], reporting=f['reporting'])
-        return dict(cover_s=wx['cover_s'], stride_s=wx['stride_s'], max_shift_s=wx['max_shift_s'],
-                    xsens=fit(wx['xsens']), released=fit(wx['released']), passes=wx['passes'])
-
-    summary = ({foot: {key: res[foot][key] for key in keys} | {'ends': ends(foot), 'fps': FPS} for foot in FEET}
-               | {'Newton': {ref: (res['checks'][ref]['ncc'] if res['checks'][ref] else nan2) for ref in NEWTON_REFS},
-                  'walkway': checks, 'walkway_xsens': walkway_xsens(res['checks']['walkway_xsens']),
-                  'n_frames': n, 'last_frame_s': float(t[-1]),
-                  'insole_gaps': {SIDE[f]: data['feet'][f]['gaps'] for f in FEET},
-                  'xsens_errors': {SIDE[f]: data['feet'][f]['xsens_errors'] for f in FEET}
-                  | {'LowerBack': data['lowerback_errors']},
-                  'continuity': cont,
-                  'take_flags': take_flags(data, res) + status['flags'], 'native_units': data['native_units'],
-                  'weight_kg': data['weight_kg'], 'status': status, 'shank_sync': res['sync']})
-    summary['reporting'] = reporting.collect(res)
-    summary['decision_metrics'] = reporting.collect_decisions(res)
     panels.reporting = summary['reporting']
     return panels, summary
 
@@ -289,7 +255,9 @@ def page_job(job):
         write_skipped_page(out, name, info, data['reason'], prev_name, next_name)
         return name, info, None, data['reason']
     data['weight_kg'], data['task'] = weight, task
-    panels, summary = build_panels(data)
+    sig, res = audit(data)
+    summary = summarize(data, sig, res)
+    panels, summary = build_panels(data, sig=sig, res=res, summary=summary)
     summary['take_flags'] += MANUAL_TAKE_FLAGS.get(name, [])
     flags = summary['take_flags']
     title = (f'{name}  ({info["site"]}, {info["group"]}, ' + (f'{weight:g} kg' if weight else 'no body weight') + ')'

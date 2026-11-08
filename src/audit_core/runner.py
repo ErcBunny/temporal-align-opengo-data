@@ -13,7 +13,31 @@ from concurrent.futures import as_completed
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import accel
+from . import accel, configspec
+
+
+@contextlib.contextmanager
+def staging_directory(task, *, output_dirs=()):
+    """Temporary work in scratch, optionally relocated with AUDIT_SCRATCH_DIR.
+
+    Relative overrides follow the audit configuration's repository-relative path
+    convention. Releases and their output directories are never fallback roots.
+    """
+    if Path(task).name != task or task in ('.', '..'):
+        raise ValueError('Staging task must be one directory name')
+    root = configspec.resolve(os.environ.get('AUDIT_SCRATCH_DIR', 'scratch')).resolve()
+    stage_root = root / task
+    forbidden = [configspec.REPO_ROOT / 'audit_ws', *map(Path, output_dirs)]
+    if any(stage_root.is_relative_to(p.resolve()) for p in forbidden):
+        raise ValueError('Scratch staging must be outside audit_ws and release output directories')
+    try:
+        stage_root.mkdir(parents=True, exist_ok=True)
+        directory = tempfile.TemporaryDirectory(prefix='staging-', dir=stage_root)
+    except OSError as error:
+        raise RuntimeError('Cannot create scratch staging; set AUDIT_SCRATCH_DIR to a writable '
+                           'scratch workspace (no fallback to release output)') from error
+    with directory as path:
+        yield Path(path)
 
 
 class NoCacheHandler(SimpleHTTPRequestHandler):
@@ -94,14 +118,16 @@ def gpu_server():
             os.rmdir(folder)
 
 
-def run_jobs(pool, worker, jobs, label):
+def run_jobs(pool, worker, jobs, label, *, result_name=None):
     """worker() of every job in the pool; the results in the order of ``jobs``, each printed as it
-    completes by its first element."""
+    completes by its first element, or by ``result_name(result)`` when supplied."""
     futures = {pool.submit(worker, job): k for k, job in enumerate(jobs)}
     results = [None] * len(jobs)
     for i, fut in enumerate(as_completed(futures), 1):
         results[futures[fut]] = fut.result()
-        print(f'{label} [{i}/{len(jobs)}] {results[futures[fut]][0]}', flush=True)
+        result = results[futures[fut]]
+        name = result[0] if result_name is None else result_name(result)
+        print(f'{label} [{i}/{len(jobs)}] {name}', flush=True)
     return results
 
 
