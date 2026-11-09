@@ -63,7 +63,6 @@ MARGIN_EXCLUDE_MS: float
 # quality flags (fitting.quality_flags(); only in an audit with a quality section)
 QUALITY_MIN_NCC: float
 QUALITY_MIN_MARGIN: float
-QUALITY_SHIFT_EDGE_S: float
 # figures, pages and index
 CURVES: str
 MIN_WIDTH_PX: int

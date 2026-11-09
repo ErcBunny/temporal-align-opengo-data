@@ -133,12 +133,25 @@ def breakpoint_scored(n, fps):
 
 
 def scored(n, fps):
-    """Legacy post-fit decision window: the take without CP_MAX_SHIFT_S + EDGE_S.
-    Candidate decision masks are based on this window; merge/misfit uses their
-    intersection and quality scores retain their own support. Public reports
-    use audit_core.reporting; estimation uses breakpoint_scored()."""
-    margin = int(round((P.CP_MAX_SHIFT_S + P.EDGE_S) * fps))
-    return slice(margin, n - margin)
+    """Decision samples omit filter edges only, independently of the lag search range.
+
+    Original observation masks and each mapping's valid reference queries are
+    applied by callers. Candidate comparisons intersect those actual supports.
+    """
+    return breakpoint_scored(n, fps)
+
+
+def decision_reference_support(reference, fps, ref_use=None):
+    """Reference query eligibility, without changing interpolation knots or values."""
+    valid = np.isfinite(np.asarray(reference))
+    if valid.ndim > 1:
+        valid = valid.all(axis=tuple(range(1, valid.ndim)))
+    if ref_use is not None:
+        valid &= ref_use
+    edge = scored(len(valid), fps)
+    valid[:edge.start] = False
+    valid[edge.stop:] = False
+    return valid
 
 
 def ncc0(a, b):

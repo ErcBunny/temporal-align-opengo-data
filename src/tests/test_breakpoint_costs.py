@@ -116,7 +116,7 @@ def test_minimum_common_and_degenerate_cases():
 
 
 @patch.dict(os.environ, {'AUDIT_DEVICE': 'cpu'})
-def test_find_restores_edge_search_without_changing_metric_window():
+def test_search_and_decisions_keep_edge_samples_without_a_lag_margin():
     from audits.prism.settings import apply_settings,load_config
     apply_settings(load_config(ROOT/'cfg/audit_prism.yaml')[1])
     accel._mode=None
@@ -125,7 +125,7 @@ def test_find_restores_edge_search_without_changing_metric_window():
     ref=f(t);x=f(t-np.where(t<3.2,0,.1))
     _,bps,_=fitting.find_breakpoints(x,ref,100)
     assert bps and abs(bps[0][0]-3.2)<.1,bps
-    assert sigproc.scored(1600,100).start==60
+    assert sigproc.scored(1600,100).start==10
     assert sigproc.breakpoint_scored(1600,100).start==10
 
 

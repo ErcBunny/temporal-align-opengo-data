@@ -40,7 +40,8 @@ config loads through its own strict settings, and that only the audit's own stag
 are accepted (audits without stages reject stage arguments, staged audits reject
 unknown names). It does not run an audit.
 
-The shared reference pipeline retains each dataset's decision window. Merge/misfit
+The shared reference pipeline uses each dataset's filter-edge-protected decision window;
+max_shift_s only controls lag candidates and never reserves scoring support. Merge/misfit
 compares candidate NCCs on intersected decision masks, with min_common_s of finite
 samples. Insufficient or undefined common support keeps the current model; these
 comparisons are serialized in selection_comparisons within each pair's
@@ -50,8 +51,14 @@ fallback and perfect-single fits. KEDL's MVC coarse search excludes missing sens
 channel validity, retains per-channel standardization, and requires at least half
 of the joint-valid sensor frames at each lag. `test_kedl_coarse.py` checks these
 scores and the overlap rule against explicit real-pair NCC calculations.
-Candidate estimation and quality-score definitions remain unchanged. Incomparable
+Independent sensor/reference validity and common-support comparisons remain in force. Incomparable
 UnderPressure misfit summaries report the comparison status instead of a numeric gain.
+
+`test_dataset_decision_support.py` covers the actual dataset callers: PRISM saves
+the selection cohort in decision metrics; WGPD preserves unknown attribution,
+original walkway/force masks, shifted reference edges and per-lag coverage;
+KEDL and HUMAPS retain native continuous support across different frame grids.
+Its synthetic KEDL/HUMAPS checks execute search, correction and reporting.
 
 Learned page/report refactors retain recording order, missing-after probabilities,
 calibration curves, refinement diagnostics and dataset-specific descriptions.
@@ -153,3 +160,5 @@ metadata may retain `settings.correction.reference_upsample`; standalone
 reconstruction still uses its saved mapping. Shared reporting uses the cubic
 representation on CPU, while dataset-specific report inputs, masks and interpolation
 retain their own definitions. See [reference interpolation](../../doc/audit_note/reference_interpolation.md).
+
+`test_search_range_support.py` varies lag radii with fixed maps and checks identical decision support, scores, margins and quality across all seven reference configurations. It also checks KEDL eligibility, UnderPressure windows, real-pair walkway coarse search and attribution, independent walkway range configuration, and the removal of `quality.shift_edge_s`.

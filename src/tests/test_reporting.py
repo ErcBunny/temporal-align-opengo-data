@@ -93,8 +93,7 @@ def test_native_edges_preserve_gap_neighbors_independently_of_search_radius(monk
 
 
 def test_report_attachment_preserves_quality_decisions(monkeypatch):
-    for name, value in dict(QUALITY_MIN_NCC=.7, QUALITY_MIN_MARGIN=.1, CP_MAX_SHIFT_S=.5,
-                            QUALITY_SHIFT_EDGE_S=.1).items():
+    for name, value in dict(QUALITY_MIN_NCC=.7, QUALITY_MIN_MARGIN=.1).items():
         monkeypatch.setattr(P, name, value, raising=False)
     r = dict(ncc=(.1, .2), rms=(1., 1.), margin=.5, rate_spans=[None], offset_spans=[None], offsets=[0.])
     old = fitting.quality_flags(r)

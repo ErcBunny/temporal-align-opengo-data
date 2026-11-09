@@ -68,3 +68,5 @@ NCC delta 保持共享线型。`ncc_delta.max_gap_s` 默认 0.1 s：只插值两
 重建逐段进行，缺失数据继续留空，不复现作者按总时长重采样的训练处理。
 
 `newton_support_frames` 记录报告的 before/after 共同帧数；旧版本记录 legacy 评分窗内的帧数。原决策 NCC 保存在 `decision_metrics`，此字段变化不改变拟合或重建。
+
+决策评分仅排除 `breakpoints.edge_s` 和实际无效支持；`breakpoints.max_shift_s` 仅控制 lag 搜索范围，不裁剪模型选择、质量判定或 Newton 评分样本。

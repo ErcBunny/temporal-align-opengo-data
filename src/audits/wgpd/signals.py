@@ -71,17 +71,27 @@ def sync_signal(v):
 
 def sync_lag(a, b, frames):
     """The lag (ms, sub-frame) by which ``a`` is late on ``b`` over ``frames`` (a(t + lag) matches b(t) best,
-    within +/- SYNC_MAX_LAG_S) and its NCC; NaN lag at the search's edge or with less than 3 s of frames."""
+    within +/- SYNC_MAX_LAG_S) and its NCC. Each lag needs 3 s of actual finite
+    pairs outside both streams' filter edges; NaN lag for undefined/edge peaks."""
     R = int(round(S.SYNC_MAX_LAG_S * FPS))
-    frames = frames[(frames >= R) & (frames < len(a) - R)]
+    edge_a, edge_b = sigproc.scored(len(a), FPS), sigproc.scored(len(b), FPS)
+    frames = frames[(frames >= edge_b.start) & (frames < edge_b.stop)]
+    frames = frames[np.isfinite(b[frames])]
     if len(frames) < 3 * FPS:
         return float('nan'), float('nan')
-    r = np.array([sigproc.ncc0(a[frames + k], b[frames]) for k in range(-R, R + 1)])
+    r = []
+    for k in range(-R, R + 1):
+        fr = frames[(frames + k >= edge_a.start) & (frames + k < edge_a.stop)]
+        fr = fr[np.isfinite(a[fr + k])]
+        r.append(sigproc.ncc0(a[fr + k], b[fr]) if len(fr) >= 3 * FPS else np.nan)
+    r = np.asarray(r)
+    if not np.isfinite(r).any():
+        return float('nan'), float('nan')
     p = int(np.nanargmax(r))
     if p in (0, 2 * R):
         return float('nan'), float(r[p])
     d = r[p - 1] - 2 * r[p] + r[p + 1]
-    frac = 0.5 * (r[p - 1] - r[p + 1]) / d if d < 0 else 0.0
+    frac = 0.5 * (r[p - 1] - r[p + 1]) / d if np.isfinite(d) and d < 0 else 0.0
     return (p - R + frac) * 1000 / FPS, float(r[p])
 
 
@@ -91,8 +101,8 @@ def shank_sync(f, scored):
     from SYNC_BASELINE_MS and its NCC. None without both IMUs."""
     if f['shank'] is None or f['ankle'] is None:
         return None
-    (a, oa), (b, ob) = sync_signal(f['shank']), sync_signal(f['ankle'])
-    lag, ncc = sync_lag(a, b, np.flatnonzero(oa & ob & scored))
+    (a, _), (b, ob) = sync_signal(f['shank']), sync_signal(f['ankle'])
+    lag, ncc = sync_lag(a, b, np.flatnonzero(ob & scored))
     return dict(lag=lag, deviation=lag - S.SYNC_BASELINE_MS, ncc=ncc)
 
 
@@ -126,7 +136,8 @@ def on_mat(walkway):
 
 def force_series(f):
     """A foot's force as released (N, NaN off its data) and low-passed (signals.ncc_lowpass_hz, the dropped
-    samples bridged; NaN outside the insole recording)."""
+    samples bridged; NaN outside the insole recording). Internal fills are for
+    filtering/display only: audit() carries f['data'] separately through warping."""
     raw = f['force']
     inside = np.zeros(len(raw), bool)
     inside[np.argmax(f['data']):len(raw) - np.argmax(f['data'][::-1])] = True

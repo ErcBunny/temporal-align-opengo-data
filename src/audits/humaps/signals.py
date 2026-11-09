@@ -155,20 +155,21 @@ def extract_signals(data):
         sig[f'{foot}_angvel_matched'] = np.where(data_mask, np.linalg.norm(sigproc.matched(gyr, fps, 1), axis=1),
                                                  np.nan)
         rot = data['skeleton']['foot_rot'][side]
+        sig[f'{foot}_omc_valid'] = valid(foot)
+        ref_valid = sig[f'{foot}_omc_valid']
         sig[f'{foot}_ref_angvel'] = sigproc.omc_angular_speed(rot, fps_o)
         sig[f'{foot}_ref_angvel_released'] = sigproc.omc_angular_speed(rot, fps_o, robust=False)
-        sig[f'{foot}_angvel_ref_at0'] = sigproc.at_times(sig[f'{foot}_ref_angvel'], t_s, fps_o)
+        sig[f'{foot}_angvel_ref_at0'] = sigproc.at_times(sig[f'{foot}_ref_angvel'], t_s, fps_o, ref_use=ref_valid)
         sig[f'{foot}_data'] = data_mask
         sig[f'{foot}_ref'] = ref
-        sig[f'{foot}_ref_at0'] = sigproc.at_times(ref, t_s, fps_o)
+        sig[f'{foot}_ref_at0'] = sigproc.at_times(ref, t_s, fps_o, ref_use=ref_valid)
         ball = np.linalg.norm(sigproc.omc_derivative(joints[f'{side}ToeBase'], fps_o) + gravity, axis=1)
-        sig[f'{foot}_ball_at0'] = sigproc.at_times(ball, t_s, fps_o)
+        sig[f'{foot}_ball_at0'] = sigproc.at_times(ball, t_s, fps_o, ref_use=ref_valid)
         sig[f'{foot}_fit_display'], sig[f'{foot}_fit'], sig[f'{foot}_fit_ref'] = sigproc.foot_channels(
             {c: sig[f'{foot}_{c}'] for c in sigproc.FOOT_CHANNEL_NAMES},
             {c: sigproc.bridge_gaps(sig[f'{foot}_{c}_matched']) for c in sigproc.FOOT_CHANNEL_NAMES},
             {'acc': sig[f'{foot}_ref_at0'], 'angvel': sig[f'{foot}_angvel_ref_at0']})
-        sig[f'{foot}_omc_valid'] = valid(foot)
-        sig[f'{foot}_omc_ok'] = sigproc.valid_at(sig[f'{foot}_omc_valid'], t_s, fps_o)
+        sig[f'{foot}_omc_ok'] = sigproc.valid_on_grid(ref_valid, t_o, t_s)
         sig[f'{foot}_force'] = data['insoles']['feet'][foot]['force']
         sig[f'{foot}_t'] = t_s
     for site in S.IMU_SITES:
@@ -177,16 +178,17 @@ def extract_signals(data):
         t_s = np.arange(len(acc)) / fps
         point = joints[f'{side}{j1}'] + S.SITE_POINT * (joints[f'{side}{j2}'] - joints[f'{side}{j1}'])
         ref = np.linalg.norm(sigproc.omc_derivative(point, fps_o) + gravity, axis=1)
+        sig[f'{site}_omc_valid'] = valid(site)
+        ref_valid = sig[f'{site}_omc_valid']
         sig[f'{site}_acc'] = np.linalg.norm(displayed(acc, fps), axis=1) * S.G
         sig[f'{site}_acc_matched'] = np.linalg.norm(sigproc.matched(acc, fps), axis=1) * S.G
         sig[f'{site}_fit_display'] = sig[f'{site}_acc'][:, None]
         sig[f'{site}_fit'] = sig[f'{site}_acc_matched'][:, None]
         sig[f'{site}_data'] = np.ones(len(acc), bool)
         sig[f'{site}_ref'] = ref
-        sig[f'{site}_ref_at0'] = sigproc.at_times(ref, t_s, fps_o)
+        sig[f'{site}_ref_at0'] = sigproc.at_times(ref, t_s, fps_o, ref_use=ref_valid)
         sig[f'{site}_fit_ref'] = sig[f'{site}_ref_at0'][:, None]
-        sig[f'{site}_omc_valid'] = valid(site)
-        sig[f'{site}_omc_ok'] = sigproc.valid_at(sig[f'{site}_omc_valid'], t_s, fps_o)
+        sig[f'{site}_omc_ok'] = sigproc.valid_on_grid(ref_valid, t_o, t_s)
         sig[f'{site}_t'] = t_s
     refs = {'com': centre_of_mass(joints, data['measures']['gender'], data['measures']['height_m']),
             'hips': joints['Hips']}

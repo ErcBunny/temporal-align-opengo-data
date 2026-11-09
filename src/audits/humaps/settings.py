@@ -143,7 +143,6 @@ CORR_OFFSETS_MS: tuple   # configspec.Grid
 SITE_RATES_PPM: tuple    # configspec.Grid
 QUALITY_MIN_NCC: float
 QUALITY_MIN_MARGIN: float
-QUALITY_SHIFT_EDGE_S: float
 QUALITY_MAX_PITCH_DEV_DEG: float
 FOOT_GROUP_HEIGHT: float
 SEARCH_ROW_HEIGHT: float

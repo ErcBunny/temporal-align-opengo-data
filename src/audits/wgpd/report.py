@@ -65,7 +65,10 @@ def index_notes(n_takes, skipped, out_dir, alignment):
             'Xsens clock), the same columns as a foot (no breakpoints): the walkway is one device, one clock, so '
             'one Offset (ms, positive: the walkway is late) and Rate (ppm) per take, fitted by both feet’s '
             'walkway pressures against their corrected forces (a multichannel NCC, each side standardized; RMS in '
-            'those units) on the frames where both feet are on their passes over the mat (from the foot’s '
+            'those units). Normalization and all scores retain original walkway and insole observation masks; '
+            'force masks follow each foot’s correction, and reference queries exclude its own filter edges. '
+            'Pass/window NCC requires the configured minimum actual paired samples at each lag. '
+            'The fit uses frames where both feet are on their passes over the mat (from the foot’s '
             f'first contact to its last; contacts more than {S.WALKWAY_PASS_GAP_S:g} s apart start a new pass; off the '
             f'mat it reads 0 whatever the foot does); the shift searched within ±{S.WX_MAX_SHIFT_STRIDE:g} of '
             'the take’s stride period (under half a stride, so a stride alias lies beyond it; the period from '
@@ -103,8 +106,7 @@ def index_notes(n_takes, skipped, out_dir, alignment):
             f'(corrected NCC below {S.QUALITY_MIN_NCC:g}), <i>small margin</i> (NCC margin below '
             f'{S.QUALITY_MIN_MARGIN:g}), <i>rate at grid end</i> (a segment’s rate plateau reaches an end of its '
             'grid), <i>offset at grid end</i> (the offset plateau reaches the correction grid end; the fit may be '
-            f'truncated), <i>offset near search edge</i> (within {S.QUALITY_SHIFT_EDGE_S:g} s of '
-            f'±{S.CP_MAX_SHIFT_S:g} s); <i>shank IMUs out of sync</i>: the two Xsens IMUs on its shank '
+            'truncated); <i>shank IMUs out of sync</i>: the two Xsens IMUs on its shank '
             f'(LatShank, Ankle), one rigid segment, whose |ω| lag is more than {S.SYNC_MAX_DEV_MS:g} ms from its '
             f'dataset baseline ({S.SYNC_BASELINE_MS:g} ms) with an NCC of at least {S.SYNC_MIN_NCC:g}.',
             f'Per take: <i>walkway disagrees</i> (its NCC drops by more than {S.QUALITY_WALKWAY_DROP:g} after the '
@@ -196,14 +198,15 @@ ALIGNMENT_MODEL = {
                      'against the corrected insole forces, with the NCC and its peak margin (small: a stride alias); '
                      "released: the same against the forces as released (the walkway on the insoles' clock), only "
                      'with a common offset of both feet (it attributes that; null otherwise); passes: '
-                     'per pass over the mat (5 s windows) its centre, offset and NCC; stride_s: the take\'s stride '
+                     'per pass over the mat (5 s windows) its centre, offset and NCC, with original observation '
+                     'support and minimum paired coverage checked at the evaluated lag; stride_s: the take\'s stride '
                      'period (null: no periodic gait) and max_shift_s the shift search range from it '
                      '(settings.walkway_xsens). It includes the force-vs-pressure waveform\'s phase difference (a few '
                      'ms).',
     'flags': alignfile.FLAGS + ' Per foot and take. '
              "Xsens possibly faulty: reviewed by hand, the Xsens reference itself is suspect.",
     'status': 'per take, decided by the audit: every fitted correction is applied. Quality flags are advisory '
-              '(low NCC, small margin, rate at grid end, offset at grid end, offset near search edge, '
+              '(low NCC, small margin, rate at grid end, offset at grid end, '
               'rate grid unresolved, rate refinement undefined); they never withhold a correction. '
               'common_mode: what both feet share (steps at the same time and of the same size, or the same large '
               'offset), with the verdict of the walkway on which side moved (attribution).',

@@ -34,15 +34,19 @@ def evaluator(sensor, reference, fps, decision_use, *, use=None, ref_use=None,
     """A merge/misfit callback, retaining each candidate's existing decision mask.
 
     ``use`` and ``ref_use`` are independent estimation masks. ``decision_use``
-    is the dataset's legacy scoring window; optional ``decision_valid(times)``
+    is the dataset's filter-edge-protected scoring window; optional ``decision_valid(times)``
     supplies additional validity on its native reference clock.
     """
+    reference_valid = sigproc.decision_reference_support(reference, fps, ref_use)
+    reference_t = np.arange(len(reference)) / fps
+
     def fit(breakpoints, shifts):
         corr = fitting.correct(sensor, reference, breakpoints, shifts, fps,
                                sl=sl, rates=rates, use=use, ref_use=ref_use)
         tau = fitting.corrected_times(len(sensor), fps, corr)
         ref_at = sigproc.at_times(reference, tau, fps, ref_use=ref_use)
         keep = decision_use & np.isfinite(ref_at).all(axis=1)
+        keep &= sigproc.valid_on_grid(reference_valid, reference_t, tau)
         if decision_valid is not None:
             keep &= decision_valid(tau)
         return PairEvaluation(corr, sigproc.ncc0(sensor[keep], ref_at[keep]), tau, ref_at, keep)
@@ -96,6 +100,7 @@ def pair_result(selection, sensor, reference, fps, before_use, *, margin_use=Non
                 ref_use=None, margin_sl=None, to_time=None):
     """Common per-pair diagnostics, without changing either decision cohort."""
     corr, _, tau, ref_at, use = selection.best
+    before_use = before_use & sigproc.decision_reference_support(reference, fps, ref_use)
     if to_time is None:
         t = np.arange(len(sensor)) / fps
         to_time = lambda values: np.interp(values, t, tau)

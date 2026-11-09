@@ -112,7 +112,9 @@ def _margin_gap_case():
     supported = np.zeros(n, bool)
     splines = []
     for a, b in [(0, 230), (250, 400), (410, n)]:
-        supported |= (tau - radius / fps > t[a]) & (tau + radius / fps < t[b - 1])
+        edge = int(round(P.EDGE_S * fps))
+        lo, hi = max(a, edge), min(b, n - edge)
+        supported |= (tau - radius / fps > t[lo]) & (tau + radius / fps < t[hi - 1])
         splines.append((t[a], t[b - 1], CubicSpline(t[a:b], reference[a:b], axis=0)))
     keep &= supported
     x = sensor[keep] - sensor[keep].mean(axis=0)

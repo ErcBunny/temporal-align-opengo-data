@@ -43,17 +43,19 @@ def audit(data):
         edge = int(round(S.EDGE_S * fps_o))
         ref_valid[:edge] = False
         ref_valid[len(ref_valid) - edge:] = False
-        ref_use = np.isfinite(ref_raw).all(axis=1) & sigproc.valid_at(ref_valid, np.arange(n) / fps, fps_o)
+        native_t = np.arange(len(ref_valid)) / fps_o
+        ref_use = np.isfinite(ref_raw).all(axis=1) & sigproc.valid_on_grid(ref_valid, native_t, np.arange(n) / fps)
+        use0 &= ref_use
 
         fit = pipeline.evaluator(ins, ref, fps, scored, rates=fitting.rates_of(name),
             use=sig[f'{name}_data'], ref_use=ref_use,
-            decision_valid=lambda tau: sigproc.valid_at(sig[f'{name}_omc_valid'], tau, fps_o))
+            decision_valid=lambda tau: sigproc.valid_on_grid(ref_valid, native_t, tau))
         selected = pipeline.search(ins, ref, fps, fit, use=sig[f'{name}_data'], ref_use=ref_use)
         _, _, tau, _, use = selected.best
         res[name] = pipeline.pair_result(selected, ins, ref, fps, use0, margin_use=use0, ref_use=ref_use)
         res[name]['scored'] = scored
         if name in FEET:
-            ball_at = sigproc.at_times(sigproc.bridge_gaps(sig[f'{name}_ball_at0']), tau, fps)
+            ball_at = sigproc.at_times(sigproc.bridge_gaps(sig[f'{name}_ball_at0']), tau, fps, ref_use=ref_use)
             res[name]['ball_ncc'] = sigproc.ncc0(sigproc.bridge_gaps(sig[f'{name}_acc_matched'])[use], ball_at[use])
             res[name]['ncc_channels'] = sigproc.channel_nccs(
                 {c: sigproc.bridge_gaps(sig[f'{name}_{c}_matched']) for c in sigproc.FOOT_CHANNEL_NAMES},

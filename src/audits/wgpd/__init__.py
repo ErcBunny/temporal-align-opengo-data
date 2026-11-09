@@ -64,10 +64,11 @@ corrected times by a cubic spline.
 
 Status and flags (decide_status())
 ---------------------------------
-Every fitted correction is applied. A foot with a quality flag (low NCC, small margin, rate at grid end or offset
-near search edge) is flagged: another lag, typically a stride off, fits almost as well, or the fit runs into its
-grid. The two insoles are independent clocks, so a step or a large offset both feet share (common_mode()) has a
-shared cause, both insoles or the Xsens / walkway clock; the walkway tells which (attribute()), and only an Xsens
+Every fitted correction is applied. A foot with a quality flag (low NCC, small margin, rate at grid end, offset
+at grid end, rate grid unresolved or rate refinement undefined) is flagged: another lag, typically a stride off,
+fits almost as well, the fit runs into its grid, or rate refinement lacks sufficient or defined support.
+The two insoles are independent clocks, so a step or a large offset both feet share (common_mode()) has a shared
+cause, both insoles or the Xsens / walkway clock; the walkway tells which (attribute()), and only an Xsens
 that moved is flagged. The other flags: a walkway check whose NCC drops markedly after the correction, an Xsens
 splice, a shank pair out of sync. Two takes reviewed by hand (WPD015/FreeWalk, WPD017s2/SelfPace) carry
 'Xsens possibly faulty': the insole force follows the walkway while the IMU fit needs a large offset or step, so

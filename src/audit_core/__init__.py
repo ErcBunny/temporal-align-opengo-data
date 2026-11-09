@@ -22,7 +22,7 @@ Modules
 - fitting: the breakpoint search and the per-segment correction of a pair
 - pipeline: common reference-pair orchestration, retaining each dataset's decision support
 - results: lightweight pair projections; datasets project their own take summaries before rendering
-- reporting: paired empirical report metrics, separate from legacy decision metrics
+- reporting: paired empirical report metrics, separate from decision metrics
 - legacy_costs: compatibility residual/fixed-support objectives, outside current breakpoint estimation
 - breakpoint_costs: real-pair NCC lag proposals and common-sample SSE split gains
 - ncc_costs: fixed-support NCC statistics used by the legacy acceleration utilities
@@ -92,8 +92,9 @@ reselects samples and recomputes every cell. The fine support also needs breakpo
 samples. Refinement stays inside that box, so parameters, plateaus
 and ellipse use the same objective. Disconnected near-optimal basins have no single ellipse;
 true multiple peaks are retained, not smoothed away. Coarse/fine display layers have their own maxima and are labelled
-accordingly. Legacy post-fit decision windows retain max_shift_s + edge_s margins; UnderPressure retains its
-separately documented intersection of the two recordings’ metric windows.
+accordingly. Decision windows exclude edge_s only, independently of max_shift_s; original observation masks
+and actual reference-query validity determine support. UnderPressure intersects the two recordings’
+filter-edge-protected windows. Candidate comparisons use the intersection of their actual decision samples.
 Per pair: an offset and a clock rate per segment between its breakpoints, each segment fitted on its own (a
 breakpoint can hide a small step or come with a change of the rate, so one rate for the take need not fit
 its segments), maximizing the segment's zero-lag NCC (multichannel) over the grids of the config's correction
@@ -160,7 +161,7 @@ tolerance), the correction and its rate.
 
 Paired reports use audit_core.reporting, version 1: identical support in both states,
 empirical recording-edge guards, original missing observations excluded without
-extra internal-gap widening, no search-radius crop. Legacy decision
+extra internal-gap widening, no search-radius crop. Decision
 scores remain separate and govern flags and selection.
 """
 

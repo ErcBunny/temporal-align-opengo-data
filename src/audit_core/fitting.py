@@ -519,9 +519,7 @@ def peak_margin(ins, omc, corr, fps, sl=None, use=None, ref_use=None):
     sl = scored(n, fps) if sl is None else sl
     tau = corrected_times(len(ins), fps, corr) * fps                 # in OMC frames
     lags = np.arange(-R, R + 1)
-    valid = np.isfinite(omc.reshape(n, -1)).all(axis=1)
-    if ref_use is not None:
-        valid &= ref_use
+    valid = sigproc.decision_reference_support(omc, fps, ref_use)
     ref = accel.reference(sigproc.CubicReference.from_samples(omc, fps, ref_use))
     margins = []
     for a, b in corr['segs']:
@@ -719,8 +717,7 @@ def rates_of(name):
 def quality_flags(r):
     """The quality flags of a pair's correction ``r`` (correct() with 'ncc' and 'margin'), by the config's quality
     section: the corrected NCC or the NCC peak margin low, an active segment's rate plateau reaching an end of
-    its grid, an offset plateau reaching the correction offset grid's end, or a segment's offset
-    within quality.shift_edge_s of the breakpoint search's range."""
+    its grid, or an offset plateau reaching the correction offset grid's end."""
     flags = []
     from .reporting import decision
     if not decision(r)[1] >= P.QUALITY_MIN_NCC:
@@ -735,6 +732,4 @@ def quality_flags(r):
         flags.append('rate refinement undefined')
     if any(s is not None and s[2] for s in r.get('offset_spans', ())):
         flags.append('offset at grid end')
-    if any(abs(d) > (P.CP_MAX_SHIFT_S - P.QUALITY_SHIFT_EDGE_S) * 1000 for d in r['offsets']):
-        flags.append('offset near search edge')
     return flags

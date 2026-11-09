@@ -51,7 +51,7 @@ reporting:                  # empirical reporting support only; never a search-r
 
 breakpoints:                 # real-pair NCC proposals and common-sample SSE split checks, per pair
   max_shift_s: 0.5           # shift search range, +/- around each segment's center (the parent split's shift)
-  # Estimation removes edge_s only. Merge/misfit compares intersected decision masks.
+  # Estimation and decisions remove edge_s only; max_shift_s controls lag candidates only.
   # Both candidates need min_common_s of common samples; otherwise retain the current model.
   # Reporting uses the independent reporting guards and common before/after samples.
   # Fine correction freezes support over its box; expanding it recomputes all cells.
@@ -94,7 +94,6 @@ correction:                  # per segment an offset and a clock rate, each segm
 quality:                     # flags per pair (alignment file): look before using the correction
   min_ncc: 0.7               # the corrected NCC below this
   min_margin: 0.1            # the NCC peak margin below this (another lag fits almost as well)
-  shift_edge_s: 0.1          # an offset within this of breakpoints.max_shift_s (the search may have been cut off)
 
 display:
   curves: aligned            # take pages: the sensor curves shown first (the toolbar's "curves used for alignment"

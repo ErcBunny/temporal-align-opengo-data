@@ -212,7 +212,6 @@ SITE_RATE = {
 QUALITY = {
     'min_ncc': ('QUALITY_MIN_NCC', float),
     'min_margin': ('QUALITY_MIN_MARGIN', float),
-    'shift_edge_s': ('QUALITY_SHIFT_EDGE_S', float),
 }
 DISPLAY = {
     'curves': ('CURVES', one_of(*VIEWS)),
@@ -278,8 +277,8 @@ def load(path, settings_spec, run_spec):
         raise SystemExit('config: ncc_delta.max_gap_s must be finite, nonnegative and shorter than win_s')
     if 'SEARCH_CONTOURS' in settings and len(settings['SEARCH_CONTOURS']) > len(CONTOUR_COLORS) - 1:
         raise SystemExit(f'config: display.search_contours takes at most {len(CONTOUR_COLORS) - 1} levels')
-    if 'QUALITY_SHIFT_EDGE_S' in settings and not 0 <= settings['QUALITY_SHIFT_EDGE_S'] < settings['CP_MAX_SHIFT_S']:
-        raise SystemExit('config: quality.shift_edge_s must be within [0, breakpoints.max_shift_s)')
+    if 'CP_MAX_SHIFT_S' in settings and (not np.isfinite(settings['CP_MAX_SHIFT_S']) or settings['CP_MAX_SHIFT_S'] < 0):
+        raise SystemExit('config: breakpoints.max_shift_s must be finite and nonnegative')
     if 'CP_MIN_COMMON_S' in settings and (not np.isfinite(settings['CP_MIN_COMMON_S'])
                                          or settings['CP_MIN_COMMON_S'] <= 0):
         raise SystemExit('config: breakpoints.min_common_s must be finite and positive')

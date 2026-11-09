@@ -19,9 +19,9 @@ def foot_pair(s, tx, fps):
     frame time (frame - f0) / fps, f0 the insole frame of the first (f0 <= 0). The official map is linear in
     the frame, so a shift or rate there is one of Xsens time, scaled by 1 + its rate (< 0.3%). Returns f0,
     the two series, the scored frames (per end, the inner of the insole's end less EDGE_S (its filter edge)
-    and the Xsens recording's end less EDGE_S + CP_MAX_SHIFT_S (its legacy decision margin)), which frames are rows of the file (data; those beyond the file
+    and the Xsens recording's end less EDGE_S), which frames are rows of the file (data; those beyond the file
     count, never being scored), and per channel in sigproc.FOOT_CHANNEL_NAMES the two sides unstacked (1-D).
-    The returned scored slice is for legacy decisions; segmentation() constructs
+    The returned scored slice is for decisions; segmentation() constructs
     the filter-edge-only estimation window and independent reference mask."""
     n_ins, dt = len(s['t']), s['t'][1] - s['t'][0]
     fx0, fx1 = (tx[0] - s['t'][0]) / dt, (tx[-1] - s['t'][0]) / dt          # the Xsens ends, in insole frames
@@ -31,9 +31,9 @@ def foot_pair(s, tx, fps):
     ins_c = {c: s[f'{c}_matched'][clip] for c in sigproc.FOOT_CHANNEL_NAMES}
     omc_c = {c: np.interp(at, tx, s[f'xsens_{c}']) for c in sigproc.FOOT_CHANNEL_NAMES}
     _, ins, omc = sigproc.foot_channels(ins_c, ins_c, omc_c)
-    edge, shift = int(round(S.EDGE_S * fps)), int(round(S.CP_MAX_SHIFT_S * fps))
-    lo = max(edge, int(np.ceil(fx0)) + edge + shift) - f0
-    hi = min(n_ins - edge, int(np.floor(fx1)) + 1 - edge - shift) - f0
+    edge = int(round(S.EDGE_S * fps))
+    lo = max(edge, int(np.ceil(fx0)) + edge) - f0
+    hi = min(n_ins - edge, int(np.floor(fx1)) + 1 - edge) - f0
     data = np.where((frames >= 0) & (frames < n_ins), s['data'][np.clip(frames, 0, n_ins - 1)], True)
     return f0, ins, omc, slice(lo, hi), data, ins_c, omc_c
 
@@ -43,13 +43,16 @@ def best_constant_shift(ins, omc, fps, sl, data, ref_use=None):
     return fitting.best_constant_shift(ins, omc, fps, sl=sl, use=data, ref_use=ref_use)
 
 
-def aligned_ncc(ins, omc, corr, fps, sl, data):
+def aligned_ncc(ins, omc, corr, fps, sl, data, ref_use=None):
     """Zero-lag NCC over the scored frames ``sl`` that are rows of the file (``data``) of each insole
     sample at its corrected time against the Xsens acc interpolated there."""
-    ref_at = sigproc.at_times(omc, fitting.corrected_times(len(ins), fps, corr), fps)
+    tau = fitting.corrected_times(len(ins), fps, corr)
+    ref_at = sigproc.at_times(omc, tau, fps)
     use = np.zeros(len(ins), bool)
     use[sl] = True
     use &= np.isfinite(ref_at).all(axis=1) & data
+    valid = sigproc.decision_reference_support(omc, fps, ref_use)
+    use &= sigproc.valid_on_grid(valid, np.arange(len(omc)) / fps, tau)
     return sigproc.ncc0(ins[use], ref_at[use])
 
 
@@ -112,6 +115,7 @@ def segmentation(s, tx, fps):
         use = np.zeros(len(ins), bool)
         use[sl] = True
         use &= data & np.isfinite(ref_at).all(axis=1)
+        use &= sigproc.valid_on_grid(search_reference, np.arange(len(omc)) / fps, tau)
         return pipeline.PairEvaluation(seg, sigproc.ncc0(ins[use], ref_at[use]), tau, ref_at, use)
 
     unmerged, left, check, comparisons = [], [], None, []
@@ -126,7 +130,7 @@ def segmentation(s, tx, fps):
                merged=[float(xs(c[0])) for c in candidates if c not in unmerged],
                tests=[[depth, xs(tk), gain, float(xs(tb)), gb, ok] for depth, tk, gain, tb, gb, ok in tests],
                ncc=dict(official=sigproc.ncc0(ins[sl][data[sl]], omc[sl][data[sl]]),
-                        single=aligned_ncc(ins, omc, corr, fps, sl, data), segmented=None),
+                        single=aligned_ncc(ins, omc, corr, fps, sl, data, search_reference), segmented=None),
                misfit_removed=None, keep=False)
     if comparisons:
         out['selection_comparisons'] = comparisons
@@ -142,6 +146,7 @@ def segmentation(s, tx, fps):
     use0[sl] = True
     use0 &= data
     use = use0 & np.isfinite(ref_at).all(axis=1)
+    use &= sigproc.valid_on_grid(search_reference, np.arange(len(omc)) / fps, tau_u)
     # per insole frame (r0 = 0: all of them): its corrected Xsens time and Xsens there (NaN beyond the recording)
     tau = xs(tau_u)[-f0:-f0 + n_ins]
     seg_index = [k for k, (a, b) in enumerate(corr['segs']) if b + f0 > 0 and a + f0 < n_ins]

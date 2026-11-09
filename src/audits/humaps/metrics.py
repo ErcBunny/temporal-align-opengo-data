@@ -24,7 +24,7 @@ def update_report(data, sig, res):
         edge = int(round(S.EDGE_S * fps_o))
         native[:edge] = False
         native[len(native) - edge:] = False
-        ref_use = np.isfinite(raw).all(axis=1) & sigproc.valid_at(native, np.arange(len(ref)) / fps, fps_o)
+        ref_use = np.isfinite(raw).all(axis=1) & sigproc.valid_on_grid(native, sig['t_omc'], np.arange(len(ref)) / fps)
         lost = data['skeleton']['lost'][:, [JOINT_NAMES.index(j) for j in reference_joints(name)]].any(axis=1)
         trusted = R.guarded(~lost, fps_o) & sig[f'{name}_omc_valid']
         rv = sigproc.valid_on_grid(trusted, sig['t_omc'], np.arange(len(ref)) / fps)

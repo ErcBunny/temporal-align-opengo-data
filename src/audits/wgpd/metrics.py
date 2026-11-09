@@ -52,14 +52,13 @@ def update_report(data, sig, res):
             r = wx[key]
             if r is None:
                 continue
-            refkey = 'lp_corrected' if key == 'xsens' else 'lp'
             rv = np.logical_and.reduce([av[f] if key == 'xsens' else bv[f] for f in wx['feet']])
             sv = np.logical_and.reduce([R.guarded(np.isfinite(data['feet'][f]['walkway']), FPS)
                                        for f in wx['feet']])
             # Reuse the exact normalized arrays and fit selected by walkway_fit().
             tau = fitting.corrected_times(len(r['sen']), FPS, r)
             m = R.on_sensor_grid(r['sen'], r['ref'], tau, FPS, sensor_support=sv,
-                reference_support=rv, ref_use=np.isfinite(np.column_stack([force[f][refkey] for f in wx['feet']])).all(axis=1),
+                reference_support=rv, ref_use=r['ref_use'], after_reference=r['ref_at'],
                 window=window, window_kind='walkway passes', name='walkway on ' + key,
                 before_kind='released walkway placement against ' + key + ' insole forces',
                 residual_units='standardized units', role='validation')

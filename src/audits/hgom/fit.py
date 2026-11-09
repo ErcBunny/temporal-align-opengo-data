@@ -609,6 +609,7 @@ def insole_master_fit(ins, phy, sync, master_start):
     # Physilog filter edges belong to its own recording, mapped by the sync
     # slope to the master clock, rather than to the insole's numeric ends.
     ref_use = valid_at(Tr) & (Tr >= pt[0] + b * S.EDGE_S) & (Tr <= pt[-1] - b * S.EDGE_S)
+    use0 &= ref_use
     t = np.arange(n) / INSOLE_FPS
 
     fit = pipeline.evaluator(ins_ch, ref, INSOLE_FPS, use0, use=keep, ref_use=ref_use,

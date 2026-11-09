@@ -213,7 +213,7 @@ def foot_pose_note(foot, pitch, med, summary):
             'displaced or mislabelled foot marker (the raw markers are not released). The acc reference point '
             f'({S.FOOT_SOLE_M * 100:g} cm along the sole from the ball, fixed to the skeleton’s foot) inherits '
             f'that tilt, so its |acc| fits worse (NCC {acc:.3f} at the corrected times); the ball joint, which does '
-            f'not depend on the foot’s orientation, fits with NCC {s["ball_ncc"]:.3f} on its legacy diagnostic window (including the search-radius margin); this value is outside the paired reporting contract. A '
+            f'not depend on the foot’s orientation, fits with NCC {s["ball_ncc"]:.3f} on its filter-edge-protected diagnostic window; this value is outside the paired reporting contract. A '
             f'constant tilt leaves |ω| unchanged (NCC {angvel:.3f}; the other foot’s '
             f'{other["ncc_channels"]["angvel"][1]:.3f}), so the correction stays anchored; a |ω| NCC well below '
             'the other foot’s means the fit is also off in a way that changes with the motion.')

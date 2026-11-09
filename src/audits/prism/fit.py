@@ -16,9 +16,7 @@ def fit_pair(ins, omc, fps, rates, sl):
     decision_use = np.zeros(len(ins), bool)
     decision_use[sl] = True
     fit = pipeline.evaluator(ins, omc, fps, decision_use, rates=rates)
-    selected = pipeline.search(ins, omc, fps, fit)
-    return dict(tests=selected.tests, breakpoints=selected.breakpoints, shifts=selected.shifts,
-                corr=selected.best[0], check=selected.check)
+    return pipeline.search(ins, omc, fps, fit)
 
 
 def audit(data):
@@ -28,8 +26,8 @@ def audit(data):
     corrected.
 
     No sensor series is resampled for the metrics: each sensor sample keeps its value and gets its
-    corrected time (tau), and the smooth reference is interpolated there (ref_at); NCC and RMS compare
-    legacy decisions compare the two over the scored frames. Public metrics below use metrics.update_report()
+    corrected time (tau), and the smooth reference is interpolated there (ref_at); decision NCC and RMS
+    compare the two over the filter-edge-protected scored frames. Public metrics below use metrics.update_report()
     and its common original-observation support. The forces of the two feet must share frames to be summed: each is
     low-passed (NCC_LP_HZ, the Newton NCC's own low-pass) on its own frames first, then interpolated
     onto the OMC frames (force_lp: for the NCC, and drawn). The NCC peak margin, too, keeps the
@@ -41,22 +39,12 @@ def audit(data):
     res = {}
     for name in fitting.pairs():
         _, ins, omc = pair_signals(sig, name)
-        pair = fit_pair(ins, omc, fps, fitting.rates_of(name), sl)
-        tests, breakpoints, corr = pair['tests'], pair['breakpoints'], pair['corr']
-        tau = fitting.corrected_times(len(ins), fps, corr)
-        ref_at = sigproc.at_times(omc, tau, fps)
-        use = np.zeros(len(ins), bool)
-        use[sl] = True
-        use &= np.isfinite(ref_at).all(axis=1)
-        res[name] = dict(corr, tests=tests, breakpoints=breakpoints, tau=tau, ref_at=ref_at,
-                         ncc=(sigproc.ncc0(ins[sl], omc[sl]), sigproc.ncc0(ins[use], ref_at[use])),
-                         rms=(sigproc.rms(ins[sl], omc[sl]), sigproc.rms(ins[use], ref_at[use])),
-                         margin=fitting.peak_margin(ins, omc, corr, fps),
-                         check=fitting.residual_breakpoints(ins, ref_at, use, fps,
-                                                            lambda v: np.interp(v, np.arange(len(ins)) / fps, tau)))
+        selected = fit_pair(ins, omc, fps, fitting.rates_of(name), sl)
+        _, _, tau, _, use = selected.best
+        use0 = np.zeros(len(ins), bool)
+        use0[sl] = True
+        res[name] = pipeline.pair_result(selected, ins, omc, fps, use0)
         if name in sigproc.FEET:
-            use0 = np.zeros(len(ins), bool)
-            use0[sl] = True
             res[name]['ncc_channels'] = sigproc.channel_nccs(
                 {c: sig[f'{name}_insole_{c}_matched'] for c in sigproc.FOOT_CHANNEL_NAMES},
                 {c: sig[f'{name}_smpl_{c}'] for c in sigproc.FOOT_CHANNEL_NAMES}, tau, fps, use0, use)

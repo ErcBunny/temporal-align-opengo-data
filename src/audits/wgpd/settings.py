@@ -4,6 +4,8 @@ audit_core.params, in main() and in every worker process)."""
 
 from pathlib import Path
 
+import numpy as np
+
 from audit_core import configspec, figures, sigproc
 from audit_core import params as P
 
@@ -133,7 +135,6 @@ CP_MAX_SHIFT_S: float
 EDGE_S: float
 QUALITY_MIN_NCC: float
 QUALITY_MIN_MARGIN: float
-QUALITY_SHIFT_EDGE_S: float
 QUALITY_WALKWAY_DROP: float
 QUALITY_WALKWAY_MIN_NCC: float
 FOOT_GROUP_HEIGHT: float
@@ -159,16 +160,13 @@ def load_config(path):
     """The run settings ({section: {key: value}} of RUN_SETTINGS) and the module settings ({constant: value}
     of SETTINGS) from the YAML config at ``path`` (configspec.load())."""
     run, settings = configspec.load(path, SETTINGS, RUN_SETTINGS)
-    if not settings['WX_MAX_SHIFT_S'] < settings['CP_MAX_SHIFT_S']:
-        raise SystemExit('config: walkway_xsens.max_shift_s must be shorter than breakpoints.max_shift_s')
+    if not np.isfinite(settings['WX_MAX_SHIFT_S']) or settings['WX_MAX_SHIFT_S'] < 0:
+        raise SystemExit('config: walkway_xsens.max_shift_s must be finite and nonnegative')
     lo, hi = (settings['STRIDE_RANGE_S'] + [0, 0])[:2]
     if len(settings['STRIDE_RANGE_S']) != 2 or not 0 < lo < hi:
         raise SystemExit('config: walkway_xsens.stride_range_s must be [low, high] with 0 < low < high')
     if not 0 < settings['WX_MAX_SHIFT_STRIDE'] < 0.5:
         raise SystemExit('config: walkway_xsens.max_shift_stride must be within (0, 0.5): under half a stride')
-    if not settings['WX_MAX_SHIFT_STRIDE'] * hi < settings['CP_MAX_SHIFT_S']:
-        raise SystemExit('config: walkway_xsens.max_shift_stride x stride_range_s[1] must be shorter than '
-                         'breakpoints.max_shift_s')
     settings.update(DATA_DIR=run['data']['dir'], CACHE_DIR=run['data']['cache_dir'], XSENS_SITES=[],
                     NEWTON_REFS=NEWTON_REFS)
     return run, settings

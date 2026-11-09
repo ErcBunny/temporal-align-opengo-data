@@ -119,7 +119,7 @@ reporting:                  # empirical reporting support only; never a search-r
 breakpoints:                 # real-pair NCC proposals and common-sample SSE split checks, per foot
   max_shift_s: 2.0           # shift search range, +/- around each segment's center (the parent split's shift);
                              # two takes are off by ~1.1 s as released (NLS103s2 SelfPace, NLS194 SelfPace_doorpat)
-  # Estimation removes edge_s only. Merge/misfit compares intersected decision masks.
+  # Estimation and decisions remove edge_s only; max_shift_s controls lag candidates only.
   # Both candidates need min_common_s of common samples; otherwise retain the current model.
   # Reporting uses the independent reporting guards and common before/after samples.
   # Fine correction freezes support over its box; expanding it recomputes all cells.
@@ -161,7 +161,6 @@ quality:                     # advisory flags (index, pages, alignment file); th
   min_ncc: 0.7               # a foot's corrected NCC below this
   min_margin: 0.1            # a foot's NCC peak margin below this (another lag, a stride off, fits almost as well; over
                              # the dataset the resolved feet are at 0.136 and above, the two Xsens faults below 0.05)
-  shift_edge_s: 0.1          # an offset within this of breakpoints.max_shift_s (the search may have been cut off)
   walkway_drop: 0.1          # flag: a foot whose walkway NCC drops by more than this after the correction (plainly: the
                              # usual changes are within +/-0.02) ...
   walkway_min_ncc: 0.5       # ... from at least this: the walkway disagrees with the correction

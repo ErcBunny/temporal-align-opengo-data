@@ -24,7 +24,7 @@ index 默认显示 ΔNCC，即 after-before，可切换相对增益 `(after-befo
 
 ## 决策与验证
 
-搜索、质量标记、重复文件归属和辅助时间映射保留各自的 decision 评分路径。断点合并和失配复核在两个候选原有 decision 掩码的交集上评分，详见下文“候选模型选择的共同支持”。各自支持上的评分与共同支持比较均存于 `decision_metrics`。质量标记并非直接对报告 NCC 阈值判断；报告配置不得反向影响估计或决策。
+搜索、质量标记、重复文件归属和辅助时间映射使用各自的 decision 评分路径。决策窗口仅排除 `breakpoints.edge_s` 的滤波边缘、原始无效观测和实际不可用的参考查询，不预留 `breakpoints.max_shift_s`；后者仅限定 lag 搜索候选。断点合并和失配复核在两个候选仅排除滤波边缘和实际无效样本的 decision 掩码的交集上评分，详见下文“候选模型选择的共同支持”。各自支持上的评分与共同支持比较均存于 `decision_metrics`。质量标记并非直接对报告 NCC 阈值判断；报告配置不得反向影响估计或决策。
 
 报告窗口改变前后的信号比较须固定输入范围、处理段、缺口填补、姿态初始化、标准化和插值定义。被置 NaN 或切片前的数值在运行内保留；必要时用同一输入和算法重跑，不在裁短的报告片段上重新滤波或运行姿态估计。
 
@@ -62,7 +62,7 @@ HUMAPS ball 是正式契约外的单侧诊断；HGOM crop/jump/cluster、UnderPr
 
 `decision_metrics.ncc` 对单个比较为 `[before, after]`，Newton 等成组检查为
 `{reference: [before, after]}`。UnderPressure 的候选分段分数另存于 `ncc_candidates`。
-HUMAPS `ball_ncc` 是 legacy 评分窗上的单侧诊断（含搜索半径余量），不属于
+HUMAPS `ball_ncc` 是仅排除滤波边缘的评分窗上的单侧诊断，不属于
 `reporting`，不参与 `reporting_summary`。summary 只统计 `kind=paired`。
 
 版本 1 保留可直接重建掩码的半开区间列表，不以计数或摘要替代；JSON 中区间紧凑输出。
@@ -72,6 +72,8 @@ HUMAPS `ball_ncc` 是 legacy 评分窗上的单侧诊断（含搜索半径余量
 
 ## 候选模型选择的共同支持
 
-merge/misfit 比较两个候选原有 decision 掩码的交集，并排除 sensor 和两侧参照的非有限值。两个 NCC 在同一组 sensor 帧上逐通道去均值后计算；候选本身的估计样本、优化过程和阈值不变，不借用 reporting 的边缘保护。共同样本至少为 `max(2, ceil(breakpoints.min_common_s * fps))` 帧；不足或任一 NCC 未定义时，保留当前模型，跳过本次合并或整段替换。
+merge/misfit 比较两个候选仅排除滤波边缘和实际无效样本的 decision 掩码的交集，并排除 sensor 和两侧参照的非有限值。两个 NCC 在同一组 sensor 帧上逐通道去均值后计算；候选本身的估计样本、优化过程和阈值不变，不借用 reporting 的边缘保护。共同样本至少为 `max(2, ceil(breakpoints.min_common_s * fps))` 帧；不足或任一 NCC 未定义时，保留当前模型，跳过本次合并或整段替换。
 
 每对信号的 `decision_metrics` 中，`selection_comparisons` 记录原各自支持上的 NCC、共同支持上的两个 NCC、候选样本数、共同样本数、最小样本数、状态和实际决定。`support_runs` 是该 sensor 评价网格的半开帧区间，配合 `n_frames` 和 `fps` 可还原共同样本身份；网格索引加 `native_frame_origin` 得到原始 sensor 帧索引，用于 UnderPressure 的前后扩展网格。质量阈值继续使用选中模型自己的 decision 评分；公开的前后 NCC/RMS 仍使用独立的 paired reporting 支持。
+
+`quality.shift_edge_s` 与 `offset near search edge` 已移除：绝对 offset 不能表示继承中心附近的实际搜索边界。旧执行配置须删除该字段；`offset at grid end` 仍标记实际精搜 offset 平台达到边界的情况。WGPD 的 walkway 搜索范围独立配置，粗搜逐 lag 检查真实有效配对，不再按最大 lag 预裁 passes；设备归因检查拟合状态及实际 offset 平台边界。

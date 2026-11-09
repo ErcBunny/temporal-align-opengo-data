@@ -164,7 +164,8 @@ def index_notes(n_takes, skipped, out_dir, alignment):
             'shoe size, height and sex are the subject’s (its other trials’ Datastr).',
             'MVC coarse NCC uses only frames valid in every participating sensor channel and trusted OMC '
             'observations at each shift. Each shift needs at least half of the joint-valid sensor frames; '
-            'each channel retains its own valid-frame standardization.',
+            'each channel retains its own valid-frame standardization. Cubic references use native valid runs; '
+            'released and corrected queries require continuous native support, never nearest-frame filling.',
             f'<b>{feet}</b>: insole IMU {m("|<i>a</i>|·<i>g</i>")} vs the OMC foot '
             f'{m("|<i>a</i> + <i>g</i>|")} of a point on the sole, per foot: {S.SOLE_POINT:g} of the shoe length (EU '
             'size × 2/3 cm) from the heel marker (CAL) along CAL → the metatarsal heads’ midpoint (1MT, 5MT), at the '
@@ -382,7 +383,7 @@ def print_summary(results):
 
     def fits_line(name, v):
         print(f'{name}: {len(v)} takes, breakpoints in {broken(v)}; offset 5/50/95% {q([x["offsets"][0] for x in v])} '
-              f'ms; rate median {med([x["rates"][0] for x in v], '.0f')} ppm; {nccs(v)}')
+              f"ms; rate median {med([x['rates'][0] for x in v], '.0f')} ppm; {nccs(v)}")
 
     def check_line(name, v):
         v = np.array(v).reshape(-1, 2)

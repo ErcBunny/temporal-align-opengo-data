@@ -19,8 +19,8 @@ def fit_channels(fps, rel, delta, sensor, refs, stack, *, observed=None, before_
     channel (shown, aligned, data): the series as displayed and as used for alignment and the frames holding data;
     ``refs``: per channel (y, valid) on the QTM frames, read at each sensor frame's released time (a cubic spline; held
     beyond the recording, where no frame is scored); ``stack``: (shown, aligned, refs) dicts -> the three stacked
-    (frames, channels) arrays (each channel standardized). Legacy decision frames: every channel holds data,
-    breakpoints.max_shift_s + edge_s inside both recordings at their released time, every reference trusted there.
+    (frames, channels) arrays (each channel standardized). Decision frames: every channel holds data,
+    edge_s inside both recordings at their released time, every reference trusted there.
     Returns the correction (fitting.correct(): offsets in ms against the released placement at segment centres in s
     of the sensor's frames, positive: the sensor is late) with its tests and breakpoints (QTM time), tau (per frame its
     corrected QTM time), the NCC and residual RMS released / corrected, the NCC peak margin, each channel's own NCC,
@@ -28,14 +28,17 @@ def fit_channels(fps, rel, delta, sensor, refs, stack, *, observed=None, before_
     ref_at: the stacked reference at the released / corrected times); None with too little to fit."""
     n = len(rel)
     names = list(sensor)
-    ref_full = {c: sigproc.at_times(refs[c][0], rel, OMC_FPS) for c in names}
-    margin = S.CP_MAX_SHIFT_S + S.EDGE_S
+    native_t = np.arange(len(refs[names[0]][0])) / OMC_FPS
+    native_valid = {c: refs[c][1] & np.isfinite(refs[c][0]) for c in names}
+    native_scored = {c: sigproc.decision_reference_support(refs[c][0], OMC_FPS, native_valid[c]) for c in names}
+    ref_full = {c: sigproc.at_times(refs[c][0], rel, OMC_FPS, ref_use=native_valid[c]) for c in names}
+    margin = S.EDGE_S
     t_end = (len(refs[names[0]][0]) - 1) / OMC_FPS
     use0 = np.zeros(n, bool)
     use0[sigproc.scored(n, fps)] = True
     use0 &= (rel >= margin) & (rel <= t_end - margin)
     for c in names:
-        use0 &= sensor[c][2] & sigproc.valid_at(refs[c][1], rel, OMC_FPS) & np.isfinite(ref_full[c]) \
+        use0 &= sensor[c][2] & sigproc.valid_on_grid(native_scored[c], native_t, rel) & np.isfinite(ref_full[c]) \
             & np.isfinite(sensor[c][1])
     if use0.sum() < 2 * S.CP_MIN_SPLIT_S * fps:
         return None
@@ -45,12 +48,12 @@ def fit_channels(fps, rel, delta, sensor, refs, stack, *, observed=None, before_
     t = np.arange(n) / fps
 
     def trusted_at(tau):
-        return np.logical_and.reduce([sigproc.valid_at(refs[c][1], tau - delta, OMC_FPS) for c in names])
+        return np.logical_and.reduce([sigproc.valid_on_grid(native_scored[c], native_t, tau - delta) for c in names])
 
     search_data = np.logical_and.reduce([sensor[c][2] & np.isfinite(sensor[c][1]) for c in names])
     search_reference = (rel >= S.EDGE_S) & (rel <= t_end - S.EDGE_S)
     for c in names:
-        search_reference &= sigproc.valid_at(refs[c][1], rel, OMC_FPS) & np.isfinite(ref_full[c])
+        search_reference &= sigproc.valid_on_grid(native_scored[c], native_t, rel) & np.isfinite(ref_full[c])
     fit = pipeline.evaluator(ins, ref, fps, use0, use=search_data,
                              ref_use=search_reference, decision_valid=trusted_at)
     selected = pipeline.search(ins, ref, fps, fit, use=search_data, ref_use=search_reference)
@@ -76,7 +79,7 @@ def fit_channels(fps, rel, delta, sensor, refs, stack, *, observed=None, before_
     out['ncc_ref_valid'] = np.logical_and.reduce([
         sigproc.valid_on_grid(refs[c][1], np.arange(len(refs[c][0])) / OMC_FPS, tau - delta)
         for c in names])
-    # Keep the legacy scores above for decisions; install public common-support aliases here.
+    # Preserve selection/quality scores while adding the paired reporting view.
     from .metrics import fit_report
     return fit_report(out, fps, rel, delta, sensor, refs, aligned, on_frames, tau, search_reference, observed, before_kind=before_kind)
 
@@ -119,8 +122,9 @@ def coarse_shift(pr, sensor, refs):
     yv, xv = np.ones(len(times), bool), np.ones(n, bool)
     ys, xs = [], []
     for c, (x, data) in sensor.items():
-        y = sigproc.at_times(refs[c][0], times, OMC_FPS)
-        yv &= np.isfinite(y) & sigproc.valid_at(refs[c][1], times, OMC_FPS)
+        valid = refs[c][1] & np.isfinite(refs[c][0])
+        y = sigproc.at_times(refs[c][0], times, OMC_FPS, ref_use=valid)
+        yv &= np.isfinite(y) & sigproc.valid_on_grid(valid, np.arange(len(valid)) / OMC_FPS, times)
         ys.append(y)
         ok = data & np.isfinite(x)
         xv &= ok
@@ -154,7 +158,8 @@ def fit_segment(seg, label, *, before_kind='author'):
 def coverage(seg, released):
     """The fraction of the Xsens frames where a segment's sensor holds data and its OMC markers are trusted at their
     released time."""
-    return float((seg['data'] & sigproc.valid_at(seg['omc_valid'], released, OMC_FPS)).mean())
+    return float((seg['data'] & sigproc.valid_on_grid(
+        seg['omc_valid'], np.arange(len(seg['omc_valid'])) / OMC_FPS, released)).mean())
 
 
 def fit_xsens(xs, *, before_kind='author'):
@@ -238,7 +243,7 @@ def validations(sig, fits, *, before_kind='author'):
     corrected times (corrected; a foot not fitted keeps the released placement). Treadmill: per foot its force vs its
     belt's vertical force (both low-passed alike). Newton: (F_L + F_R) / mass (N/kg) vs g + a_z of each reference (the
     OMC de Leva centre of mass, the OMC pelvis; low-passed at signals.ncc_lowpass_hz). Each NCC over the QTM frames
-    used by the legacy decision path excludes breakpoints.edge_s from the common covered interval. Public NCC
+    used by the decision path excludes breakpoints.edge_s from the common covered interval. Public NCC
     uses the original native observation guards and common support recorded by validation_report(). Returns per foot and for the sum the curves (low-passed and, '_raw', as recorded) and
     the NCCs (released, corrected)."""
     t_q, mass = sig['t_qtm'], sig['authors']['mass_kg']

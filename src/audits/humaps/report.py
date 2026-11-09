@@ -52,7 +52,8 @@ def index_notes(n_takes, out_dir, alignment):
             f'{S.OMC_GLITCH_FRAMES} frames by more than {S.OMC_GLITCH_M * 100:g} cm, or jumping more than '
             f'{S.OMC_JUMP_M * 100:g} cm in one frame) are '
             f'interpolated for the filters and, {S.OMC_DROPOUT_MARGIN_S:g} s either side, left out of the pairs whose '
-            'reference uses them (shaded gray on the take’s page).',
+            'reference uses them (shaded gray on the take’s page). Cubic references are built within native '
+            'valid runs; resampling and corrected queries require continuous native support, never nearest-frame filling.',
             'Both insole feet share the file’s Time column, but each insole is fitted on its own: their offsets '
             'differ by tens of ms in some takes (two clocks), so apply each foot’s own correction.']),
         indexnotes.breaks_section(),
@@ -72,8 +73,7 @@ def index_notes(n_takes, out_dir, alignment):
             f'Flags, per pair: <i>low NCC</i> (corrected NCC below {S.QUALITY_MIN_NCC:g}), <i>small margin</i> (NCC '
             f'margin below {S.QUALITY_MIN_MARGIN:g}), <i>rate at grid end</i> (a segment’s rate plateau reaches '
             'an end of its grid), <i>offset at grid end</i> (the offset plateau reaches the correction grid end; '
-            f'the fit may be truncated), <i>offset near search edge</i> (an offset within {S.QUALITY_SHIFT_EDGE_S:g} s of '
-            f'the breakpoint search’s ±{S.CP_MAX_SHIFT_S:g} s), <i>foot pose off</i> (the '
+            'the fit may be truncated), <i>foot pose off</i> (the '
             f'skeleton’s foot stands more than {S.QUALITY_MAX_PITCH_DEV_DEG:g}° off its subject’s '
             'other takes: solved in another pose for much of the take, so the acc reference point, fixed to the '
             'skeleton’s foot, is misplaced and its NCC low; the take’s page compares it with the ball '

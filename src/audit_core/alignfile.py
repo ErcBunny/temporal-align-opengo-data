@@ -36,8 +36,7 @@ def source(dataset, get, data_dir, authors_code):
 FLAGS = ("per pair, what to look at before using its correction (the settings' quality section): low NCC (the corrected "
          'NCC below quality.min_ncc), small margin (ncc_peak_margin below quality.min_margin or none), rate at grid end '
          "(an active segment's rate plateau reaches an end of its grid), offset at grid end (an offset plateau "
-         'reaches the correction offset grid end, so the fit may be truncated), offset near search edge (an offset within '
-         'quality.shift_edge_s of breakpoints.max_shift_s), rate grid unresolved (too few rate plateau points '
+         'reaches the correction offset grid end, so the fit may be truncated), rate grid unresolved (too few rate plateau points '
          'when another adaptive halving would cross correction.rate_refinement.min_step_ppm), rate refinement '
          'undefined (undefined midpoint or sub-grid NCC; a valid frozen-support grid is retained); empty: none.')
 
@@ -259,9 +258,6 @@ FLAG_CAVEATS = {
                            'uncertainty may extend outside the grid, so the fit may be truncated.',
                            'check the search page and reference quality before using the correction; a wider '
                            'search can also introduce a different periodic peak.'),
-    'offset near search edge': ('an offset lies near the end of the range the breakpoint search covers: the right one '
-                                'may lie beyond it.',
-                                "check the take's page before using it."),
 }
 
 
