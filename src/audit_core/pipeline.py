@@ -112,3 +112,20 @@ def pair_result(selection, sensor, reference, fps, before_use, *, margin_use=Non
                 margin=fitting.peak_margin(sensor, reference, corr, fps, sl=margin_sl,
                                            use=margin_use, ref_use=ref_use),
                 check=fitting.residual_breakpoints(sensor, ref_at, use, fps, to_time))
+
+
+def fit_sensor_pair(s, fps):
+    """Fit a per-foot pair on sensor frames with independent reference validity."""
+    sensor, reference = s['fitted'], s['fit_ref']
+    scored = np.zeros(len(sensor), bool)
+    scored[sigproc.scored(len(sensor), fps)] = True
+    scored &= s['valid']
+    before = scored & s['ref_valid']
+    fit = evaluator(sensor, reference, fps, scored, use=s['valid'], ref_use=s['ref_valid'])
+    selected = search(sensor, reference, fps, fit, use=s['valid'], ref_use=s['ref_valid'])
+    result = pair_result(selected, sensor, reference, fps, before,
+                         margin_use=scored, ref_use=s['ref_valid'])
+    result['ncc_channels'] = sigproc.channel_nccs(
+        s['aligned'], s['reference'], selected.best.times, fps, before, selected.best.use,
+        ref_use=s['ref_valid'])
+    return result

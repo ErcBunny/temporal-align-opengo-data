@@ -1,0 +1,97 @@
+# WHIP published 30 Hz action archives: python src/run_audit.py cfg/audit_whip.yaml
+# Every key is required. Paths are relative to the repository root.
+audit: whip
+
+data:
+  dir: DATA_DIR  # published data/ root: <sequence>/actions/<action>.tar
+  subject: null  # sequence directory; partial runs retain the last full index/config/alignment
+  take: null     # action archive stem; null = all, including held-out actors/actions
+output:
+  dir: audit_ws/whip
+  alignment_dir: audit_ws/whip
+run:
+  jobs: null
+  serve: null  # optional localhost port after processing; null = no server
+constants:
+  g: 9.81
+omc:
+  lowpass_hz: 5
+  lowpass_order: 4
+  central_differences: 2
+  glitch_sigmas: 4
+  glitch_window_s: 0.08
+  # ToeBase origin, x forward, y lateral, z toward knee in the three-point plane.
+  # Assumed IMU position, metres; no measured spatial calibration.
+  foot_offset_m: [-0.035, 0, -0.035]
+  dropout_margin_s: 0.2  # missing foot poses and the held-out Hips Newton reference
+methods:
+  insole_acc_signal: vqf_world
+  match_omc: true
+signals:
+  imu_lowpass_hz: 0
+  imu_lowpass_order: 4
+  ncc_lowpass_hz: 5  # shared NCC delta and held-out force/Hips Newton low-pass
+  ncc_lowpass_order: 4
+ncc_delta:
+  win_s: 10
+  step_s: 1
+  maxlag_s: 1
+  max_gap_s: 0.1
+breakpoints:
+  max_shift_s: 0.5  # lag candidates only; never a scoring crop
+  edge_s: 0.2  # filter protection on each estimation/decision time axis
+  min_search_s: 2
+  min_shift_ms: 40
+  min_gain: 0.2
+  min_common_s: 1.0
+  min_split_s: 3
+  min_side_ncc: 0.7
+  merge_max_step_ms: 10
+  merge_max_ncc_loss: 0.002
+  min_misfit_removed: 0.1
+correction:
+  # Per-foot, per-segment residual map on the published 30 Hz grid.
+  # Fine boxes freeze common samples; widening reselects and recomputes.
+  rate_ppm:
+    min: -10000
+    max: 10000
+    coarse_step: 400
+    fine_step: 20
+  offset_ms:
+    min: -50
+    max: 50
+    coarse_step: 4
+    fine_step: 0.5
+  rate_plateau_tolerance: 0.0003
+  rate_refinement:
+    enabled: true
+    min_points: 9
+    min_step_ppm: 0.5
+  ellipse_fit_drop: 0.001
+  peak_tie_tolerance: 1.0e-09
+  min_excitation: 0.1
+  activity_window_s: 0.5
+  min_active_s: 3
+  margin_range_s: 1.5
+  margin_exclude_ms: 250
+quality:
+  min_ncc: 0.7
+  min_margin: 0.1
+display:
+  curves: aligned
+  search_ncc_range: 0.02
+  search_contours:
+  - 0.0001
+  - 0.0005
+  search_ncc_decimals: 3
+figure:
+  min_width_px: 982
+  title_px: 35
+  row_height_px: 260
+  foot_group_height: 3.0
+  search_row_height: 1.5
+  breakpoint_group_height: 1.2
+  validate: false
+  colorbar_space_px: 90
+reporting:
+  edge_guard_s: 0.2  # empirical recording ends, on common before/after samples

@@ -6,7 +6,7 @@ the same group share group_height rows. ``pairs``: the pairs whose breakpoints a
 
 import numpy as np
 
-from . import figures
+from . import figures, sigproc
 from . import params as P
 from .fitting import breakpoint_gaps, breakpoint_steps
 
@@ -198,3 +198,81 @@ def ncc_delta_gap_bands(p, max_gap_s):
                  'Affected lines break; shading covers window centres, not just the missing samples.')
     if not any(np.isfinite(line['y']).any() for line in p['lines']):
         p['note'] += ' No full supported NCC windows.'
+
+
+def reference_foot_panels(panels, sig, res, fps, reference_label):
+    """Released/alignment views and breakpoint panels on sensor and native reference times."""
+    t, rt = sig['t'], sig['t_reference']
+    lp = f' (LP {P.IMU_LOWPASS_HZ:g} Hz)' if P.IMU_LOWPASS_HZ > 0 else ''
+    smoothed = ', smoothed like OMC' if P.MATCH_OMC else ''
+
+    def foot_panel(foot, sensor, reference, symbol, ref_label, ylabel, title=None):
+        """As in HUMAPS: sensor and corrected on sensor frames, reference on native mocap frames."""
+        p = panels.add('feet', P.FOOT_GROUP_HEIGHT, title, ylabel, pairs=(foot,))
+        label = figures.PAIR_LABELS[foot]
+        p['lines'] += figures.view_lines(t, *sensor, f'{label} insole {symbol}{lp}', figures.SENSOR_COLOR,
+                                         f'{label} insole {symbol}{smoothed}', ends=True)
+        p['lines'] += figures.view_lines(rt, *reference, ref_label, figures.REFERENCE_COLOR,
+                                         f'{ref_label}, glitches out', ends=True)
+        p['lines'] += figures.corrected_views(res[foot], *sensor, 'corrected', figures.CORRECTED_COLOR, ends=True)
+        percentile_ylim(p)
+        return p
+
+    title = (f'Feet: insole IMU vs {reference_label} foot',
+             'per foot |acc| and |ω|, then | difference | of |acc|; fitted on ' + figures.fitted_on())
+    for i, foot in enumerate(sigproc.FEET):
+        s, r = sig[foot], res[foot]
+        for j, c in enumerate(sigproc.FOOT_CHANNEL_NAMES):
+            symbol = sigproc.FOOT_CHANNEL_SYMBOLS[c]
+            label = figures.PAIR_LABELS[foot]
+            p = foot_panel(foot, (s['display'][c], s['aligned'][c]),
+                           (s['native_reference_released'][c], s['native_reference'][c]), symbol,
+                           f'{reference_label} |acc + g|' if c == 'acc' else f'{reference_label} |ω|',
+                           'm/s<sup>2</sup>' if c == 'acc' else 'rad/s', title if i == j == 0 else None)
+            if j == 0:
+                p['note'] = label + ': ' + figures.correction_note(r) + figures.channel_note(r['ncc_channels'])
+    p = panels.add('feet', P.FOOT_GROUP_HEIGHT, pairs=tuple(sigproc.FEET))
+    p['rangemode'] = 'tozero'
+    for foot in sigproc.FEET:
+        s, r = sig[foot], res[foot]
+        a, am, ref = s['display']['acc'], s['aligned']['acc'], s['reference']['acc']
+        p['lines'] += figures.view_lines(t, np.abs(a - ref), np.abs(am - ref), figures.PAIR_LABELS[foot],
+                                         figures.released(foot))
+    for foot in sigproc.FEET:
+        s, r = sig[foot], res[foot]
+        a, am, ref = s['display']['acc'], s['aligned']['acc'], s['reference']['acc']
+        at = sigproc.at_times(ref, r['tau'], fps, ref_use=s['ref_valid'])
+        p['lines'] += figures.corrected_views(r, np.abs(a - at), np.abs(am - at),
+                                              figures.PAIR_LABELS[foot] + ' corrected', figures.PAIR_COLORS[foot])
+    breakpoint_panels(panels, 'feet breakpoints', P.BREAKPOINT_GROUP_HEIGHT,
+        ('Feet breakpoint search: residual removed by a split at k, per foot',
+         figures.BREAKPOINT_SUBTITLE, figures.CHECK_SUBTITLE), {f: res[f] for f in sigproc.FEET})
+
+
+def newton_proxy_panel(panels, sig, newton, reference_label):
+    """A held-out force-sum/Hips panel; one nominal display scale for both states."""
+    rt = sig['t_reference']
+    p = panels.add('newton', title=('Newton: insole force sum vs centre-of-mass vertical acc (validation)',
+        f'(F_L + F_R), display-scaled without measured body mass, vs g + a_y of the {reference_label} Hips joint (CoM proxy); '
+        'corrected: each foot moved by its correction'),
+        ylabel='display-scaled force, m/s<sup>2</sup>', pairs=tuple(sigproc.FEET))
+    lp_ncc = f', {P.NCC_LP_HZ:g} Hz LP'
+    p['lines'] += figures.view_lines(rt, newton['raw_released'], newton['force_released'], 'F_L + F_R',
+                                     figures.SENSOR_COLOR, f'F_L + F_R{lp_ncc}')
+    p['lines'] += figures.view_lines(rt, sig['newton_reference'], sig['newton_reference_lp'], 'Hips g + a_y',
+                                     figures.NEWTON_COLORS[0], f'Hips g + a_y{lp_ncc}')
+    p['lines'] += figures.view_lines(rt, newton['raw_corrected'], newton['force_lp'], 'corrected',
+                                     figures.CORRECTED_COLOR)
+    before, after = newton['ncc']['hips']
+    p['note'] = (f'NCC Hips joint {before:.3f} → {after:.3f}. Waveform check only; '
+                 'hands, seats and other contacts bypass the insoles.')
+
+    return p
+
+
+def force_sum_delta(panel, newton, reference, fps, *, origin_s=0., reference_label='Hips joint'):
+    """Raw force-sum diagnostic; filtering and gap handling stay in sigproc."""
+    bf = sigproc.sliding_ncc_with_gaps(newton['raw_released'], reference, fps, P.NCC_MAX_GAP_S)
+    af = sigproc.sliding_ncc_with_gaps(newton['raw_corrected'], reference, fps, P.NCC_MAX_GAP_S)
+    ncc_delta_curves(panel, 'Force', f'force sum vs {reference_label}',
+                     (bf[0] + origin_s, bf[1]), (af[0] + origin_s, af[1]))

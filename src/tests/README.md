@@ -13,7 +13,7 @@ mamba env list  # or: conda env list
 # Activate a suitable environment from the list before running the commands below.
 export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
 AUDIT_DEVICE=cpu python -m pytest src/tests -q
-AUDIT_DEVICE=cuda python -m pytest src/tests/test_reference.py src/tests/test_fitting.py src/tests/test_accel.py src/tests/test_ncc_costs.py src/tests/test_breakpoint_costs.py src/tests/test_breakpoint_performance.py src/tests/test_correction_search.py src/tests/test_review_edges.py src/tests/test_ncc_gaps.py src/tests/test_step2motion.py -q
+AUDIT_DEVICE=cuda python -m pytest src/tests/test_reference.py src/tests/test_fitting.py src/tests/test_accel.py src/tests/test_ncc_costs.py src/tests/test_breakpoint_costs.py src/tests/test_breakpoint_performance.py src/tests/test_correction_search.py src/tests/test_review_edges.py src/tests/test_ncc_gaps.py src/tests/test_step2motion.py src/tests/test_whip.py -q
 AUDIT_DEVICE=cpu python src/tests/test_reconstruct.py
 ```
 
@@ -86,7 +86,7 @@ device environment, Python version and dependency versions. Do not prescribe or
 publish a machine-local environment name; select a suitable mamba/conda environment
 using its installed dependencies.
 
-The seven reference-based audits default to `methods.insole_acc_signal: vqf_world`.
+The eight reference-based audits default to `methods.insole_acc_signal: vqf_world`.
 Install their orientation dependencies in the selected environment:
 
 ```bash
@@ -129,9 +129,9 @@ changing the default release directory. The default remains the audit output roo
 datasets absent from an explicitly selected batch are reported as unavailable.
 
 Set `AUDIT_REPORT_RELEASE_ROOT=RELEASE_DIR` when running `test_reporting.py` to
-validate all seven generated alignment contracts, serialized support intervals/counts,
+validate all eight generated alignment contracts, serialized support intervals/counts,
 units, portable provenance and paired-cohort summaries. Without an explicitly
-selected batch, these seven artifact checks skip; synthetic contract tests still run.
+selected batch, these eight artifact checks skip; synthetic contract tests still run.
 
 Set `AUDIT_LR_RELEASE_ROOT=RELEASE_DIR` for Wipperman's learned release checks.
 Missing releases explicitly skip. Generic table/head/flag contracts run for every
@@ -161,4 +161,11 @@ reconstruction still uses its saved mapping. Shared reporting uses the cubic
 representation on CPU, while dataset-specific report inputs, masks and interpolation
 retain their own definitions. See [reference interpolation](../../doc/audit_note/reference_interpolation.md).
 
-`test_search_range_support.py` varies lag radii with fixed maps and checks identical decision support, scores, margins and quality across all seven reference configurations. It also checks KEDL eligibility, UnderPressure windows, real-pair walkway coarse search and attribution, independent walkway range configuration, and the removal of `quality.shift_edge_s`.
+`test_search_range_support.py` varies lag radii with fixed maps and checks identical decision support, scores, margins and quality across all eight reference configurations. It also checks KEDL eligibility, UnderPressure windows, real-pair walkway coarse search and attribution, independent walkway range configuration, and the removal of `quality.shift_edge_s`.
+
+WHIP coverage (`test_whip.py`) checks the published 30 Hz TAR/NPZ reader,
+three-point foot frames and assumed sensor offset, independent per-foot maps,
+original observation support, shared pages and standalone reconstruction of all
+per-foot sampled fields. Held-out Hips Newton checks cover independent force maps,
+common observed samples, missing/short support, force/Hips isolation from IMU fitting,
+shared STEP2MOTION presentation and validation-only metadata. Author code is not required at runtime.

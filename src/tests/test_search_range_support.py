@@ -13,7 +13,7 @@ ROOT=Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(ROOT/'src'))
 from audit_core import fitting, params as P, pipeline, sigproc
 
-DATASETS=('prism','humaps','hgom','kedl','underpressure','wgpd','step2motion')
+DATASETS=('prism','humaps','hgom','kedl','underpressure','wgpd','step2motion','whip')
 
 
 @pytest.mark.parametrize('dataset',DATASETS)

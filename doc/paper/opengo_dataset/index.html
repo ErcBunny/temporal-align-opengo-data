@@ -62,15 +62,15 @@
     <header>
       <p class="eyebrow">OPENGO · PAPER INDEX</p>
       <h1>OpenGo 数据集</h1>
-      <p class="intro">17 篇论文 · 10 个数据集已审计</p>
-      <p class="intro">七个参考式审计的鞋垫 acc 默认使用 offlineVQF 世界系模长，可选 Mahony 世界系或鞋垫系逐轴滤波后取模。<a href="../../audit_note/insole_acc_signals.md">信号配置说明</a></p>
+      <p class="intro">17 篇论文 · 11 个数据集已审计</p>
+      <p class="intro">八个参考式审计的鞋垫 acc 默认使用 offlineVQF 世界系模长，可选 Mahony 世界系或鞋垫系逐轴滤波后取模。<a href="../../audit_note/insole_acc_signals.md">信号配置说明</a></p>
     </header>
     <noscript><p>启用 JavaScript 后可筛选和排序；下方仍可浏览全部论文。</p></noscript>
     <div class="toolbar">
       <div class="tabs" role="group" aria-label="是否审计">
         <button class="tab" type="button" data-filter="all" aria-pressed="true">全部<span class="count">17</span></button>
-        <button class="tab" type="button" data-filter="yes" aria-pressed="false">已审计<span class="count">10</span></button>
-        <button class="tab" type="button" data-filter="no" aria-pressed="false">未审计<span class="count">7</span></button>
+        <button class="tab" type="button" data-filter="yes" aria-pressed="false">已审计<span class="count">11</span></button>
+        <button class="tab" type="button" data-filter="no" aria-pressed="false">未审计<span class="count">6</span></button>
       </div>
       <div class="controls">
         <input id="search" type="search" aria-label="搜索论文、作者或数据集" placeholder="搜索论文、作者或数据集" autocomplete="off">
@@ -134,12 +134,12 @@
             <td><span class="badge yes">是</span></td>
             <td class="reason">左右鞋垫及 Arm_Left IMU 对齐至光学动捕。<a class="evidence" href="../../../src/audits/humaps/run.py" target="_blank" rel="noopener">审计代码 ↗</a></td>
           </tr>
-          <tr data-year="2026" data-author="Boscolo Camiletto" data-title="Towards Real-World Wearable Motion Reconstruction" data-status="no">
+          <tr data-year="2026" data-author="Boscolo Camiletto" data-title="Towards Real-World Wearable Motion Reconstruction" data-status="yes">
             <td class="year">2026</td>
             <td class="author">Boscolo Camiletto</td>
             <td class="paper"><span class="dataset">WHIP</span><a href="2026-Boscolo%20Camiletto-Towards%20Real-World%20Wearable%20Motion%20Reconstruction.pdf" target="_blank" rel="noopener">Towards Real-World Wearable Motion Reconstruction<span class="pdf-label">PDF ↗</span></a></td>
-            <td><span class="badge no">否</span></td>
-            <td class="reason">todo<a class="evidence" href="https://doi.org/10.17617/3.ZGVC7M" target="_blank" rel="noopener">数据入口 ↗</a></td>
+            <td><span class="badge yes">是</span></td>
+            <td class="reason">1,343 个 action TAR；左右鞋垫对齐至发布的 30 Hz 三点足部参考，以总力与 Hips 代理作 Newton 校核；其他可穿戴设备未审计。<a class="evidence" href="../../../src/audits/whip/run.py" target="_blank" rel="noopener">审计代码 ↗</a></td>
           </tr>
           <tr data-year="2026" data-author="Anderson" data-title="WearGait-PD: An Open-Access Wearables Dataset for Gait in Parkinson’s Disease and Age-Matched Controls" data-status="yes">
             <td class="year">2026</td>
@@ -215,7 +215,7 @@
       </table>
       <div class="empty" id="empty" hidden>没有符合条件的论文。试试其他筛选条件。</div>
     </div>
-    <footer><span>已审计：6 个使用参照系统，3 个仅审计左右鞋垫。</span><span>更新于 2026-10-30</span></footer>
+    <footer><span>已审计：8 个使用参照系统，3 个仅审计左右鞋垫。</span><span>更新于 2026-11-09</span></footer>
   </main>
   <script>
     'use strict';

@@ -16,7 +16,7 @@ sys.path.insert(0, str(ROOT / 'src'))
 
 from audit_core import alignfile, figures, inertial, params as P, sigproc
 
-DATASETS = ('prism', 'humaps', 'kedl', 'hgom', 'underpressure', 'wgpd')
+DATASETS = ('prism', 'humaps', 'kedl', 'hgom', 'underpressure', 'wgpd', 'step2motion', 'whip')
 
 
 @pytest.fixture

@@ -9,7 +9,7 @@ The audits share their OpenGo format and segment-interpolation helpers internall
 This script keeps its own implementations so a release has no repository-package
 dependency; reconstruction tests check their frame grids and saved mappings together.
 
-For the reference-based audits with segment mappings (hgom, humaps, kedl, prism, underpressure, wgpd, step2motion),
+For the reference-based audits with segment mappings (hgom, humaps, kedl, prism, underpressure, wgpd, step2motion, whip),
 the model.breakpoint_search and model.fine_search descriptions and the breakpoints.min_common_s setting document
 how the audit estimated its segments. Reconstruction applies the saved segment mappings; it does not rerun that search.
 Per-segment rate_search records adaptive grid spacing, plateau sampling and the original frozen support box.
@@ -24,6 +24,8 @@ may use different reference inputs, masks or interpolation. Older releases may i
 settings.correction.reference_upsample for their dense-grid approximation. These estimator details do not
 change the saved time mapping or this script's segment-local linear resampling of original sensor fields.
 Take-level reporting and decision_metrics are descriptive metadata; reconstruction ignores their layout.
+WHIP's held-out Hips Newton check also leaves its saved per-foot maps and raw-field reconstruction unchanged;
+reconstruction does not read body-tracking data or require body mass for that check.
 Reconstruction preserves the released sensor values and coordinates and applies the saved time mappings;
 it does not estimate orientation and does not require VQF or AHRS.
 rate_search.failures explains undefined midpoint/sub-grid evaluations and the retained valid grid. These fallbacks
@@ -36,6 +38,7 @@ DATA_DIR is the dataset's own root, as downloaded and extracted (the alignment f
 dataset, how to lay it out and what the authors' code is; none of it is needed here):
 
     prism          .../prism                    (subjNNN/takeNNN.pkl)
+    whip           DATA_DIR                    (<sequence>/actions/<action>.tar; published data/ root)
     step2motion    .../step2motion              (<recording>/<take>.txt, same-name .json and .bvh)
     humaps         .../humaps                   (Pressure/, IMU/, Motion_Capture/)
     underpressure  .../underpressure            (S1-insoles/, S1-mocap-mvnx/, ...)
@@ -66,6 +69,8 @@ grids and correction fields, and accepts releases with or without that metadata.
 
 import argparse
 import json
+import io
+import tarfile
 import pickle
 import re
 import sys
@@ -234,6 +239,32 @@ def rebuild_step2motion(align, data_dir, take, **_):
         times, seg = segment_times(t['pairs'][foot]['segments'], len(x), t['fps'], origin=-t['delta_s'])
         y = resample(x, times, seg, grid)
         out.update({c: y[:, k] for k, c in enumerate(cols)})
+    return pd.DataFrame(out)
+
+
+# ----------------------------------------------------------------------------------------------------------------------
+# WHIP: published action archives on a common 30 Hz motion/insole grid
+# ----------------------------------------------------------------------------------------------------------------------
+def rebuild_whip(align, data_dir, take, **_):
+    """Read only the trusted release's insole NPZ object dictionaries, without extracting TARs.
+
+    Every sampled field follows its own foot's saved segments on the published
+    motion grid. Preserve released units/coordinates, missing values and segment
+    boundaries. This does not reconstruct unavailable native sensor timestamps.
+    """
+    t = align['takes'][take]
+    with tarfile.open(Path(data_dir) / t['file']) as archive:
+        with np.load(io.BytesIO(archive.extractfile('insoles/readings.npz').read()), allow_pickle=True) as source:
+            insoles = {side: source[side].item() for side in ('left', 'right')}
+    n, fps = t['n_frames'], t['fps']
+    grid = np.arange(n) / fps
+    out = {'time_s': grid}
+    for foot, side in (('L_Foot', 'left'), ('R_Foot', 'right')):
+        times, seg = segment_times(t['pairs'][foot]['segments'], n, fps)
+        for key, values in insoles[side].items():
+            x = np.asarray(values, dtype=float).reshape(n, -1)
+            y = resample(x, times, seg, grid)
+            out.update({f'{side}/{key}[{c}]': y[:, c] for c in range(y.shape[1])})
     return pd.DataFrame(out)
 
 
@@ -513,7 +544,7 @@ def rebuild_gaitvibe(align, data_dir, take, **_):
 
 
 # ----------------------------------------------------------------------------------------------------------------------
-REBUILD = dict(step2motion=rebuild_step2motion, prism=rebuild_prism, humaps=rebuild_humaps, underpressure=rebuild_underpressure, wgpd=rebuild_wgpd,
+REBUILD = dict(whip=rebuild_whip, step2motion=rebuild_step2motion, prism=rebuild_prism, humaps=rebuild_humaps, underpressure=rebuild_underpressure, wgpd=rebuild_wgpd,
                kedl=rebuild_kedl, hgom=rebuild_hgom, imbalansense=rebuild_imbalansense,
                gaitvibe=rebuild_gaitvibe, wipperman=rebuild_gaitvibe)
 

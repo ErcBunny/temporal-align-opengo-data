@@ -3,29 +3,13 @@
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from audit_core import inertial, sigproc, reporting
+from audit_core import inertial, sigproc, reporting, newton
 from . import settings as S
 
 
 def finite_filter(x, fps, *, return_values=False):
-    """Keep legacy filtered values and optionally expose the pre-edge-mask values.
-
-    Both outputs use identical runs, input lengths and filter calls. Short runs
-    remain missing in both; the extra output does not change estimation.
-    """
-    out = np.full_like(x, np.nan, dtype=float)
-    values = np.full_like(out, np.nan) if return_values else None
-    edge = int(np.ceil(S.EDGE_S * fps))
-    for a, count in sigproc.runs(np.isfinite(x)):
-        if count <= max(3 * (S.NCC_LP_ORDER + 1), 2 * edge):
-            continue
-        out[a:a + count] = sigproc.lowpass(x[a:a + count], fps)
-        if return_values:
-            values[a:a + count] = out[a:a + count]
-        out[a:a + edge] = np.nan
-        if edge:
-            out[a + count - edge:a + count] = np.nan
-    return (out, values) if return_values else out
+    """Shared run-local filter, retaining this dataset's legacy edge setting."""
+    return newton.finite_filter(x, fps, return_values=return_values, edge_s=S.EDGE_S)
 
 
 def extract_signals(data):

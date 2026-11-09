@@ -28,7 +28,7 @@ DATA = {'hgom': 'data/public/hgom/researchdata', 'humaps': 'data/public/humaps',
         'underpressure': 'data/public/underpressure', 'wgpd': 'data/public/wgpd',
         'imbalansense': 'data/public/imbalansense', 'gaitvibe': 'data/public/GaitVibe',
         'wipperman': 'data/public/wipperman_digital_wearable_insole_ML',
-        'step2motion': 'data/public/step2motion'}
+        'step2motion': 'data/public/step2motion', 'whip': 'data/public/whip/data'}
 
 
 MISSING_DATASETS = set()
@@ -88,6 +88,43 @@ def test_step2motion_native_reconstruction():
             expected = fitting.warp(ins['values'], t['fps'], corr, grid=grid + t['delta_s'])
             np.testing.assert_allclose(actual[ins['columns']], expected, atol=1e-7, equal_nan=True)
     print('STEP2MOTION: every released take rebuilds raw columns on native BVH frames')
+
+
+def test_whip_published_reconstruction():
+    """Every WHIP take: all raw foot fields follow its own saved segments."""
+    got = available('whip')
+    if not got:
+        return
+    path, align, root = got
+    from audits.whip.data import load_take
+    from audit_core import fitting
+    for name, take in align['takes'].items():
+        raw = load_take(root / take['file'])
+        table = rc.rebuild_whip(align, root, name)
+        n, fps = raw['info']['n_frames'], raw['fps']
+        np.testing.assert_array_equal(table['time_s'], np.arange(n) / fps)
+        assert table.shape == (n, 51)
+        for foot, side in (('L_Foot', 'left'), ('R_Foot', 'right')):
+            segments = take['pairs'][foot]['segments']
+            corr = dict(segs=[(s['start_frame'], s['end_frame']) for s in segments],
+                        offsets=[s['offset_ms'] for s in segments],
+                        centres=[s['centre_s'] for s in segments],
+                        rates=[s['rate_ppm'] or 0. for s in segments])
+            # Standalone resampling includes identical endpoints separated by
+            # roundoff, while the display warp uses strict interval comparisons.
+            # Snap only such output queries, never extrapolate a measured stream.
+            times = fitting.corrected_times(n, fps, corr)
+            query = np.arange(n) / fps
+            for a, b in corr['segs']:
+                for endpoint in times[[a, b - 1]]:
+                    eps = 32 * np.finfo(float).eps * max(1., abs(endpoint))
+                    query[np.abs(query - endpoint) <= eps] = endpoint
+            for key, values in raw['insoles'][foot]['channels'].items():
+                expected = fitting.warp(values, fps, corr, grid=query)
+                actual = table[[f'{side}/{key}[{i}]' for i in range(values.shape[1])]].to_numpy()
+                np.testing.assert_allclose(actual, expected, atol=1e-8, rtol=1e-10,
+                                           equal_nan=True, err_msg=f'{name} {side} {key}')
+    print(f'WHIP: {len(align["takes"])} takes rebuild all raw per-foot fields on published motion frames')
 
 
 def test_hgom_readers():
@@ -375,7 +412,7 @@ if __name__ == '__main__':
     for test in (test_opengo_missing_frames, test_hgom_readers, test_kedl_and_underpressure_readers,
                  test_stream_ends, test_prism_against_corpus,
                  test_imbalansense_tail, test_gaitvibe_reader, test_gaitvibe_tail, test_wipperman_reader_and_shifts,
-                 test_step2motion_native_reconstruction, test_every_dataset_rebuilds):
+                 test_step2motion_native_reconstruction, test_whip_published_reconstruction, test_every_dataset_rebuilds):
         try:
             test()
         except pytest.skip.Exception as exc:

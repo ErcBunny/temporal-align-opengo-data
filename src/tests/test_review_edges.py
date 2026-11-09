@@ -24,7 +24,7 @@ def settings():
     apply_settings(load_config(ROOT / 'cfg/audit_prism.yaml')[1])
 
 
-@pytest.mark.parametrize('dataset', ['hgom','humaps','kedl','prism','underpressure','wgpd'])
+@pytest.mark.parametrize('dataset', ['hgom','humaps','kedl','prism','underpressure','wgpd','step2motion','whip'])
 def test_reference_models_describe_shared_rate_diagnostics(dataset):
     import importlib
     model = importlib.import_module(f'audits.{dataset}.report').ALIGNMENT_MODEL

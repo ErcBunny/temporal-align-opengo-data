@@ -305,7 +305,7 @@ def write(path, config, sources, coverage, caveats, **doc):
             'Larger gaps and missing recording ends remain unsupported; no diagnostic low-pass crosses them. '
             'A window touching unsupported samples has undefined delta and its line breaks. Gray shading '
             'marks the union of unavailable window-centre intervals across the plotted comparisons. '
-            'Force sums use raw values and are low-passed once per supported run. This does not alter '
+            'This diagnostic does not alter '
             'fitting, reported NCC/RMS, validation scores or reconstruction maps.'))
     takes = doc.pop('takes')
     if 'reporting' in settings:

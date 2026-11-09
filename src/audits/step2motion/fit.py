@@ -1,71 +1,19 @@
 """Existing shared per-foot breakpoint/correction pipeline and independent Newton check."""
 
-import numpy as np
-
-from audit_core import fitting, pipeline, sigproc, reporting as R
+from audit_core import pipeline, sigproc, newton
 from .signals import extract_signals, finite_filter
 
 
 def fit_pair(s, fps):
-    """Keep measured sensor values and interpolate the smooth reference at corrected times."""
-    ins, ref = s['fitted'], s['fit_ref']
-    n = len(ins)
-    scored = np.zeros(n, bool)
-    scored[sigproc.scored(n, fps)] = True
-    scored &= s['valid']
-    use0 = scored & s['ref_valid']
-
-    fit = pipeline.evaluator(ins, ref, fps, scored, use=s['valid'], ref_use=s['ref_valid'])
-    selected = pipeline.search(ins, ref, fps, fit, use=s['valid'], ref_use=s['ref_valid'])
-    result = pipeline.pair_result(selected, ins, ref, fps, use0,
-                                  margin_use=scored, ref_use=s['ref_valid'])
-    _, _, tau, _, use = selected.best
-    result['ncc_channels'] = sigproc.channel_nccs(s['aligned'], s['reference'], tau, fps, use0, use,
-                                                ref_use=s['ref_valid'])
+    """Shared native-sensor fit followed by this dataset's reporting adapter."""
     from .metrics import foot_report
-    return foot_report(s, result, fps)
+    return foot_report(s, pipeline.fit_sensor_pair(s, fps), fps)
 
 
 def newton_check(data, sig, res):
-    """Both force sums scored on identical finite native BVH frames; no fitting.
-
-    The single display scale takes nominal mean force to mean g+a_y. It is not
-    measured body mass and is never used to select an IMU correction.
-    """
-    fps, rfps = data['fps'], data['reference_fps']
-    grid = sig['t_reference']
-    nominal = dict(segs=[(0, data['info']['n_frames'])], offsets=[0.], centres=[0.], rates=[0.])
-    raw_before, raw_after, before, after = np.zeros((4, len(grid)))
-    report_before, report_after = np.zeros((2, len(grid)))
-    for foot in sigproc.FEET:
-        force = sig[foot]['force']
-        lp, report_lp = finite_filter(force, fps, return_values=True)
-        raw_before += fitting.warp(force, fps, nominal, grid=grid)
-        raw_after += fitting.warp(force, fps, res[foot], grid=grid)
-        before += fitting.warp(lp, fps, nominal, grid=grid)
-        after += fitting.warp(lp, fps, res[foot], grid=grid)
-        report_before += fitting.warp(report_lp, fps, nominal, grid=grid)
-        report_after += fitting.warp(report_lp, fps, res[foot], grid=grid)
-    ref = sig['newton_reference_lp']
-    keep = np.zeros(len(grid), bool)
-    keep[sigproc.scored(len(grid), rfps)] = True
-    keep &= np.isfinite(before) & np.isfinite(after) & np.isfinite(ref)
-    decision_ncc = sigproc.ncc0(before[keep], ref[keep]), sigproc.ncc0(after[keep], ref[keep])
-    bv, av = np.ones((2, len(grid)), bool)
-    for foot in sigproc.FEET:
-        valid = R.guarded(np.isfinite(sig[foot]['force']), fps).astype(float)
-        bv &= fitting.warp(valid, fps, nominal, grid=grid) > 1 - 1e-9
-        av &= fitting.warp(valid, fps, res[foot], grid=grid) > 1 - 1e-9
-    metric = R.validation(report_before, report_after, sig['newton_reference_lp_report'],
-                          rfps, name='hips', before_kind='nominal_sync',
-                          before_valid=bv, after_valid=av, clock='native BVH', origin_s=float(grid[0]),
-                          reference_valid=R.guarded(np.isfinite(sig['newton_reference']), rfps))
-    ncc = R.values(metric)
-    scale = float(np.mean(ref[keep]) / np.mean(before[keep])) if keep.any() and np.mean(before[keep]) > 0 else np.nan
-    return dict(ncc={'hips': ncc}, raw_released=raw_before * scale, raw_corrected=raw_after * scale,
-                force_released=before * scale, force_lp=after * scale,
-                support_frames=metric['support_frames'], display_force_scale=scale,
-                decision_metrics={'ncc': {'hips': decision_ncc}}, reporting={'hips': metric})
+    """Held-out Hips waveform check through the shared force-sum validator."""
+    return newton.force_sum_check(sig, res, data['fps'], data['reference_fps'],
+                                 before_kind='nominal_sync', clock='native BVH', filter_func=finite_filter)
 
 
 def audit(data):
