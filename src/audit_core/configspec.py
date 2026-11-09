@@ -173,7 +173,6 @@ CORRECTION = {
     # The floor limits the next halving, even the first; enabled is the explicit on/off switch.
     'rate_refinement': ('RATE_REFINEMENT', mapping(enabled=bool, min_points=int, min_step_ppm=float)),
     'ellipse_fit_drop': ('ELLIPSE_FIT_DROP', float),
-    'reference_upsample': ('REFERENCE_UPSAMPLE', int),
     'peak_tie_tolerance': ('PEAK_TIE_TOL', float),
     'min_excitation': ('MIN_EXCITATION', float),
     'activity_window_s': ('ACTIVITY_WINDOW_S', float),

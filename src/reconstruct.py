@@ -18,6 +18,11 @@ model.insole_acc_signal records the insole acceleration method used to estimate 
 (offlineVQF world frame, Mahony world frame, or body-frame component filtering before the norm).
 model.ncc_delta, when present, describes display-only gap interpolation and shading;
 these diagnostic windows do not change the saved time mappings or missing-data reconstruction.
+model.reference_interpolation describes direct native-grid cubic evaluation in offset/rate search and
+peak margins (CPU and CUDA), and the shared CPU reporting representation. Dataset-specific reporting
+may use different reference inputs, masks or interpolation. Older releases may instead record
+settings.correction.reference_upsample for their dense-grid approximation. These estimator details do not
+change the saved time mapping or this script's segment-local linear resampling of original sensor fields.
 Take-level reporting and decision_metrics are descriptive metadata; reconstruction ignores their layout.
 Reconstruction preserves the released sensor values and coordinates and applies the saved time mappings;
 it does not estimate orientation and does not require VQF or AHRS.

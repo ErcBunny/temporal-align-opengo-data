@@ -55,7 +55,6 @@ PEAK_TIE_TOL: float
 RATE_PLATEAU_TOL: float
 RATE_REFINEMENT: dict   # adaptive rate grid: enabled, min_points, min_step_ppm
 ELLIPSE_FIT_DROP: float
-REFERENCE_UPSAMPLE: int
 MIN_EXCITATION: float
 ACTIVITY_WINDOW_S: float
 MIN_ACTIVE_S: float

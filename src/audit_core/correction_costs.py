@@ -1,6 +1,9 @@
 """Coarse offset/rate proposals on real pairs, with independent reference validity.
 
-Fine inference uses a frozen support and accel.cell_nccs(), not this varying objective."""
+Fine inference uses a frozen support and accel.cell_nccs(), not this varying objective.
+The unused xx argument is retained for call compatibility; each coarse cell's
+sensor energy must be recomputed on its own real pairs.
+"""
 
 import numpy as np
 
@@ -8,23 +11,20 @@ _kernel = None
 _reduce_kernel = None
 
 
-def numpy_scores(ref, t_seg, x, xx, rates_ppm, offsets_ms, tc, per_s,
-                 bounds=None, min_count=2, ref_use=None, ref_fps=None):
-    last = ref.shape[1] - 1
-    lower, upper = (0., last / per_s) if bounds is None else bounds
+def numpy_scores(ref, t_seg, x, xx, rates_ppm, offsets_ms, tc,
+                 bounds=None, min_count=2, ref_use=None):
+    lower, upper = (0., (len(ref.valid) - 1) / ref.fps) if bounds is None else bounds
     out = np.full(len(rates_ppm), -np.inf)
+    if not len(ref.valid):
+        return out
+    evaluate = ref.numpy_evaluator()
     for p, (rate, off) in enumerate(zip(rates_ppm, offsets_ms)):
         q = t_seg - off / 1000 - rate * 1e-6 * (t_seg - tc)
-        keep = (q >= lower) & (q <= upper) & (q >= 0) & (q <= last / per_s)
-        if ref_use is not None:
-            pos = np.clip(q * ref_fps, 0, len(ref_use) - 1)
-            keep &= ref_use[np.floor(pos).astype(np.intp)] & ref_use[np.ceil(pos).astype(np.intp)]
+        _, _, keep = ref.coordinates(q, ref_use)
+        keep &= (q >= lower) & (q <= upper)
         if keep.sum() < min_count:
             continue
-        pos = q[keep] * per_s
-        i = np.minimum(pos.astype(np.intp), last - 1)
-        f = pos - i
-        y = ref[:, i] + f * (ref[:, i + 1] - ref[:, i])
+        y = evaluate(q[keep]).reshape(int(keep.sum()), -1).T
         a = x[:, keep] - x[:, keep][:, :1]
         a -= a.mean(axis=1, keepdims=True)
         y -= y[:, :1]
@@ -40,23 +40,20 @@ def kernel():
     if _kernel is None:
         import triton
         import triton.language as tl
+        from .reference import cuda_ops
+        coordinates, value = cuda_ops()
 
-        @triton.jit(do_not_specialize=['M', 'L', 'NV', 'NB'])
-        def cells(T, X, Y, V, R, O, P, M, L, NV, NB, tc: tl.float64, per_s: tl.float64,
-                  ref_fps: tl.float64, lower: tl.float64, upper: tl.float64,
+        @triton.jit(do_not_specialize=['M', 'L', 'NB'])
+        def cells(T, X, Y, V, K, R, O, P, M, L, NB, tc: tl.float64, fps: tl.float64,
+                  end: tl.float64, lower: tl.float64, upper: tl.float64,
                   C: tl.constexpr, BLOCK: tl.constexpr):
             p, b = tl.program_id(0), tl.program_id(1)
             j = b * BLOCK + tl.arange(0, BLOCK)
             inside = j < M
             t = tl.load(T + j, mask=inside, other=0.)
             q = t - tl.load(O + p) / 1000. - tl.load(R + p) * 1e-6 * (t - tc)
-            keep = inside & (q >= lower) & (q <= upper) & (q >= 0.) & (q <= (L - 1) / per_s)
-            vp = tl.minimum(tl.maximum(q * ref_fps, 0.), NV - 1)
-            va, vb = tl.floor(vp).to(tl.int64), tl.ceil(vp).to(tl.int64)
-            keep &= (tl.load(V + va, mask=inside, other=0) != 0) & (tl.load(V + vb, mask=inside, other=0) != 0)
-            pos = tl.minimum(tl.maximum(q * per_s, 0.), L - 1)
-            i = tl.minimum(pos.to(tl.int64), L - 2)
-            f = pos - i.to(tl.float64)
+            i, dt, supported = coordinates(q, V, K, L, fps, end)
+            keep = inside & supported & (q >= lower) & (q <= upper)
             # Store anchored block moments; constant decimal samples then have exactly zero energy.
             count = tl.sum(keep.to(tl.float64), 0)
             n = tl.maximum(count, 1.)
@@ -64,20 +61,14 @@ def kernel():
             have = first < M
             t0 = tl.load(T + first, have, other=0.)
             q0 = t0 - tl.load(O + p) / 1000. - tl.load(R + p) * 1e-6 * (t0 - tc)
-            pos0 = tl.minimum(tl.maximum(q0 * per_s, 0.), L - 1)
-            i0 = tl.minimum(pos0.to(tl.int64), L - 2)
-            f0 = pos0 - i0.to(tl.float64)
+            i0, dt0, _ = coordinates(q0, V, K, L, fps, end)
             out = P + (p * NB + b) * (4 * C + 4)
             ex, ey, cov = tl.full((), 0., tl.float64), tl.full((), 0., tl.float64), tl.full((), 0., tl.float64)
             for c in tl.static_range(C):
                 x = tl.load(X + c * M + j, mask=keep, other=0.)
-                lo = tl.load(Y + c * L + i, mask=keep, other=0.)
-                hi = tl.load(Y + c * L + i + 1, mask=keep, other=0.)
-                y = tl.where(keep, lo + f * (hi - lo), 0.)
+                y = tl.where(keep, value(Y, c, i, dt, L), 0.)
                 ax = tl.load(X + c * M + first, have, other=0.)
-                yl = tl.load(Y + c * L + i0, have, other=0.)
-                yh = tl.load(Y + c * L + i0 + 1, have, other=0.)
-                ay = tl.where(have, yl + f0 * (yh - yl), 0.)
+                ay = tl.where(have, value(Y, c, i0, dt0, L), 0.)
                 dx, dy = tl.where(keep, x - ax, 0.), tl.where(keep, y - ay, 0.)
                 sx, sy = tl.sum(dx, 0), tl.sum(dy, 0)
                 tl.store(out + 1 + c, ax)
@@ -95,28 +86,27 @@ def kernel():
     return _kernel
 
 
-def cuda_scores(ref, t_seg, x, xx, rates_ppm, offsets_ms, tc, per_s,
-                bounds=None, min_count=2, ref_use=None, ref_fps=None):
+def cuda_scores(ref, t_seg, x, xx, rates_ppm, offsets_ms, tc,
+                bounds=None, min_count=2, ref_use=None):
     import torch
     from . import accel
     c, m = x.shape
-    if m == 0:
+    if m == 0 or not len(ref.valid) or not len(rates_ppm):
         return np.full(len(rates_ppm), -np.inf)
-    L = ref.shape[1]
-    lower, upper = (0., (L - 1) / per_s) if bounds is None else bounds
-    valid = torch.ones(L, dtype=torch.bool, device='cuda') if ref_use is None else accel._gpu(ref_use)
-    vf = per_s if ref_fps is None else ref_fps
+    L = len(ref.valid)
+    lower, upper = (0., (L - 1) / ref.fps) if bounds is None else bounds
+    valid = ref.valid if ref_use is None else ref.valid & accel._gpu(ref_use)
     nblk = -(-m // accel.CELL_BLOCK)
     # Bound temporary moments for long recordings and wide grids.
     batch = max(1, accel.CELL_MOMENT_ELEMENTS // max(nblk * (4 * c + 4), 1))
     if len(rates_ppm) > batch:
         return np.concatenate([cuda_scores(ref, t_seg, x, xx, rates_ppm[a:a + batch],
-            offsets_ms[a:a + batch], tc, per_s, bounds, min_count, valid, vf)
+            offsets_ms[a:a + batch], tc, bounds, min_count, valid)
             for a in range(0, len(rates_ppm), batch)])
     part = torch.empty((len(rates_ppm), nblk, 4 * c + 4), dtype=torch.float64, device='cuda')
-    kernel()[(len(rates_ppm), nblk)](accel._gpu(t_seg), accel._gpu(x), ref, valid,
+    kernel()[(len(rates_ppm), nblk)](accel._gpu(t_seg), accel._gpu(x), ref.coefficients, valid, ref.knots,
         accel._gpu(np.asarray(rates_ppm, np.float64)), accel._gpu(np.asarray(offsets_ms, np.float64)), part,
-        m, L, len(valid), nblk, float(tc), float(per_s), float(vf), float(lower), float(upper),
+        m, L, nblk, float(tc), ref.fps, (L - 1) / ref.fps, float(lower), float(upper),
         C=c, BLOCK=accel.CELL_BLOCK, enable_fp_fusion=False)
     import triton
     out = torch.empty(len(rates_ppm), dtype=torch.float64, device='cuda')

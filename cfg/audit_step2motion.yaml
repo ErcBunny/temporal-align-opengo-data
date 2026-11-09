@@ -81,7 +81,6 @@ correction:                  # per segment an offset and a clock rate, each segm
   # min_step_ppm bounds the next halving (including the first); enabled: false disables adaptation.
   rate_refinement: {enabled: true, min_points: 9, min_step_ppm: 0.5}  # halve sparse rate grids on frozen samples
   ellipse_fit_drop: 0.001    # quadratic fit/connectivity use max(this, rate_plateau_tolerance); no ellipse across basins
-  reference_upsample: 4      # cubic interpolation within each valid reference run; never across gaps
   peak_tie_tolerance: 1.0e-9 # grid points within this of the maximum NCC tie with it; each end of that top is
                              # refined by a parabola and a top still flat after that is taken at its middle
   min_excitation: 0.1        # m/s^2; a frame moves when the reference changes this much (RMS) over min_shift_ms

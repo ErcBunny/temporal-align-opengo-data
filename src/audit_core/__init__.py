@@ -5,6 +5,7 @@ Modules
 -------
 - params: configuration snapshots and scopes, with compatible P.NAME reads; configure() selects an audit
 - configspec: config types, the sections every audit has, load()
+- reference: native-grid cubic coefficients and matching NumPy/Triton queries, with explicit gap support
 - sigproc: filters, OMC-style derivatives, the feet's channels, NCC and residual, NCC delta
 - inertial: selectable insole acc magnitude (offlineVQF world frame by default, Mahony world frame, or body frame)
 - deleva: de Leva's segment parameters (the centre of mass of the Newton check)
@@ -102,7 +103,16 @@ centre, the mean time weighted by w(t) = sum over channels of (d reference/dt)^2
 changes the residual most): there a change of the rate leaves the best offset in place when sensor and
 reference have the same waveform. Derivatives are computed within valid reference runs only; invalid frames
 and isolated samples have zero weight. Offsets are searched around the segment's breakpoint-search shift. The
-reference is read at sub-frame times by a cubic spline (correction.reference_upsample). The fitted rate is
+reference is read at sub-frame times by direct evaluation of native-grid cubic polynomials. Offset/rate search
+and peak margin use the supplied fitting reference mask to define the not-a-knot spline runs and knots.
+Shared reporting uses the same coefficient representation on CPU; the coefficients match only when its
+reference inputs and masks match. Dataset-specific report paths retain their own definitions, including
+UnderPressure's native-clock linear after-reference for the main report. CPU uses compiled polynomial
+evaluation for repeated scoring queries; local CUDA and shared CUDA use Horner evaluation without a
+dense-grid linear approximation. Stored native timestamps resolve interval ownership when q*fps rounds
+across a knot; fixed-support NCC normalization is fused into one reduction kernel. Fitting-internal
+query-support guards do not remove knots; dataset-provided reference masks, including any recording-edge
+exclusions, still define them. The fitted rate is
 always used. Sparse rate plateaus trigger local step halvings (correction.rate_refinement): all near-top
 rate proposals are retained with a row of padding, existing rows are reused, and new midpoints use the
 original frozen fine samples. Refinement stops with the configured minimum plateau-point count or before

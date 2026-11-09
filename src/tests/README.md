@@ -13,7 +13,7 @@ mamba env list  # or: conda env list
 # Activate a suitable environment from the list before running the commands below.
 export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
 AUDIT_DEVICE=cpu python -m pytest src/tests -q
-AUDIT_DEVICE=cuda python -m pytest src/tests/test_fitting.py src/tests/test_accel.py src/tests/test_ncc_costs.py src/tests/test_breakpoint_costs.py src/tests/test_breakpoint_performance.py src/tests/test_correction_search.py src/tests/test_review_edges.py src/tests/test_ncc_gaps.py src/tests/test_step2motion.py -q
+AUDIT_DEVICE=cuda python -m pytest src/tests/test_reference.py src/tests/test_fitting.py src/tests/test_accel.py src/tests/test_ncc_costs.py src/tests/test_breakpoint_costs.py src/tests/test_breakpoint_performance.py src/tests/test_correction_search.py src/tests/test_review_edges.py src/tests/test_ncc_gaps.py src/tests/test_step2motion.py -q
 AUDIT_DEVICE=cpu python src/tests/test_reconstruct.py
 ```
 
@@ -131,3 +131,18 @@ tables, changed workspace inputs, model/table mismatch, calibration input hashes
 and the explicit legacy fallback. These tests need no raw datasets or checkpoint.
 `test_shared_workflows.py` also checks `AUDIT_SCRATCH_DIR`, scratch errors and the
 prohibition on staging in release directories.
+
+`test_reference.py` compares native-grid cubic queries and coarse/fine NCCs with
+independent SciPy evaluations. It covers empty/short records, original knots and
+neighboring float64 timestamps, subframe queries, finite processing placeholders,
+gaps, isolated observations and separate query-eligibility guards. CPU, local
+CUDA and shared CUDA evaluate the same stored coefficients. Compiled CPU queries
+also preserve scalar/multiaxis shapes and never mutate the original coefficients.
+Correction and peak margin no longer use a dense reference grid. The execution
+configuration key `correction.reference_upsample` has been removed: the strict
+loader rejects old configs containing it, including an old release's `config.yaml`.
+Delete this key before rerunning an old execution config. Historical alignment
+metadata may retain `settings.correction.reference_upsample`; standalone
+reconstruction still uses its saved mapping. Shared reporting uses the cubic
+representation on CPU, while dataset-specific report inputs, masks and interpolation
+retain their own definitions. See [reference interpolation](../../doc/audit_note/reference_interpolation.md).

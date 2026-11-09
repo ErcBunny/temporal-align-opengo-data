@@ -12,6 +12,7 @@ owns CUDA and workers submit batches. Direct fitting calls can use local CUDA.
 Without CUDA, PyTorch or Triton, or with AUDIT_DEVICE=cpu, fitting uses NumPy.
 """
 
+from dataclasses import replace
 import importlib.util
 import itertools
 import os
@@ -21,6 +22,7 @@ import traceback
 import numpy as np
 
 from .legacy_costs import GpuCosts
+from .reference import CubicReference, cuda_ops
 
 # The shifts x frames of one chunk of the breakpoint search's residuals on the GPU (float64): bounds its GPU memory.
 GPU_CHUNK_ELEMENTS = 2 ** 22
@@ -33,6 +35,7 @@ SERVER_KEEP = 2
 
 _mode = None            # 'remote' (the server's GPU), 'local' (this process's GPU) or 'cpu'
 _kernel = None
+_cell_reduce = None
 _client = None
 
 
@@ -68,37 +71,39 @@ def device():
 
 # --- the public calls: on this process's GPU, through the server, or with NumPy ---
 
-def reference(omc_ch):
-    """The dense reference (channels, samples; sigproc.dense_reference(), channel-major) where cell_nccs() reads
-    it: on the GPU (or the server's), copied there once per correction."""
+def reference(cubic):
+    """Transfer native cubic coefficients once per correction, retaining run validity."""
+    if not isinstance(cubic, CubicReference):
+        raise TypeError('reference() requires a CubicReference')
     if mode() == 'local':
-        return _gpu(omc_ch)
+        return _gpu_reference(cubic)
     if mode() == 'remote':
-        return _Remote(client().call('ref', omc_ch))
-    return omc_ch
+        return _Remote(client().call('ref', cubic))
+    return cubic
 
 
-def cell_nccs(ref, t_seg, x, xx, rates_ppm, offsets_ms, tc, per_s):
-    """Per cell (rates_ppm[k], offsets_ms[k]) the NCC of a segment's sensor side ``x`` (channels, frames; demeaned;
-    ``xx`` its energy) against the reference ``ref`` (reference()) read by linear interpolation at the frames'
-    times ``t_seg`` (s) less offset + rate (t - tc), on its grid of ``per_s`` samples per s, clamped to its ends.
-    As x is demeaned, x . (y - mean y) = x . y, and |y - mean y|^2 = |y|^2 - |channel sums|^2 / frames."""
+def cell_nccs(ref, t_seg, x, xx, rates_ppm, offsets_ms, tc):
+    """Fixed-support NCC cells, evaluating the report's native cubic polynomials.
+
+    x is channel-major and demeaned. Unsupported queries yield undefined NCC;
+    neither endpoint copies nor gap placeholders enter a score.
+    """
     if mode() == 'local':
-        return _cell_nccs_cuda(ref, t_seg, x, xx, rates_ppm, offsets_ms, tc, per_s)
+        return _cell_nccs_cuda(ref, t_seg, x, xx, rates_ppm, offsets_ms, tc)
     if mode() == 'remote':
-        return client().cells(ref.key, t_seg, x, xx, rates_ppm, offsets_ms, tc, per_s)
-    return _cell_nccs_numpy(ref, t_seg, x, xx, rates_ppm, offsets_ms, tc, per_s)
+        return client().cells(ref.key, t_seg, x, xx, rates_ppm, offsets_ms, tc)
+    return _cell_nccs_numpy(ref, t_seg, x, xx, rates_ppm, offsets_ms, tc)
 
 
-def intersection_nccs(ref, t_seg, x, rates, offsets, tc, per_s, ref_use, fps, min_count=2):
-    """Coarse proposals only: every candidate uses its own real reference pairs."""
+def intersection_nccs(ref, t_seg, x, rates, offsets, tc, ref_use=None, min_count=2):
+    """Coarse proposals only: each candidate retains its eligible real pairs."""
     from . import correction_costs as costs
     if mode() == 'remote':
         return client().call('intersection_cells', ref.key, t_seg, x, rates, offsets, tc,
-                             per_s, ref_use, fps, min_count)
+                             ref_use, min_count)
     fn = costs.cuda_scores if mode() == 'local' else costs.numpy_scores
-    return fn(ref, t_seg, x, None, rates, offsets, tc, per_s,
-              min_count=min_count, ref_use=ref_use, ref_fps=fps)
+    return fn(ref, t_seg, x, None, rates, offsets, tc,
+              min_count=min_count, ref_use=ref_use)
 
 
 def residual_costs(ins_ch, omc_ch, lo, data):
@@ -143,23 +148,23 @@ def breakpoint_costs(ins_ch, omc_ch, lo, data, ref_use, min_count):
 
 # --- NumPy ---
 
-def _cell_nccs_numpy(ref, t_seg, x, xx, rates_ppm, offsets_ms, tc, per_s):
-    # One cell at a time: the arrays stay in cache, which matters with a process per core. The dense grid is
-    # even: each sample's point and fraction directly (np.interp's search is slower).
-    last = ref.shape[1] - 1
+def _cell_nccs_numpy(ref, t_seg, x, xx, rates_ppm, offsets_ms, tc):
+    # Keep each cell's working arrays in cache, independently of grid width.
     m = x.shape[1]
-    y = np.empty_like(x)
-    out = np.empty(len(rates_ppm))
+    out = np.full(len(rates_ppm), np.nan)
+    if m < 2 or xx <= 0 or not len(ref.valid) or not len(rates_ppm):
+        return out
+    evaluate = ref.numpy_evaluator()
     for p, (rate, off) in enumerate(zip(rates_ppm, offsets_ms)):
-        pos = np.clip((t_seg - off / 1000 - rate * 1e-6 * (t_seg - tc)) * per_s, 0, last)
-        i = np.minimum(pos.astype(np.intp), last - 1)
-        f = pos - i
-        for k in range(len(y)):
-            lo = ref[k, i]
-            y[k] = lo + f * (ref[k, i + 1] - lo)
-        y -= y[:, :1]  # anchor before moments: large channel DC must not erase variance
+        q = t_seg - off / 1000 - rate * 1e-6 * (t_seg - tc)
+        y = evaluate(q).reshape(m, -1).T
+        if not np.isfinite(y).all():
+            continue
+        y = y - y[:, :1]  # anchor before moments, protecting small variance at large DC
         ys = y.sum(axis=1)
-        out[p] = np.vdot(x, y) / np.sqrt(xx * (np.vdot(y, y) - np.vdot(ys, ys) / m))
+        den = xx * (np.vdot(y, y) - np.vdot(ys, ys) / m)
+        if den > 0:
+            out[p] = np.vdot(x, y) / np.sqrt(den)
     return out
 
 
@@ -174,68 +179,91 @@ def _gpu(v):
     return torch.as_tensor(v.astype(np.float64) if v.dtype.kind == 'f' else v, device='cuda')
 
 
+def _gpu_reference(ref):
+    return replace(ref, coefficients=_gpu(ref.coefficients), valid=_gpu(ref.valid), knots=_gpu(ref.knots))
+
+
 def _cell_kernel():
-    """The Triton kernel of cell_nccs(), compiled on first use: program (cell p, block b) writes the sums over its
-    frames of x . y, y . y and, per channel, y."""
+    """Float64 anchored cubic moments, one program per candidate/sample block."""
     global _kernel
     if _kernel is None:
         import triton
         import triton.language as tl
+        coordinates, value = cuda_ops()
 
-        # tc and per_s float64: Triton binds a Python float as float32 unless told otherwise (7 digits: t - tc and
-        # the position on the dense grid would lose the sub-sample fraction)
-        @triton.jit(do_not_specialize=['m', 'L', 'nblk', 'last'])
-        def cells(t_ptr, x_ptr, ref_ptr, rate_ptr, off_ptr, part_ptr, m, L, nblk, tc: tl.float64, per_s: tl.float64,
-                  last, C: tl.constexpr, BLOCK: tl.constexpr):
-            p = tl.program_id(0)
-            b = tl.program_id(1)
+        @triton.jit(do_not_specialize=['m', 'L', 'nblk'])
+        def cells(t_ptr, x_ptr, ref_ptr, valid_ptr, knot_ptr, rate_ptr, off_ptr, part_ptr, m, L, nblk,
+                  tc: tl.float64, fps: tl.float64, end: tl.float64, C: tl.constexpr, BLOCK: tl.constexpr):
+            p, b = tl.program_id(0), tl.program_id(1)
             j = b * BLOCK + tl.arange(0, BLOCK)
             mask = j < m
-            t = tl.load(t_ptr + j, mask=mask, other=0.0)
-            pos = (t - tl.load(off_ptr + p) / 1000.0 - tl.load(rate_ptr + p) * 1e-6 * (t - tc)) * per_s
-            pos = tl.minimum(tl.maximum(pos, 0.0), last)
-            i = tl.minimum(pos.to(tl.int64), last - 1)
-            f = pos - i.to(tl.float64)
+            t = tl.load(t_ptr + j, mask=mask, other=0.)
+            q = t - tl.load(off_ptr + p) / 1000. - tl.load(rate_ptr + p) * 1e-6 * (t - tc)
+            i, dt, supported = coordinates(q, valid_ptr, knot_ptr, L, fps, end)
             t0 = tl.load(t_ptr)
-            pos0 = (t0 - tl.load(off_ptr + p) / 1000.0 - tl.load(rate_ptr + p) * 1e-6 * (t0 - tc)) * per_s
-            pos0 = tl.minimum(tl.maximum(pos0, 0.0), last)
-            i0 = tl.minimum(pos0.to(tl.int64), last - 1)
-            f0 = pos0 - i0.to(tl.float64)
-            sxy = tl.zeros([BLOCK], dtype=tl.float64)
-            syy = tl.zeros([BLOCK], dtype=tl.float64)
+            q0 = t0 - tl.load(off_ptr + p) / 1000. - tl.load(rate_ptr + p) * 1e-6 * (t0 - tc)
+            i0, dt0, supported0 = coordinates(q0, valid_ptr, knot_ptr, L, fps, end)
+            sxy, syy = tl.zeros([BLOCK], tl.float64), tl.zeros([BLOCK], tl.float64)
             out = part_ptr + (p * nblk + b) * (2 + C)
             for c in tl.static_range(C):
-                lo = tl.load(ref_ptr + c * L + i, mask=mask, other=0.0)
-                hi = tl.load(ref_ptr + c * L + i + 1, mask=mask, other=0.0)
-                a0 = tl.load(ref_ptr + c * L + i0)
-                b0 = tl.load(ref_ptr + c * L + i0 + 1)
-                anchor = a0 + f0 * (b0 - a0)
-                y = tl.where(mask, lo + f * (hi - lo) - anchor, 0.0)
-                sxy += tl.load(x_ptr + c * m + j, mask=mask, other=0.0) * y
+                anchor = value(ref_ptr, c, i0, dt0, L)
+                y = tl.where(mask, tl.where(supported & supported0,
+                    value(ref_ptr, c, i, dt, L) - anchor, float('nan')), 0.)
+                sxy += tl.load(x_ptr + c * m + j, mask=mask, other=0.) * y
                 syy += y * y
-                tl.store(out + 2 + c, tl.sum(y, axis=0))
-            tl.store(out, tl.sum(sxy, axis=0))
-            tl.store(out + 1, tl.sum(syy, axis=0))
-
+                tl.store(out + 2 + c, tl.sum(y, 0))
+            tl.store(out, tl.sum(sxy, 0))
+            tl.store(out + 1, tl.sum(syy, 0))
         _kernel = cells
     return _kernel
 
 
-def _cell_nccs_cuda(ref, t_seg, x, xx, rates_ppm, offsets_ms, tc, per_s):
+def _cell_nccs_cuda(ref, t_seg, x, xx, rates_ppm, offsets_ms, tc):
     import torch
+    import triton
     c, m = x.shape
-    L = ref.shape[1]
+    L = len(ref.valid)
+    if m < 2 or xx <= 0 or L == 0 or not len(rates_ppm):
+        return np.full(len(rates_ppm), np.nan)
     rates, offs = _gpu(rates_ppm), _gpu(offsets_ms)
     nblk = -(-m // CELL_BLOCK)
     batch = max(1, CELL_MOMENT_ELEMENTS // max(nblk * (2 + c), 1))
     if len(rates) > batch:
         return np.concatenate([_cell_nccs_cuda(ref, t_seg, x, xx, rates[a:a + batch],
-            offs[a:a + batch], tc, per_s) for a in range(0, len(rates), batch)])
+            offs[a:a + batch], tc) for a in range(0, len(rates), batch)])
     part = torch.empty((len(rates), nblk, 2 + c), dtype=torch.float64, device='cuda')
-    _cell_kernel()[(len(rates), nblk)](_gpu(t_seg), _gpu(x), ref, rates, offs, part, m, L, nblk, float(tc),
-                                       float(per_s), L - 1, C=c, BLOCK=CELL_BLOCK, enable_fp_fusion=False)
-    s = part.sum(dim=1)
-    return (s[:, 0] / torch.sqrt(xx * (s[:, 1] - (s[:, 2:] ** 2).sum(dim=1) / m))).cpu().numpy()
+    _cell_kernel()[(len(rates), nblk)](_gpu(t_seg), _gpu(x), ref.coefficients, ref.valid, ref.knots,
+        rates, offs, part, m, L, nblk, float(tc), ref.fps,
+        (L - 1) / ref.fps, C=c, BLOCK=CELL_BLOCK, enable_fp_fusion=False)
+    out = torch.empty(len(rates), dtype=torch.float64, device='cuda')
+    _cell_reduce_kernel()[(len(rates),)](part, out, nblk, m, float(xx), C=c,
+        BLOCK=triton.next_power_of_2(nblk), enable_fp_fusion=False)
+    return out.cpu().numpy()
+
+
+def _cell_reduce_kernel():
+    """Reduce anchored moments and normalize NCC in one launch per batch."""
+    global _cell_reduce
+    if _cell_reduce is None:
+        import triton
+        import triton.language as tl
+
+        @triton.jit(do_not_specialize=['NB', 'M'])
+        def finish(P, O, NB, M, xx: tl.float64, C: tl.constexpr, BLOCK: tl.constexpr):
+            p = tl.program_id(0)
+            j = tl.arange(0, BLOCK)
+            base = P + (p * NB + j) * (2 + C)
+            xy = tl.sum(tl.load(base, j < NB, other=0.), 0)
+            yy = tl.sum(tl.load(base + 1, j < NB, other=0.), 0)
+            means = tl.full((), 0., tl.float64)
+            for c in tl.static_range(C):
+                total = tl.sum(tl.load(base + 2 + c, j < NB, other=0.), 0)
+                means += total * total
+            den = xx * (yy - means / M)
+            score = xy / tl.sqrt(tl.maximum(den, 0.))
+            tl.store(O + p, tl.where(den > 0., score, float('nan')))
+        _cell_reduce = finish
+    return _cell_reduce
 
 
 # --- the server and its client ---
@@ -302,11 +330,11 @@ class _Client:
             raise RuntimeError(f'GPU server:\n{out}')
         return out
 
-    def cells(self, key, t_seg, x, xx, rates_ppm, offsets_ms, tc, per_s):
+    def cells(self, key, t_seg, x, xx, rates_ppm, offsets_ms, tc):
         same = self.last is not None and self.last[0] is t_seg and self.last[1] is x
         self.last = (t_seg, x)
         return self.call('cells', key, None if same else (t_seg, x), xx, np.asarray(rates_ppm, np.float64),
-                         np.asarray(offsets_ms, np.float64), tc, per_s)
+                         np.asarray(offsets_ms, np.float64), tc)
 
 
 def client():
@@ -343,7 +371,7 @@ def serve(address, authkey, ready):
                 with lock:
                     if op == 'ref':
                         out = next(keys)
-                        held[out] = _gpu(args[0])
+                        held[out] = _gpu_reference(args[0])
                     elif op == 'costs':
                         out = next(keys)
                         held[out] = GpuCosts(*args)
@@ -370,9 +398,10 @@ def serve(address, authkey, ready):
                             out = residual._ncc_best.best(*args[1:])
                     elif op == 'intersection_cells':
                         from .correction_costs import cuda_scores
-                        key, times, x, rates, offsets, tc, per_s, valid, fps, min_count = args
+                        key, times, x, rates, offsets, tc, valid, min_count = args
                         out = cuda_scores(held[key], _gpu(times), _gpu(x), None, rates, offsets,
-                                          tc, per_s, min_count=min_count, ref_use=_gpu(valid), ref_fps=fps)
+                                          tc, min_count=min_count,
+                                          ref_use=None if valid is None else _gpu(valid))
                     elif op == 'cells':
                         key, arrays, *rest = args
                         if arrays is not None:

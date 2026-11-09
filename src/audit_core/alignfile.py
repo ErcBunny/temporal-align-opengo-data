@@ -108,6 +108,16 @@ def model(reference, sensor='sensor', covered='the take'):
     from .fitting import SELECTION_POLICY
     return {
         'model_selection': SELECTION_POLICY,
+        'reference_interpolation': 'Offset/rate search and peak margin construct native-grid not-a-knot cubic '
+            'splines on finite reference runs admitted by the supplied fitting reference mask. CPU and CUDA '
+            'evaluate these coefficients directly in float64, without a dense-grid linear approximation or '
+            'upsampling factor. Shared reporting uses the same coefficient representation on CPU; identical '
+            'coefficients require identical reference inputs and masks. Dataset-specific reporting retains '
+            'its own inputs, masks and interpolation; UnderPressure retains a native-clock linear '
+            'after-reference for its main report. Fitting-internal query-support guards do not remove knots; '
+            'dataset-provided reference masks, including any recording-edge exclusions, still define knots. '
+            'Cubic queries never extrapolate across gaps or recording ends; isolated observations support '
+            'their exact timestamp only.',
         'breakpoint_search': 'Integer-lag NCC proposals use real pairs with independent sensor/reference '
                              'validity and filter-edge exclusion only. Each candidate freezes samples valid '
                              'for its whole-lag nomination and piecewise nomination; gain is one minus '

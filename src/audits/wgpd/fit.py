@@ -74,7 +74,7 @@ def walkway_lags(fit, frames):
     frames = frames & np.isfinite(rf).all(axis=1)
     tau = fitting.corrected_times(len(sen), FPS, fit)
     t = np.arange(len(sen)) / FPS
-    fine, dense = sigproc.dense_reference(rf, FPS)
+    reference = sigproc.CubicReference.from_samples(rf, FPS)
     R = int(round(fit['max_shift_s'] * FPS))
     win = int(round(S.WX_PASS_WINDOW_S * FPS))
     pieces = [(a + i * win, win if i < k // win - 1 else k - i * win) for a, k in sigproc.runs(frames)
@@ -84,8 +84,7 @@ def walkway_lags(fit, frames):
         fr = np.arange(a, a + k)[frames[a:a + k]]
         if len(fr) < S.WX_PASS_MIN_S * FPS:
             continue
-        at = lambda s: np.stack([np.interp(tau[fr] - s[:, None] / FPS, fine, dense[:, c], left=np.nan, right=np.nan)
-                                 for c in range(dense.shape[1])], axis=2)
+        at = lambda s: reference.at(tau[fr][None, :] - s[:, None] / FPS)
         r = lag_nccs(sen[fr], at, np.arange(-R, R + 1))
         if not np.isfinite(r).any():
             continue

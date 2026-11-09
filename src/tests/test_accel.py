@@ -17,19 +17,21 @@ sys.path.insert(0, str(ROOT / 'src'))
 import numpy as np
 
 from audit_core import accel, fitting
+from audit_core.reference import CubicReference
 
 
 def gpu():
     return accel.gpu_available()
 
 
-def cells_case(rng, c, m, per_s, n_ref=None):
+def cells_case(rng, c, m, ref_fps, n_ref=None):
     """A segment (channels c, m frames) against a smooth reference, at random cells around its true offset."""
-    n_ref = n_ref or int((m / 100 + 4) * per_s)
+    n_ref = n_ref or int((m / 100 + 4) * ref_fps)
     ref = np.cumsum(rng.standard_normal((c, n_ref)), axis=1)
     ref = np.ascontiguousarray(np.apply_along_axis(lambda v: np.convolve(v, np.ones(25) / 25, 'same'), 1, ref))
     t = 1.0 + np.arange(m) / 100.0 + rng.uniform(0, 1e-3)
-    x = np.stack([np.interp(t * per_s, np.arange(n_ref), ref[k]) for k in range(c)]) + 0.1 * rng.standard_normal((c, m))
+    ref = CubicReference.from_samples(ref.T, ref_fps)
+    x = ref.at(t).T + 0.1 * rng.standard_normal((c, m))
     x = np.ascontiguousarray(x - x.mean(axis=1, keepdims=True))
     k = 300
     rates, offs, tc = rng.uniform(-2000, 2000, k), rng.uniform(-50, 50, k), float(t.mean() + rng.uniform(-1, 1))
@@ -43,13 +45,16 @@ def test_cell_nccs():
     worst = 0.0
     for c in (1, 3, 6):
         for m in (1, 17, 1024, 1025, 3000):
-            for per_s in (400.0, 239.76):
-                ref, t, x, xx, rates, offs, tc = cells_case(rng, c, m, per_s)
+            for ref_fps in (400.0, 239.76):
+                ref, t, x, xx, rates, offs, tc = cells_case(rng, c, m, ref_fps)
                 if m == 1:
                     continue                                  # one frame has no NCC
-                cpu = accel._cell_nccs_numpy(ref, t, x, xx, rates, offs, tc, per_s)
-                cuda = accel._cell_nccs_cuda(accel._gpu(ref), t, x, xx, rates, offs, tc, per_s)
-                worst = max(worst, float(np.nanmax(np.abs(cpu - cuda))))
+                cpu = accel._cell_nccs_numpy(ref, t, x, xx, rates, offs, tc)
+                cuda = accel._cell_nccs_cuda(accel._gpu_reference(ref), t, x, xx, rates, offs, tc)
+                finite = np.isfinite(cpu)
+                np.testing.assert_array_equal(finite, np.isfinite(cuda))
+                if finite.any():
+                    worst = max(worst, float(np.max(np.abs(cpu[finite] - cuda[finite]))))
     print(f'cell NCCs: max |GPU - NumPy| {worst:.1e}')
     assert worst < 1e-12, worst
 

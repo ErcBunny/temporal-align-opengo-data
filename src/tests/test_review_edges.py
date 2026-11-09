@@ -29,9 +29,15 @@ def test_reference_models_describe_shared_rate_diagnostics(dataset):
     import importlib
     model = importlib.import_module(f'audits.{dataset}.report').ALIGNMENT_MODEL
     assert model['rate_search'] == alignfile.model('reference')['rate_search']
+    assert model['reference_interpolation'] == alignfile.model('reference')['reference_interpolation']
     for flag in ('rate grid unresolved','rate refinement undefined','rate at grid end','offset at grid end'):
         assert flag in model['flags']
     assert 'initial common-support fine grid' in model['fit_status']
+
+
+def test_empty_correction_has_undefined_peak_margin():
+    empty = np.empty((0, 2))
+    assert np.isnan(fitting.peak_margin(empty, empty, {'segs': []}, 100.))
 
 
 @pytest.mark.parametrize('channels', [1, 2])
@@ -104,19 +110,19 @@ def _margin_gap_case():
     keep = use & np.isfinite(sensor).all(axis=1)
     keep &= (tau * fps >= max(sl.start, radius)) & (tau * fps < min(sl.stop, n - radius) - 1)
     supported = np.zeros(n, bool)
-    dense_times, dense_values = [], []
+    splines = []
     for a, b in [(0, 230), (250, 400), (410, n)]:
         supported |= (tau - radius / fps > t[a]) & (tau + radius / fps < t[b - 1])
-        fine = np.arange(a * P.REFERENCE_UPSAMPLE, (b - 1) * P.REFERENCE_UPSAMPLE + 1)
-        fine = fine / (fps * P.REFERENCE_UPSAMPLE)
-        dense_times.append(fine)
-        dense_values.append(CubicSpline(t[a:b], reference[a:b], axis=0)(fine))
+        splines.append((t[a], t[b - 1], CubicSpline(t[a:b], reference[a:b], axis=0)))
     keep &= supported
-    tt, yy = np.concatenate(dense_times), np.concatenate(dense_values)
     x = sensor[keep] - sensor[keep].mean(axis=0)
     scores = []
     for lag in lags:
-        y = np.column_stack([np.interp(tau[keep] - lag / fps, tt, yy[:, c]) for c in range(2)])
+        query = tau[keep] - lag / fps
+        y = np.full((len(query), 2), np.nan)
+        for a, b, spline in splines:
+            inside = (query >= a) & (query <= b)
+            y[inside] = spline(query[inside])
         y -= y.mean(axis=0)
         scores.append((x * y).sum() / np.sqrt((x * x).sum() * (y * y).sum()))
     scores = np.array(scores)

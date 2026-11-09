@@ -353,8 +353,8 @@ def _segment_fitter(ins, omc, fps, sl, rates, use, ref_use):
     rates, offsets_ms = grid.values, P.CORR_OFFSETS_MS.values
     w, activity = reference_motion(omc, fps, valid)
     moving = activity > P.MIN_EXCITATION
-    ref = accel.reference(np.ascontiguousarray(sigproc.supported_reference(omc, fps, valid).T))
-    per_s = fps * P.REFERENCE_UPSAMPLE
+    # Supplied ref_use defines knots; fitting-internal query guards only restrict queries.
+    ref = accel.reference(sigproc.CubicReference.from_samples(omc, fps, ref_use))
     step_r, step_o = grid.fine_step, P.CORR_OFFSETS_MS.fine_step
     stride = int(round(grid.coarse_step / step_r))
     o_stride = int(round(P.CORR_OFFSETS_MS.coarse_step / step_o))
@@ -382,7 +382,7 @@ def _segment_fitter(ins, omc, fps, sl, rates, use, ref_use):
         # tc stays fixed while the fine support changes.
         cr, co = np.meshgrid(coarse_rows, coarse_cols, indexing='ij')
         cg = accel.intersection_nccs(ref, ts, np.ascontiguousarray(ins[fr].T),
-            rates[cr.ravel()], d0 + offsets_ms[co.ravel()], tc, per_s, valid, fps, min_samples).reshape(cr.shape)
+            rates[cr.ravel()], d0 + offsets_ms[co.ravel()], tc, valid, min_samples).reshape(cr.shape)
         coarse = dict(rates=rates[coarse_rows], offsets=d0 + offsets_ms[coarse_cols], grid=cg)
         history, fine, rate_span, off_span, ellipse = [], None, None, None, None
         levels = []
@@ -414,7 +414,7 @@ def _segment_fitter(ins, omc, fps, sl, rates, use, ref_use):
                 x = np.ascontiguousarray((x - x.mean(axis=0)).T)
                 xx = np.vdot(x, x)
                 r, o = np.meshgrid(rr, oo, indexing='ij')
-                fg = accel.cell_nccs(ref, ft, x, xx, r.ravel(), o.ravel(), tc, per_s).reshape(r.shape)
+                fg = accel.cell_nccs(ref, ft, x, xx, r.ravel(), o.ravel(), tc).reshape(r.shape)
                 if not np.isfinite(fg).all():
                     status = 'undefined common NCC'
                     break
@@ -425,7 +425,7 @@ def _segment_fitter(ins, omc, fps, sl, rates, use, ref_use):
                 if wider_r == rw and wider_o == ow:
                     def score_rates(new_rates):
                         r, o = np.meshgrid(new_rates, oo, indexing='ij')
-                        return accel.cell_nccs(ref, ft, x, xx, r.ravel(), o.ravel(), tc, per_s).reshape(r.shape)
+                        return accel.cell_nccs(ref, ft, x, xx, r.ravel(), o.ravel(), tc).reshape(r.shape)
 
                     support_rates = (float(rr[0]), float(rr[-1]))
                     support_offsets = (float(oo[0]), float(oo[-1]))
@@ -435,7 +435,7 @@ def _segment_fitter(ins, omc, fps, sl, rates, use, ref_use):
                     rate = float(np.clip(rr[0] + peak_position(prof) * rate_search['final_step_ppm'], rr[0], rr[-1]))
                     # This entire slice is inside the support-defining box.
                     try:
-                        at_rate = accel.cell_nccs(ref, ft, x, xx, np.full(len(oo), rate), oo, tc, per_s)
+                        at_rate = accel.cell_nccs(ref, ft, x, xx, np.full(len(oo), rate), oo, tc)
                     except FloatingPointError:
                         at_rate = None
                     undefined = None if at_rate is None else int(np.count_nonzero(~np.isfinite(at_rate)))
@@ -512,19 +512,17 @@ def peak_margin(ins, omc, corr, fps, sl=None, use=None, ref_use=None):
     is independent; every lag uses the same finite sensor samples whose entire
     query interval stays in one valid reference run. NaN if no segment has more
     than 2 * MARGIN_RANGE_S of them or a defined peak and competing NCC."""
+    if not corr['segs']:
+        return float('nan')
     n, R = len(omc), int(round(P.MARGIN_RANGE_S * fps))
     excl = int(round(P.MARGIN_EXCLUDE_MS * fps / 1000))
     sl = scored(n, fps) if sl is None else sl
     tau = corrected_times(len(ins), fps, corr) * fps                 # in OMC frames
     lags = np.arange(-R, R + 1)
-    U = P.REFERENCE_UPSAMPLE
     valid = np.isfinite(omc.reshape(n, -1)).all(axis=1)
     if ref_use is not None:
         valid &= ref_use
-    dense = sigproc.supported_reference(omc, fps, valid)
-    dense_ch = np.ascontiguousarray(dense.reshape(len(dense), -1).T)
-    gpu = accel.device() == 'cuda'
-    ref = accel.reference(dense_ch) if gpu else None
+    ref = accel.reference(sigproc.CubicReference.from_samples(omc, fps, ref_use))
     margins = []
     for a, b in corr['segs']:
         q = tau[a:b]
@@ -538,25 +536,12 @@ def peak_margin(ins, omc, corr, fps, sl=None, use=None, ref_use=None):
             continue
         x = ins[a:b][keep]
         x = np.ascontiguousarray((x - x.mean(axis=0)).T)          # channel-major, as in correct()
-        xx, m = np.vdot(x, x), x.shape[1]
+        xx = np.vdot(x, x)
         if xx == 0:
             continue
-        if gpu:
-            # each lag a cell of the correction search: rate 0, offset the lag
-            r = accel.cell_nccs(ref, q[keep] / fps, x, xx, np.zeros(len(lags)), lags * 1000 / fps, 0.0, fps * U)
-        else:
-            # A whole-frame lag keeps each sample's interpolation fraction: omc at q - lag lies between
-            # the dense grid's points k - lag * U and k + 1 - lag * U.
-            k = np.floor(q[keep] * U).astype(np.intp)
-            f = q[keep] * U - k
-            y = np.empty_like(x)
-            r = np.empty(len(lags))
-            for j, lag in enumerate(lags):
-                for c in range(len(y)):
-                    lo = dense_ch[c, k - lag * U]
-                    y[c] = lo + f * (dense_ch[c, k + 1 - lag * U] - lo)
-                ys = y.sum(axis=1)
-                r[j] = np.vdot(x, y) / np.sqrt(xx * (np.vdot(y, y) - np.vdot(ys, ys) / m))
+        # Each lag is a cell of the same exact cubic correction objective.
+        r = accel.cell_nccs(ref, q[keep] / fps, x, xx, np.zeros(len(lags)),
+                            lags * 1000 / fps, 0.0)
         defined = np.isfinite(r)
         if not defined.any():
             continue

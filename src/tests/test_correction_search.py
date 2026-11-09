@@ -3,10 +3,12 @@
 Requires pytest and the audit environment; see src/tests/README.md for device-separated commands.
 """
 import os
-import pytest
 import sys
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
+
+import pytest
 os.environ.setdefault('OPENBLAS_NUM_THREADS', '1')
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'src'))
@@ -47,9 +49,10 @@ def test_reference_never_bridges_a_gap():
     settings()
     x = np.zeros((101, 2));x[61:] = 100
     valid = np.ones(101, bool);valid[40:61] = False
-    dense = sigproc.supported_reference(x, 10, valid)
-    np.testing.assert_array_equal(dense[:39*P.REFERENCE_UPSAMPLE+1], 0)
-    np.testing.assert_array_equal(dense[61*P.REFERENCE_UPSAMPLE:], 100)
+    ref = sigproc.CubicReference.from_samples(x, 10, valid)
+    np.testing.assert_array_equal(ref.at(np.arange(40) / 10), 0)
+    np.testing.assert_array_equal(ref.at(np.arange(61, 101) / 10), 100)
+    assert np.isnan(ref.at(np.arange(40, 61) / 10)).all()
 
 
 def test_expansion_recomputes_every_cell_and_offset_stays_inside():
@@ -111,14 +114,14 @@ def test_empty_and_constant_are_explicitly_unfitted():
 def _parity_case():
     settings();fps=100.;t=np.arange(1300)/fps;valid=np.ones(len(t),bool);valid[340:370]=False
     y=wave(t);sensor=wave(t-.023+.0004*(t-6.5))
-    dense=np.ascontiguousarray(sigproc.supported_reference(y,fps,valid).T)
+    dense=sigproc.CubicReference.from_samples(y,fps,valid)
     rr,oo=np.meshgrid(np.arange(-1000.,1001.,200),np.arange(-50.,51.,5),indexing='ij')
     rr,oo=rr.ravel(),oo.ravel();x=np.ascontiguousarray(sensor.T)
-    args=(dense,t,x,None,rr,oo,6.5,fps*P.REFERENCE_UPSAMPLE)
-    coarse=correction_costs.numpy_scores(*args,ref_use=valid,ref_fps=fps)
+    args=(dense,t,x,None,rr,oo,6.5)
+    coarse=correction_costs.numpy_scores(*args,ref_use=valid)
     support=sigproc.common_reference_support(t,6.5,[-1000,1000],[-50,50],valid,fps)
     ft=np.ascontiguousarray(t[support]);fx=sensor[support];fx=np.ascontiguousarray((fx-fx.mean(0)).T);xx=np.vdot(fx,fx)
-    fine=accel._cell_nccs_numpy(dense,ft,fx,xx,rr,oo,6.5,fps*P.REFERENCE_UPSAMPLE)
+    fine=accel._cell_nccs_numpy(dense,ft,fx,xx,rr,oo,6.5)
     return dense,t,x,rr,oo,valid,coarse,ft,fx,xx,fine
 
 
@@ -131,16 +134,16 @@ def test_cpu_local_and_shared_cuda_objectives():
         accel._mode=None
         assert accel.mode() == expected_mode
         ref=accel.reference(dense)
-        got=accel.intersection_nccs(ref,t,x,rr,oo,6.5,100*P.REFERENCE_UPSAMPLE,valid,100.)
+        got=accel.intersection_nccs(ref,t,x,rr,oo,6.5,valid)
         np.testing.assert_allclose(got,coarse,atol=3e-12,rtol=0)
-        rejected=accel.intersection_nccs(ref,t,x,rr,oo,6.5,100*P.REFERENCE_UPSAMPLE,valid,100.,len(t)+1)
+        rejected=accel.intersection_nccs(ref,t,x,rr,oo,6.5,valid,len(t)+1)
         assert np.isneginf(rejected).all()  # explicit support floor reaches local and shared CUDA
-        got=accel.cell_nccs(ref,ft,fx,xx,rr,oo,6.5,100*P.REFERENCE_UPSAMPLE)
+        got=accel.cell_nccs(ref,ft,fx,xx,rr,oo,6.5)
         np.testing.assert_allclose(got,fine,atol=3e-12,rtol=0)
         # Same arrays use the remote cache; a new support must replace it.
-        np.testing.assert_allclose(accel.cell_nccs(ref,ft,fx,xx,rr,oo,6.5,100*P.REFERENCE_UPSAMPLE),fine,atol=3e-12,rtol=0)
-        np.testing.assert_allclose(accel.intersection_nccs(ref,t,x,rr,oo,6.5,100*P.REFERENCE_UPSAMPLE,valid,100.),coarse,atol=3e-12,rtol=0)
-        np.testing.assert_allclose(accel.cell_nccs(ref,ft,fx,xx,rr,oo,6.5,100*P.REFERENCE_UPSAMPLE),fine,atol=3e-12,rtol=0)
+        np.testing.assert_allclose(accel.cell_nccs(ref,ft,fx,xx,rr,oo,6.5),fine,atol=3e-12,rtol=0)
+        np.testing.assert_allclose(accel.intersection_nccs(ref,t,x,rr,oo,6.5,valid),coarse,atol=3e-12,rtol=0)
+        np.testing.assert_allclose(accel.cell_nccs(ref,ft,fx,xx,rr,oo,6.5),fine,atol=3e-12,rtol=0)
     check('local')
     with runner.gpu_server():
         try:check('remote')
@@ -156,17 +159,18 @@ def test_large_dc_and_bounded_gpu_batches():
     accel._mode=None
     dense,t,x,rr,oo,valid,coarse,ft,fx,xx,fine=_parity_case()
     # Large channel means must not cancel the small variance defining NCC.
-    shifted=dense+1e7
-    cpu=accel._cell_nccs_numpy(shifted,ft,fx,xx,rr,oo,6.5,100*P.REFERENCE_UPSAMPLE)
-    gpu=accel._cell_nccs_cuda(accel._gpu(shifted),ft,fx,xx,rr,oo,6.5,100*P.REFERENCE_UPSAMPLE)
+    coeff=dense.coefficients.copy();coeff[:,3,:]+=1e7
+    shifted=replace(dense,coefficients=coeff)
+    cpu=accel._cell_nccs_numpy(shifted,ft,fx,xx,rr,oo,6.5)
+    gpu=accel._cell_nccs_cuda(accel._gpu_reference(shifted),ft,fx,xx,rr,oo,6.5)
     assert np.isfinite(gpu).all()
     np.testing.assert_allclose(gpu,cpu,atol=1e-9,rtol=0)
     np.testing.assert_allclose(gpu,fine,atol=1e-8,rtol=0)
     with patch.object(accel,'CELL_MOMENT_ELEMENTS',80):
-        got=accel._cell_nccs_cuda(accel._gpu(dense),ft,fx,xx,rr,oo,6.5,100*P.REFERENCE_UPSAMPLE)
+        got=accel._cell_nccs_cuda(accel._gpu_reference(dense),ft,fx,xx,rr,oo,6.5)
         np.testing.assert_allclose(got,fine,atol=3e-12,rtol=0)
-        got=correction_costs.cuda_scores(accel._gpu(dense),t,x,None,rr,oo,6.5,
-                100*P.REFERENCE_UPSAMPLE,ref_use=valid,ref_fps=100.)
+        got=correction_costs.cuda_scores(accel._gpu_reference(dense),t,x,None,rr,oo,6.5,
+                ref_use=valid)
         np.testing.assert_allclose(got,coarse,atol=3e-12,rtol=0)
 
 
@@ -187,7 +191,7 @@ def test_real_periodic_modes_are_preserved_without_fake_ellipse():
 
 def test_no_finite_jump_when_one_query_crosses_record_end():
     settings();fps=100.;t=np.arange(500)/fps;reference=wave(t)
-    dense=np.ascontiguousarray(sigproc.dense_reference(reference,fps)[1].T)
+    dense=sigproc.CubicReference.from_samples(reference,fps)
     ts=t[20:480];sensor=wave(ts+.2)+.03*wave(ts*1.17);sensor[-1]+=50
     valid=np.ones(len(t),bool)
     support=sigproc.common_reference_support(ts,2.5,[0,0],[-201,-199],valid,fps)
@@ -196,8 +200,8 @@ def test_no_finite_jump_when_one_query_crosses_record_end():
     for eps in [1e-2,1e-3,1e-4]:
         offsets=np.array([-200.-eps,-200.+eps]);rates=np.zeros(2)
         hard=correction_costs.numpy_scores(dense,ts,np.ascontiguousarray(sensor.T),None,rates,offsets,2.5,
-                fps*P.REFERENCE_UPSAMPLE,ref_use=valid,ref_fps=fps)
-        fixed=accel._cell_nccs_numpy(dense,ts[support],x,np.vdot(x,x),rates,offsets,2.5,fps*P.REFERENCE_UPSAMPLE)
+                ref_use=valid)
+        fixed=accel._cell_nccs_numpy(dense,ts[support],x,np.vdot(x,x),rates,offsets,2.5)
         hard_jumps.append(abs(hard[1]-hard[0]));fixed_jumps.append(abs(fixed[1]-fixed[0]))
     assert min(hard_jumps)>.1,hard_jumps
     assert fixed_jumps[-1]<fixed_jumps[0]*.011,fixed_jumps

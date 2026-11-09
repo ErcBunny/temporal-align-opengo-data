@@ -14,7 +14,7 @@ from scipy.spatial.transform import Rotation
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'src'))
 
-from audit_core import reporting as R, figures, fitting, indexpage, params as P, sigproc, takefigure
+from audit_core import reporting as R, alignfile, figures, fitting, indexpage, params as P, sigproc, takefigure
 from audits.step2motion import data, fit, pages, report, settings, signals
 
 
@@ -237,7 +237,8 @@ def test_real_reader_and_reference_shapes():
     for foot in sigproc.FEET:
         assert s[foot]['fitted'].shape == (d['info']['n_frames'], 2)
         assert np.isnan(s[foot]['fitted'][~s[foot]['valid']]).all()
-    assert report.ALIGNMENT_MODEL['rate_search'] == __import__('audit_core.alignfile', fromlist=['model']).model('BVH')['rate_search']
+    assert report.ALIGNMENT_MODEL['rate_search'] == alignfile.model('BVH')['rate_search']
+    assert report.ALIGNMENT_MODEL['reference_interpolation'] == alignfile.model('BVH')['reference_interpolation']
 
 
 def test_take_curves_follow_existing_reference_audit_contract():

@@ -3,12 +3,12 @@ the feet's channels, NCC and residual, references at sub-frame times, and the wi
 
 import numpy as np
 from scipy.fft import next_fast_len
-from scipy.interpolate import CubicSpline
 from scipy.ndimage import median_filter
 from scipy.signal import butter, fftconvolve, filtfilt
 
 from . import params as P
 from .resampling import interpolate as interp
+from .reference import CubicReference
 
 FEET = ['L_Foot', 'R_Foot']
 # The channels a foot pair can be fitted on (methods.foot_channels): the |acc| and the |angular velocity|.
@@ -165,49 +165,7 @@ def at_times(x, tau, fps, ref_use=None):
     For the smooth references only (resampling a sensor's sharp samples would change them).
     Linear interpolation would low-pass by an amount that changes with the fraction
     of a frame, which makes NCC and residual kink at sub-frame times."""
-    out = np.full((len(tau),) + x.shape[1:], np.nan)
-    if not len(x):
-        return out
-    valid = np.isfinite(x.reshape(len(x), -1)).all(axis=1)
-    if ref_use is not None:
-        valid &= ref_use
-    for a, count in runs(valid):
-        if count == 1:
-            out[tau == a / fps] = x[a]
-            continue
-        t = np.arange(a, a + count) / fps
-        inside = (tau >= t[0]) & (tau <= t[-1])
-        if inside.any():
-            out[inside] = CubicSpline(t, x[a:a + count], axis=0)(tau[inside])
-    return out
-
-
-def dense_reference(x, fps):
-    """x (1-D or (n, channels), on the frame grid) on a grid REFERENCE_UPSAMPLE times finer, by a cubic
-    spline through its frames, and that grid's times (s). This global helper assumes valid frames;
-    correction estimation uses supported_reference() to keep interpolation within valid runs."""
-    t = np.arange(len(x)) / fps
-    fine = np.arange((len(x) - 1) * P.REFERENCE_UPSAMPLE + 1) / (fps * P.REFERENCE_UPSAMPLE)
-    return fine, CubicSpline(t, x, axis=0)(fine)
-
-
-def supported_reference(x, fps, valid):
-    """Dense cubic reference within each valid run; never interpolate through a gap.
-
-    Values outside these runs are placeholders and must not be scored. A cubic
-    uses only measurements from its own run, including at the run's endpoints.
-    """
-    u = P.REFERENCE_UPSAMPLE
-    dense = np.zeros(((len(x) - 1) * u + 1,) + x.shape[1:])
-    for a, count in runs(valid):
-        stop = a + count
-        if count == 1:
-            dense[a * u] = x[a]
-        else:
-            times = np.arange(a, stop) / fps
-            fine = np.arange(a * u, (stop - 1) * u + 1) / (fps * u)
-            dense[a * u:(stop - 1) * u + 1] = CubicSpline(times, x[a:stop], axis=0)(fine)
-    return dense
+    return CubicReference.from_samples(x, fps, ref_use).at(tau)
 
 
 def common_reference_support(times, tc, rates, offsets, valid, fps):
