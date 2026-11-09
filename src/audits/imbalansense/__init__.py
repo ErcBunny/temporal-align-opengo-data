@@ -23,7 +23,7 @@ contrastively: per left window, the right window in sync (the positive) against 
   audit_core.lr_refine's bounded adaptive expansion and window-confirmed weak-peak fallback shared with GaitVibe
   and Wipperman. The initial fixed-radius choice and refinement diagnostics accompany the final correction.
 
-Run as python src/audit_imbalansense.py cfg/audit_imbalansense.yaml. Modules in reading order: settings (the
+Run as python src/run_audit.py cfg/audit_imbalansense.yaml [stage ...]. Modules in reading order: settings (the
 config), corpus (the positive corpus), train, calibrate (the heads), data (the ImbalanSense recordings), fit (their
 audit: scores and correction), report, pages. encoder, windows and score are compatibility exports; their
 implementations live in audit_core.lr_model (the model), audit_core.lr_windows (activity, strides, negatives) and

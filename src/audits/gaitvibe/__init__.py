@@ -21,7 +21,7 @@ read from the sweep within +/- session.span_ms, and the correction proposed amon
 started together: +start_off) and tail (both ended together: +end_off), using audit_core.lr_refine's bounded
 adaptive neighbourhoods, score-gain and period guards, and window-confirmed weak-peak fallback: R'[i] = R[i + correction_rows].
 
-Run as python src/audit_gaitvibe.py cfg/audit_gaitvibe.yaml. Modules in reading order: settings (the config), data
+Run as python src/run_audit.py cfg/audit_gaitvibe.yaml [stage ...]. Modules in reading order: settings (the config), data
 (the sessions), fit (scores and corrections), report (report.md and the alignment file), pages (index.html, the session
 pages). The dataset and the audit's results in prose: the audit note doc/audit_note/dataset/gaitvibe.md.
 

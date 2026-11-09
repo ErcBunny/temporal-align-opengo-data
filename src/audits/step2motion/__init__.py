@@ -1,7 +1,8 @@
 """STEP2MOTION native insole timing against BVH motion capture.
 
-Reading order: settings, data, signals, fit, results, pages, report. The entry script only
-runs these dataset adapters on audit_core's existing algorithms and page components.
+Reading order: settings, data, signals, fit, results, pages, report. The run module
+(src/audits/step2motion/run.py, dispatched by src/run_audit.py) only runs these dataset
+adapters on audit_core's existing algorithms and page components.
 Each foot jointly fits acceleration and angular-speed magnitudes; pressure, total
 force and CoP follow that foot's map. The acceleration reference is the configured
 Foot–ToeBase fraction (default midpoint); rotations come directly from BVH forward

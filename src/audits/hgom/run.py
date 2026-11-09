@@ -11,11 +11,13 @@ Usage
 The only argument is the path of a YAML config; every setting is in it (see cfg/audit_hgom.yaml, which
 documents each key). Relative paths in the config are relative to the repository root.
 
+It is dispatched by src/run_audit.py from its config's audit: key; this module holds the audit's main().
+
     # pages to <output.dir>/<subject>/<session>.html (P02/S01.html, with its correction search) plus
     # <output.dir>/index.html, a copy of the config and <output.alignment_dir>/hgom_alignment.json (all it takes to
     # build the aligned data); with run.serve set, they are then served at http://127.0.0.1:<port> (localhost only;
     # on a remote machine, forward the port, e.g. ssh -L <port>:127.0.0.1:<port>)
-    python src/audit_hgom.py cfg/audit_hgom.yaml
+    python src/run_audit.py cfg/audit_hgom.yaml
 
     # one session: set data.subject (the index, config copy and alignment file of the last full run are kept)
 
@@ -42,11 +44,11 @@ from audits.hgom.pages import page_of, session_job
 from audits.hgom.report import ALIGNMENT_FILE, print_summary, write_alignment, write_index
 
 
-def main():
-    config = runner.config_arg(
-        'Audit the clocks of the Grouvel 2023 sessions: the Physilogs on their master\'s clock, each insole on it '
-        'against its foot Physilog and the master on the QTM clock, as interactive pages, an index and an alignment '
-        'file (see the hgom package).', 'cfg/audit_hgom.yaml')
+
+STAGES = ()
+
+
+def main(config):
     run, settings = load_config(config)
     apply_settings(settings)
     data, out_dir = run['data'], run['output']['dir']
@@ -89,7 +91,3 @@ def main():
     else:
         page = f'{name(selected[0])}.html'
     runner.finish(out_dir, run['run']['serve'], page)
-
-
-if __name__ == '__main__':
-    main()

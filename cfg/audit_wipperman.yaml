@@ -1,8 +1,10 @@
 # Wipperman 2024 L/R audit: the ImbalanSense audit's trained sync score applied to the raw
 # OpenGo insole text exports (one session per recording; the two feet against each other, no reference
 # system). The encoder and the two P(desync) heads are the ImbalanSense audit's (paths.model), not retrained here.
-#   python src/audit_wipperman.py cfg/audit_wipperman.yaml
+#   python src/run_audit.py cfg/audit_wipperman.yaml [stage ...]
 # Every key is required; relative paths are relative to the repository root.
+
+audit: wipperman   # the audit src/run_audit.py runs (its main(): src/audits/wipperman/run.py)
 
 paths:
   out: audit_ws/wipperman                 # report, alignment file, tables and pages

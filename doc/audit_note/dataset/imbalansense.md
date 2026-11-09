@@ -48,10 +48,10 @@
 
 ### 实现
 
-实现为 `src/audit_imbalansense.py`（入口）和 `src/audits/imbalansense/`，设置在 `cfg/audit_imbalansense.yaml`，安装 PyTorch（支持 CUDA）、scikit-learn、pandas、h5py 和 plotly 后运行：
+统一入口为 `src/run_audit.py`，输入 `cfg/audit_imbalansense.yaml`（顶层 `audit: imbalansense`）即运行本审计；数据集实现在 `src/audits/imbalansense/`（`run.py` 为审计流程），共享算法见 `src/audit_core/`。安装 PyTorch（支持 CUDA）、scikit-learn、pandas、h5py 和 plotly 后运行：
 
 ```sh
-python src/audit_imbalansense.py cfg/audit_imbalansense.yaml [stage ...]
+python src/run_audit.py cfg/audit_imbalansense.yaml [stage ...]
 ```
 
 阶段依次为 corpus（正样本语料，由该阶段每次重写到 `data/derived/imbalansense/corpus/`：每个数据集一个 `.npz` 和一个 `.csv`，train 及之后的阶段从那里读）、train、calibrate、evaluate、readoff（注入平移的读出与实际平移的对照）、imbalansense、report、pages。产物在 `audit_ws/imbalansense/`：

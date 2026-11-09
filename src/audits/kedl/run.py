@@ -5,7 +5,9 @@ pages, an index and an alignment file (the kedl package: src/audits/kedl/__init_
 
 Usage
 -----
-    python src/audit_kedl.py cfg/audit_kedl.yaml
+It is dispatched by src/run_audit.py from its config's audit: key; this module holds the audit's main().
+
+    python src/run_audit.py cfg/audit_kedl.yaml
 """
 
 import os
@@ -23,9 +25,11 @@ from audits.kedl.pages import page_job
 from audits.kedl.report import ALIGNMENT_FILE, print_summary, write_alignment, write_index
 
 
-def main():
-    config = runner.config_arg('Audit the KEDL alignment of the insoles and the Xsens suit against QTM (see the kedl '
-                               'package).', 'cfg/audit_kedl.yaml')
+
+STAGES = ()
+
+
+def main(config):
     run, settings = load_config(config)
     apply_settings(settings)
     data_dir, subject, trial = run['data']['dir'], run['data']['subject'], run['data']['trial']
@@ -70,7 +74,3 @@ def main():
     elif len(results) == 1:
         page = f'{results[0][0]}.html'
     runner.finish(out_dir, run['run']['serve'], page)
-
-
-if __name__ == '__main__':
-    main()

@@ -27,7 +27,8 @@ Mahony 使用 `ahrs.filters.Mahony.updateIMU`，`k_P=1.0`、`k_I=0.3`；初始�
 在已安装审计基本依赖的 Python 环境中安装姿态估计依赖：
 
 ```bash
-python -m pip install -r src/requirements-inertial.txt
+# Orientation estimators used by methods.insole_acc_signal in reference-based audits.
+python -m pip install vqf==2.1.2 ahrs==0.4.0
 ```
 
 依赖版本为 VQF 2.1.2、AHRS 0.4.0。选择 `body` 时不需要这两个包；选择世界系方法而缺少

@@ -1,8 +1,10 @@
 # GaitVibe L/R audit: the left/right (L/R) insole sync score of the ImbalanSense audit applied to GaitVibe's Stage 2
 # OpenGo insole text exports (one session per condition text export; the two feet against each other, no reference
 # system). The encoder and the two P(desync) heads are the ImbalanSense audit's (paths.model), not retrained here.
-#   python src/audit_gaitvibe.py cfg/audit_gaitvibe.yaml
+#   python src/run_audit.py cfg/audit_gaitvibe.yaml [stage ...]
 # Every key is required; relative paths are relative to the repository root.
+
+audit: gaitvibe   # the audit src/run_audit.py runs (its main(): src/audits/gaitvibe/run.py)
 
 paths:
   out: audit_ws/gaitvibe                 # report, alignment file, tables and pages

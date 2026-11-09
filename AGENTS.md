@@ -2,8 +2,8 @@
 
 ## Code changes
 
-- Keep audit entry scripts limited to usage and `main()`; put dataset-specific logic in `src/audits/<dataset>/`
-  and shared logic in `src/audit_core/`.
+- Keep the audit entry `src/run_audit.py` limited to usage, dispatch and stage selection; put each dataset's
+  audit logic in `src/audits/<dataset>/` (its `run.py` and modules) and shared logic in `src/audit_core/`.
 - Keep `src/reconstruct.py` standalone: it must not import this repository's packages. When readers, frame
   grids or alignment-file fields change, update it alongside the audit implementation and run
   `python src/tests/test_reconstruct.py`.
@@ -59,6 +59,7 @@
 ## Commits
 
 End every agent-made commit message with a blank line and a `Co-authored-by:` trailer identifying the agent.
+Do not commit automatically without approval.
 
 ## Test environment
 

@@ -1,5 +1,5 @@
 # ImbalanSense L/R audit, a left/right (L/R) sync score for OpenGo insole sessions:
-#   python src/audit_imbalansense.py cfg/audit_imbalansense.yaml
+#   python src/run_audit.py cfg/audit_imbalansense.yaml [stage ...]
 # Every key is required; relative paths are relative to the repository root.
 #
 # Positives: the six audited public datasets with each foot moved onto its reference clock by its audit correction
@@ -8,6 +8,8 @@
 # encoder (src/audit_core/lr_model.py) trained on these; a session's wide right-foot shift sweep supplies two
 # heads (Platt on the zero-lag score, logistic on features within +/-session.span_ms) that give P(desync),
 # fitted on held-out subjects; evaluated on held-out public sessions and applied to ImbalanSense.
+
+audit: imbalansense   # the audit src/run_audit.py runs (its main(): src/audits/imbalansense/run.py)
 
 paths:
   corpus: data/derived/imbalansense/corpus   # the positive corpus, rewritten by the corpus stage: per dataset one

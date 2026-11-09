@@ -9,12 +9,14 @@ Usage
 The only argument is the path of a YAML config; every setting is in it (see cfg/audit_prism.yaml,
 which documents each key). Relative paths in the config are relative to the repository root.
 
+It is dispatched by src/run_audit.py from its config's audit: key; this module holds the audit's main().
+
     # pages to <output.dir>/<subj>/<take>.html (and <take>_search.html) plus <output.dir>/index.html,
     # a copy of the config and <output.alignment_dir>/prism_alignment.json (all it takes to build the
     # aligned data: the correction model and per take and pair its segments, offsets, rate);
     # with run.serve set, they are then served at http://127.0.0.1:<port> (localhost only; on a remote
     # machine, forward the port, e.g. ssh -L <port>:127.0.0.1:<port>)
-    python src/audit_prism.py cfg/audit_prism.yaml
+    python src/run_audit.py cfg/audit_prism.yaml
 
     # one subject / one take: set data.subject / data.take (the index of the last full run is kept)
 
@@ -40,11 +42,11 @@ from audits.prism.pages import page_job
 from audits.prism.report import ALIGNMENT_FILE, print_summary, write_alignment, write_index
 
 
-def main():
-    config = runner.config_arg(
-        'Audit the PRISM alignment against OMC per take: breakpoints and correction of the insoles (validated by '
-        'the Newton check) and the Xsens sites, as interactive pages and an index (see the prism package).',
-        'cfg/audit_prism.yaml')
+
+STAGES = ()
+
+
+def main(config):
     run, settings = load_config(config)
     apply_settings(settings)
     note = missing_com_note()
@@ -77,7 +79,3 @@ def main():
     elif len(results) == 1:
         page = f'{results[0][1]}.html'
     runner.finish(out_dir, run['run']['serve'], page)
-
-
-if __name__ == '__main__':
-    main()

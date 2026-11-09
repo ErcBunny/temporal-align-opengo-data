@@ -62,16 +62,16 @@ alignment JSON 中的 `rescue_status`、`rescue_correction_ms`、`rescue_score`�
 
 GaitVibe 的自适应候选只有 `P4/foot_drag` 与固定半径基线不同：+70→+90 ms，模型评分约 0.553→0.574，检查窗口内的最佳残余平移从 +20 ms 变为 0。其终点差代理误差由 50 增至 70 ms，说明时间戳代理与模型评分并不总一致；评分提升不是独立验证的改善。GaitVibe 正式审计采用 +90 ms；其余 73 条与固定半径基线的校正量一致。GaitVibe index 的 after 列表示 logistic，Platt 的高值在单记录页面和诊断报告中保留。
 
-自适应搜索实现见 [lr_refine.py](../../../src/audit_core/lr_refine.py)，由三个审计入口共同调用；窗口确认和候选局部扫描共用 [lr_score.py](../../../src/audit_core/lr_score.py)。三个数据集使用的编码器、归一化和判别头哈希一致。
+自适应搜索实现见 [lr_refine.py](../../../src/audit_core/lr_refine.py)，由三个 L/R 审计（`src/audits/{gaitvibe,imbalansense,wipperman}`）共同调用；窗口确认和候选局部扫描共用 [lr_score.py](../../../src/audit_core/lr_score.py)。三个数据集使用的编码器、归一化和判别头哈希一致。
 
 ## 运行与产物
 
 ```sh
 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
-  python src/audit_wipperman.py cfg/audit_wipperman.yaml
+  python src/run_audit.py cfg/audit_wipperman.yaml [stage ...]
 ```
 
-入口 `src/audit_wipperman.py`，包 `src/audits/wipperman/`，配置 `cfg/audit_wipperman.yaml`。阶段 `model fit report pages` 可单独运行；没有训练阶段。直接使用 ImbalanSense 审计训练的模型与判别头；读取格点、编码器与评分器的共享实现分别位于 `audit_core.opengo`、`audit_core.lr_model` 和 `audit_core.lr_score`，自适应校正位于 `audit_core.lr_refine`。
+统一入口为 `src/run_audit.py`，输入 `cfg/audit_wipperman.yaml`（顶层 `audit: wipperman`）即运行本审计；数据集实现在 `src/audits/wipperman/`（`run.py` 为审计流程）。阶段 `model fit report pages` 可单独运行；没有训练阶段。直接使用 ImbalanSense 审计训练的模型与判别头；读取格点、编码器与评分器的共享实现分别位于 `audit_core.opengo`、`audit_core.lr_model` 和 `audit_core.lr_score`，自适应校正位于 `audit_core.lr_refine`。
 
 运行后在输出目录生成：`index.html`、828 份每记录 before / after / shift-search 交互图、`wipperman.html` 汇总图、`training.html` 与 `calibration.html`（原模型在六个参考数据集上的训练与评估结果）、`report.md`、逐记录分数与校正 CSV、评分曲线 NPZ、`wipperman_alignment.json` 和独立 `reconstruct.py`。alignment 包含 sources、coverage、caveats、excluded 与模型 provenance，以及 `initial_correction_ms`、`refinement_ms`、`refinement_limit_ms`、`refinement_status`、`score_gain`、`stride_ms`、`search_boundary` 和 `periodic_rejected`。index 主表给出校正与概率；邻域半径和搜索状态见说明、单记录页面及 alignment，单记录图同时标出固定半径初始校正与自适应校正。
 

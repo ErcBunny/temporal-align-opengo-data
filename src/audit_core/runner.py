@@ -1,7 +1,6 @@
-"""What every audit's main() does around its own steps: the config argument, the worker pool, page
+"""What every audit's run module (src/audits/<dataset>/run.py) does around its own steps: the worker pool, page
 navigation, and serving the pages at the end."""
 
-import argparse
 import contextlib
 import functools
 import importlib.util
@@ -129,14 +128,6 @@ def run_jobs(pool, worker, jobs, label, *, result_name=None):
         name = result[0] if result_name is None else result_name(result)
         print(f'{label} [{i}/{len(jobs)}] {name}', flush=True)
     return results
-
-
-def config_arg(description, example):
-    """The path of the YAML config, the audit's only command-line argument (``example``: e.g.
-    cfg/audit_prism.yaml)."""
-    p = argparse.ArgumentParser(description=description)
-    p.add_argument('config', type=Path, help=f'YAML config with every setting (e.g. {example}).')
-    return p.parse_args().config
 
 
 def neighbors(order):

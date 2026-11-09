@@ -7,6 +7,8 @@ The method, the pages, the index and the alignment file: the underpressure packa
 (src/audits/underpressure/__init__.py; its modules in reading order: settings, data, signals, fit, results, pages, report) on
 the shared audit_core.
 
+It is dispatched by src/run_audit.py from its config's audit: key; this module holds the audit's main().
+
 Usage
 -----
 The only argument is the path of a YAML config; every setting is in it (see cfg/audit_underpressure.yaml,
@@ -16,7 +18,7 @@ which documents each key). Relative paths in the config are relative to the repo
     # a copy of the config and <output.alignment_dir>/underpressure_alignment.json; with run.serve set,
     # they are then served at http://127.0.0.1:<port> (localhost only; on a remote machine, forward the
     # port, e.g. ssh -L <port>:127.0.0.1:<port>)
-    python src/audit_underpressure.py cfg/audit_underpressure.yaml
+    python src/run_audit.py cfg/audit_underpressure.yaml
 
     # one subject / one take: set data.subject / data.take (the index, config copy and alignment file of
     # the last full run are kept)
@@ -42,11 +44,10 @@ from audits.underpressure.pages import page_job
 from audits.underpressure.report import ALIGNMENT_FILE, print_summary, write_alignment, write_index
 
 
-def main():
-    config = runner.config_arg(
-        'Audit the UnderPressure time alignment of the insoles against Xsens per take: breakpoints and correction '
-        'per foot, validated by the Newton check, as interactive pages, an index and an alignment file (see the '
-        'underpressure package).', 'cfg/audit_underpressure.yaml')
+STAGES = ()
+
+
+def main(config):
     run, settings = load_config(config)
     apply_settings(settings)
     data_dir, subject, take = run['data']['dir'], run['data']['subject'], run['data']['take']
@@ -79,7 +80,3 @@ def main():
     elif len(results) == 1:
         page = f'{results[0][0]}.html'
     runner.finish(out_dir, run['run']['serve'], page)
-
-
-if __name__ == '__main__':
-    main()

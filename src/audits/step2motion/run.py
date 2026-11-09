@@ -1,6 +1,7 @@
 """Audit STEP2MOTION insoles against native BVH, with independent Hips Newton validation.
 
-Usage: python src/audit_step2motion.py cfg/audit_step2motion.yaml
+It is dispatched by src/run_audit.py from its config's audit: key; this module holds the audit's main().
+Usage: python src/run_audit.py cfg/audit_step2motion.yaml
 Implementation: audits.step2motion (settings, data, signals, fit, results, pages, report).
 """
 
@@ -13,8 +14,11 @@ from audits.step2motion.report import ALIGNMENT_FILE, print_summary, write_align
 from audits.step2motion.settings import apply_settings, load_config
 
 
-def main():
-    config = runner.config_arg('STEP2MOTION insole alignment audit', 'cfg/audit_step2motion.yaml')
+
+STAGES = ()
+
+
+def main(config):
     run, settings = load_config(config)
     apply_settings(settings)
     root, subject, take = (run['data'][k] for k in ('dir', 'subject', 'take'))
@@ -35,7 +39,3 @@ def main():
         write_index(out_dir, results, alignment)
         runner.copy_config(config, out_dir / 'config.yaml')
     runner.finish(out_dir, run['run']['serve'], f'{results[0][1]}.html' if len(results) == 1 else '')
-
-
-if __name__ == '__main__':
-    main()

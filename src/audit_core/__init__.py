@@ -1,5 +1,5 @@
-"""The machinery the time-alignment audits share; each dataset's audit (src/audit_<dataset>.py, the package
-src/audits/<dataset>/) is built on it with its own loading, signals, figure, index and alignment file.
+"""The machinery the time-alignment audits share; each dataset's audit (src/audits/<dataset>/, run by the single
+entry src/run_audit.py) is built on it with its own loading, signals, figure, index and alignment file.
 
 Modules
 -------

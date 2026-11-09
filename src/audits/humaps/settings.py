@@ -61,7 +61,7 @@ PAIR_COLORS['OMC lost'] = figures.GRAY
 NEWTON_LABELS = {'com': 'de Leva CoM', 'hips': 'Hips joint'}
 NEWTON_DESCRIPTIONS = {
     'com': "the whole-body centre of mass from the QTM skeleton joints (de Leva's 1996 segmental method "
-           'with approximations; see the de Leva section of src/audit_humaps.py), differentiated like the '
+           'with approximations; see audit_core.deleva), differentiated like the '
            'OMC acc',
     'hips': 'the Hips joint (pelvis), a proxy for the centre of mass',
 }

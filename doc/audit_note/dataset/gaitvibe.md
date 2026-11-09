@@ -54,10 +54,10 @@
 
 ### 实现
 
-实现为 `src/audit_gaitvibe.py`（入口）和 `src/audits/gaitvibe/`（settings、data、fit、report、pages），设置在 `cfg/audit_gaitvibe.yaml`，安装 PyTorch（支持 CUDA）、scikit-learn、pandas 和 plotly 后运行：
+统一入口为 `src/run_audit.py`，输入 `cfg/audit_gaitvibe.yaml`（顶层 `audit: gaitvibe`）即运行本审计；数据集实现在 `src/audits/gaitvibe/`（settings、data、fit、report、pages，`run.py` 为审计流程），共享算法见 `src/audit_core/`。安装 PyTorch（支持 CUDA）、scikit-learn、pandas 和 plotly 后运行：
 
 ```sh
-python src/audit_gaitvibe.py cfg/audit_gaitvibe.yaml [stage ...]
+python src/run_audit.py cfg/audit_gaitvibe.yaml [stage ...]
 ```
 
 阶段依次为 model（把 ImbalanSense 审计的模型、heads 与模型级表复制到 `audit_ws/gaitvibe/model/`，含报告用的六数据集语料表）、fit、report、pages。本审计只做**推理**，没有训练阶段。
@@ -140,7 +140,7 @@ python src/audit_gaitvibe.py cfg/audit_gaitvibe.yaml [stage ...]
 - `coverage`：左脚列 = reference；右脚列 = corrected；P18 的 `steps[]` 列 = not corrected（稀疏步事件代码）；Vicon/geophone CSV = not corrected（本审查不使用、也无需修正）；`P<k>.go` = not corrected（本审查读 txt 导出）。
 - `caveats`：`no ground truth` 74；`out of sync as exported (logit)` 38；`still out of sync after the correction` 9；`long gaps` 24；`step event columns` 4。
 - `reconstruct.py`（与 alignment 文件放在一起，独立于本仓库；仓库内同一脚本为 `src/reconstruct.py`）：`python src/reconstruct.py ALIGNMENT_JSON DATA_DIR P13/toe_walk --out corrected.csv`，从原始 txt 与 alignment 文件重建修正后的数据；`--list` 列出 74 个 session。
-- 复现：`python src/audit_gaitvibe.py cfg/audit_gaitvibe.yaml`；测试 `src/tests/test_gaitvibe.py`、`src/tests/test_reconstruct.py`。
+- 复现：`python src/run_audit.py cfg/audit_gaitvibe.yaml`；测试 `src/tests/test_gaitvibe.py`、`src/tests/test_reconstruct.py`。
 
 
 ### 校正后高概率记录的解释

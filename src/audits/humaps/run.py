@@ -12,12 +12,14 @@ which documents each key). Relative paths in the config are relative to the repo
 Page staging uses scratch/humaps-pages; AUDIT_SCRATCH_DIR selects a writable scratch
 root when the checkout is read-only. It never uses the release output as a fallback.
 
+It is dispatched by src/run_audit.py from its config's audit: key; this module holds the audit's main().
+
     # pages to <output.dir>/<subj>/<take>.html (and <take>_search.html) plus <output.dir>/index.html,
     # a copy of the config and <output.alignment_dir>/humaps_alignment.json (all it takes to build the
     # aligned data: the correction model and per take and pair its segments, offsets, rate);
     # with run.serve set, they are then served at http://127.0.0.1:<port> (localhost only; on a remote
     # machine, forward the port, e.g. ssh -L <port>:127.0.0.1:<port>)
-    python src/audit_humaps.py cfg/audit_humaps.yaml
+    python src/run_audit.py cfg/audit_humaps.yaml
 
     # one subject / one take: set data.subject / data.take (the index, config copy and alignment file
     # of the last full run are kept)
@@ -44,11 +46,11 @@ from audits.humaps.pages import flag_foot_poses, mark_pages, page_job
 from audits.humaps.report import ALIGNMENT_FILE, print_summary, write_alignment, write_index
 
 
-def main():
-    config = runner.config_arg(
-        'Audit the HUMAPS-4D alignment against the Qualisys motion capture per take: breakpoints and correction '
-        'of the insoles (validated by the Newton check) and the Delsys IMU sites, as interactive pages and an '
-        'index (see the humaps package).', 'cfg/audit_humaps.yaml')
+
+STAGES = ()
+
+
+def main(config):
     run, settings = load_config(config)
     apply_settings(settings)
     data_dir, subject, take = run['data']['dir'], run['data']['subject'], run['data']['take']
@@ -91,7 +93,3 @@ def main():
     elif len(results) == 1:
         page = f'{results[0][1]}.html'
     runner.finish(out_dir, run['run']['serve'], page)
-
-
-if __name__ == '__main__':
-    main()

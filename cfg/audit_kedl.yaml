@@ -1,4 +1,4 @@
-# KEDL (Wang et al. 2023, Wearable Technologies 4:e11) alignment audit: python src/audit_kedl.py cfg/audit_kedl.yaml
+# KEDL (Wang et al. 2023, Wearable Technologies 4:e11) alignment audit: python src/run_audit.py cfg/audit_kedl.yaml
 # Every key is required; relative paths are relative to the repository root.
 #
 # Each insole on the QTM clock (the markers and the treadmill's belts, hardware-synced), fitted on its IMU against the
@@ -9,6 +9,8 @@
 # (opencode and other coding agents probe http://127.0.0.1:8000/health to discover a local vLLM
 # server: with the pages served on 8000 that request is a 404 in this server's log, harmless; any
 # free port works)
+
+audit: kedl   # the audit src/run_audit.py runs (its main(): src/audits/kedl/run.py)
 
 data:
   dir: data/public/kedl/Processed_data   # as the rars extract: Subj<nn>/{Insole,Qualisys,Xsens}/<trial>.* and

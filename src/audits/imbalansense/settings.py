@@ -4,7 +4,6 @@ import os
 from pathlib import Path
 
 os.environ.setdefault('OPENBLAS_NUM_THREADS', '1')
-import yaml
 
 from audit_core import configspec as _configspec, runner as _runner
 from audit_core.lr_refine import check_refinement, refinement_spec
@@ -52,10 +51,8 @@ def spec():
 
 def load_config(path):
     """The YAML config, checked against spec(), with the channel count for the model."""
-    from audit_core.configspec import check_sections
-    with open(path) as f:
-        cfg = yaml.safe_load(f)
-    check_sections(cfg, spec(), path)
+    _, cfg = _configspec.read(path)
+    _configspec.check_sections(cfg, spec(), path)
     if cfg['data']['channels'] != CHANNELS:
         raise SystemExit(f'config: data.channels must be {CHANNELS} (the readers\' columns, in order)')
     check_refinement(cfg['imbalansense'], cfg['data']['grid_ms'])

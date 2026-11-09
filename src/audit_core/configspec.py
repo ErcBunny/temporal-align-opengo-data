@@ -1,9 +1,12 @@
-"""The YAML config of an audit: the setting types, the sections every audit shares, and load().
+"""The YAML config of an audit: the setting types, the sections every audit shares, read() and load().
 
 An audit's SETTINGS map config section -> key -> (constant, type), its RUN_SETTINGS section -> key -> type
 (read by main() only; 'path': relative to REPO_ROOT). Every key must be present and no other key may
 appear. check_sections() checks a config of section -> key -> type alone (an audit that reads its config as a
-nested mapping)."""
+nested mapping).
+
+Every config's top-level ``audit`` key names the audit it runs (src/run_audit.py dispatches on it); read() returns
+the name and the config without that key, and every audit's load_config reads its config through it."""
 
 from pathlib import Path
 from typing import NamedTuple
@@ -14,6 +17,28 @@ import yaml
 from .figures import CONTOUR_COLORS, VIEWS
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+
+# The top-level key of every config naming the audit it runs; src/run_audit.py dispatches on it.
+AUDIT = 'audit'
+
+
+def read(path):
+    """(audit, cfg) of the YAML config at ``path``: the top-level ``audit`` key names the audit, and ``cfg`` is the
+    config with that key removed (the sections an audit's load or check_sections reads)."""
+    with open(path) as f:
+        cfg = yaml.safe_load(f)
+    if not isinstance(cfg, dict):
+        raise SystemExit(f'config: {path} is not a mapping')
+    name = cfg.pop(AUDIT, None)
+    if not isinstance(name, str) or not name:
+        raise SystemExit(f'config: {path}: needs the top-level {AUDIT}: key naming the audit it runs '
+                         f'(src/run_audit.py dispatches on it)')
+    return name, cfg
+
+
+def audit(path):
+    """The audit named by the top-level ``audit`` key of the config at ``path``."""
+    return read(path)[0]
 
 
 def resolve(path):
@@ -230,11 +255,9 @@ def check_sections(cfg, spec, path):
 
 def load(path, settings_spec, run_spec):
     """The run settings ({section: {key: value}} of ``run_spec``) and the module settings ({constant: value}
-    of ``settings_spec``) from the YAML config at ``path``, with the checks of the shared sections."""
-    with open(path) as f:
-        cfg = yaml.safe_load(f)
-    if not isinstance(cfg, dict):
-        raise SystemExit(f'config: {path} is not a mapping')
+    of ``settings_spec``) from the YAML config at ``path`` (after read()), with the checks of the shared
+    sections."""
+    _, cfg = read(path)
     unknown = set(cfg) - set(settings_spec) - set(run_spec)
     if unknown:
         raise SystemExit(f'config: unknown sections {sorted(unknown)}')

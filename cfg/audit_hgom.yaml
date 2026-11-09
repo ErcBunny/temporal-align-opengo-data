@@ -1,14 +1,16 @@
-# Grouvel 2023 (human gait and other movements) clocks: python src/audit_hgom.py cfg/audit_hgom.yaml
+# Grouvel 2023 (human gait and other movements) clocks: python src/run_audit.py cfg/audit_hgom.yaml
 # Every key is required; relative paths are relative to the repository root.
 #
-# The script always processes the selected sessions (data.subject) and then serves output.dir if run.serve is
+# The audit always processes the selected sessions (data.subject) and then serves output.dir if run.serve is
 # set. To only serve pages already in output.dir, without processing them again:
 #   python -m http.server 8000 --bind 127.0.0.1 --directory <output.dir>
 # (open http://127.0.0.1:8000/, Ctrl+C to stop). That server lets browsers cache the pages: after a rerun,
-# reload with Ctrl+Shift+R. The script's own server (run.serve) tells browsers to check for new pages every time.
+# reload with Ctrl+Shift+R. The audit's own server (run.serve) tells browsers to check for new pages every time.
 # (opencode and other coding agents probe http://127.0.0.1:8000/health to discover a local vLLM
 # server: with the pages served on 8000 that request is a 404 in this server's log, harmless; any
 # free port works)
+
+audit: hgom   # the audit src/run_audit.py runs (its main(): src/audits/hgom/run.py)
 
 data:
   dir: data/public/hgom/researchdata   # as the Yareta download extracts: P01_S01..P10_S01 (each RAW_DATA) and

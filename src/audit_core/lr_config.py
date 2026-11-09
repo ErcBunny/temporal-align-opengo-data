@@ -2,9 +2,7 @@
 
 from pathlib import Path
 
-import yaml
-
-from .configspec import check_sections, list_of, one_of
+from .configspec import check_sections, list_of, one_of, read
 from .figures import VIEWS
 from .lr_refine import check_refinement, refinement_spec
 from .opengo import CHANNELS
@@ -27,8 +25,7 @@ def inference_spec(dataset):
 
 def load_inference_config(path, dataset):
     """Retain strict key, channel-order and refinement checks and their error messages."""
-    with open(path) as f:
-        cfg = yaml.safe_load(f)
+    _, cfg = read(path)
     check_sections(cfg, inference_spec(dataset), path)
     if cfg['data']['channels'] != CHANNELS:
         raise SystemExit(f'config: data.channels must be {CHANNELS} (the trained encoder\'s input, in order)')

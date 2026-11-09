@@ -34,6 +34,12 @@ mass-weighting invariants, non-mutating report views, staged page metadata, and
 learned sweeps with full, short and unavailable window support. The learned
 tests use synthetic score curves and do not require a trained checkpoint.
 
+The unified audit entry (`test_entry.py`) checks that every `cfg/audit_<dataset>.yaml`
+names its audit (`audit:`) and dispatches to that package's `run.py`, that every
+config loads through its own strict settings, and that only the audit's own stages
+are accepted (audits without stages reject stage arguments, staged audits reject
+unknown names). It does not run an audit.
+
 The shared reference pipeline retains each dataset's decision window. Merge/misfit
 compares candidate NCCs on intersected decision masks, with min_common_s of finite
 samples. Insufficient or undefined common support keeps the current model; these
@@ -77,7 +83,8 @@ The seven reference-based audits default to `methods.insole_acc_signal: vqf_worl
 Install their orientation dependencies in the selected environment:
 
 ```bash
-python -m pip install -r src/requirements-inertial.txt
+# Orientation estimators used by methods.insole_acc_signal in reference-based audits.
+python -m pip install vqf==2.1.2 ahrs==0.4.0
 ```
 
 `vqf_world` uses offlineVQF 6D; `mahony_world` uses the AHRS Mahony IMU filter.
