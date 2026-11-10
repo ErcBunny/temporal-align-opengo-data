@@ -14,7 +14,9 @@ ALIGNMENT_MODEL = {
             'delta_s = JSON start_calibration_ISO minus TXT header start time minus first timestamp; '
             'the exact origin is not rounded to a frame. Segment centres and offsets use the sensor t axis.',
     'reference': 'BVH channel-order forward kinematics in metres, Y up. Acceleration reference: '
-                 'Foot + omc.foot_fraction * (ToeBase - Foot). Differentiation and angular speed '
+                 'P = ToeBase + R @ omc.foot_offset_m, default [-0.035,0,-0.035] m; '
+                 'x = unit(ToeBase - Foot), y = unit((Leg - Foot) cross x), z = x cross y; '
+                 'R has columns x,y,z. Angular speed retains BVH Foot world rotations. Differentiation and angular speed '
                  'are computed on native BVH frames before interpolation to query times. '
                  'Interpolation adds no independent motion observations.',
     'metrics': 'ncc and rms: nominal JSON/header placement and corrected, on measured sensor frames '
@@ -32,7 +34,9 @@ def index_notes(n, out_dir, alignment):
     sections = [
         indexnotes.section('Column groups', feet + ' · Newton (Hips joint), validation', [
             indexpage.foot_channels_html('BVH'),
-            f'Foot acceleration reference: Foot + {S.FOOT_FRACTION:g} × (ToeBase − Foot); '
+            f'Foot acceleration reference: ToeBase + R · '
+            f'({", ".join(f"{v * 1000:g}" for v in S.FOOT_OFFSET_M)}) mm; '
+            'x forward along Foot → ToeBase, y = unit((Leg − Foot) × x), z = x × y; '
             f'native BVH derivatives, {S.OMC_LP_HZ:g} Hz low-pass. Foot world rotations supply |ω|.',
             'Before means nominal placement from the exact JSON/header time difference, not the authors’ '
             'duration-matched training tensors. Native insole timestamps and gaps are retained.',
@@ -91,7 +95,7 @@ def write_alignment(path, results, config):
     pairs = [(name + ' ' + f, v) for name, t in takes.items() for f, v in t['pairs'].items()]
     caveats = alignfile.flag_caveats([(name, v['flags']) for name, v in pairs]) + alignfile.segment_caveats(pairs)
     caveats += [alignfile.caveat('Skeletal reference and Newton proxy', list(takes),
-        'Foot–ToeBase midpoint approximates the insole location; Hips approximates whole-body CoM. '
+        'The configured ToeBase-fixed three-point offset approximates the insole location; Hips approximates whole-body CoM. '
         'No spatial IMU calibration, full-body CoM model or measured body mass is used.',
         'Inspect individual channels and Newton waveforms; interpret the check as timing support, not absolute force validation.')]
     alignfile.add_reporting(takes, results)

@@ -30,9 +30,14 @@ valid-frame standardization; missing sensor samples contribute neither observati
 
 Pairs and checks
 ----------------
-- Feet (fitted), per foot: the insole |acc| * g and |angular velocity| vs the OMC foot (CAL, 1MT, 5MT: |a + g| of a
-  point on the sole at omc.sole_point of the shoe length from the heel marker, the foot frame's |angular velocity|),
-  with audit_core's breakpoint search, drift merge, misfit check and correction.
+- Feet (fitted), per foot: the insole |acc| * g and |angular velocity| vs the OMC foot. Select the observed, conditioned
+  LM/1MT/5MT plane, then MM/1MT/5MT; otherwise the pose is unavailable. Project CAL onto it;
+  origin M is the 1MT/5MT midpoint,
+  x = unit(M-CAL_proj), z dorsal (up in natural stance), y = z cross x. Acceleration uses
+  P = M + R @ omc.foot_offset_m (metres), alongside this frame's |angular velocity|,
+  with audit_core's breakpoint search, drift merge, misfit check and correction. Implausible one-frame
+  rotations and LM/MM switches receive the dropout guard. Foot-only deglitching uses geometric medians;
+  rate eligibility additionally requires physical-unit insole activity before reference-based scaling.
 - Xsens (fitted): one correction for the suit on every segment's |angular velocity| vs its OMC segment's rigid marker
   set at once (feet, shanks, thighs, pelvis; those covering under xsens.min_coverage of the frames left out); each
   sensor also aligned on its own, its placement minus the suit's being the suit's internal timeline misalignment.

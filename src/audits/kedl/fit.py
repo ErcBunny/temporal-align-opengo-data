@@ -13,7 +13,7 @@ from .settings import FEET, OMC_FPS
 from .signals import on_qtm
 
 
-def fit_channels(fps, rel, delta, sensor, refs, stack, *, observed=None, before_kind='author'):
+def fit_channels(fps, rel, delta, sensor, refs, stack, *, observed=None, before_kind='author', sensor_motion=None):
     """A sensor stream on its own frames (fps; released: per frame its time at the starting placement on the QTM clock,
     delta the shift that placement applies) aligned to the QTM clock on several channels at once. ``sensor``: per
     channel (shown, aligned, data): the series as displayed and as used for alignment and the frames holding data;
@@ -55,7 +55,7 @@ def fit_channels(fps, rel, delta, sensor, refs, stack, *, observed=None, before_
     for c in names:
         search_reference &= sigproc.valid_on_grid(native_scored[c], native_t, rel) & np.isfinite(ref_full[c])
     fit = pipeline.evaluator(ins, ref, fps, use0, use=search_data,
-                             ref_use=search_reference, decision_valid=trusted_at)
+                             ref_use=search_reference, decision_valid=trusted_at, sensor_motion=sensor_motion)
     selected = pipeline.search(ins, ref, fps, fit, use=search_data, ref_use=search_reference)
     tests = selected.tests
     corr, ncc, tau, ref_at, use = selected.best
@@ -92,7 +92,15 @@ def fit_foot(pr, *, before_kind='author'):
     omc = pr['omc']
     sensor = {c: (pr['ch'][c], pr['ch'][f'{c}_m'], pr['data']) for c in sigproc.FOOT_CHANNEL_NAMES}
     refs = {c: (omc[c], omc['valid']) for c in sigproc.FOOT_CHANNEL_NAMES}
-    return fit_channels(pr['fps'], pr['released'], pr['delta'], sensor, refs, sigproc.foot_channels, observed=pr['observed'], before_kind=before_kind)
+    motion = np.zeros(len(pr['released']), bool)
+    for channel, threshold in (('acc', S.MIN_ACC_MOTION), ('angvel', S.MIN_GYRO_MOTION)):
+        if channel in S.FOOT_CHANNELS:
+            values = pr['ch'][channel+'_m']
+            observed = pr['data'] & np.isfinite(values)
+            activity = fitting.reference_motion(values[:, None], pr['fps'], observed)[1]
+            motion |= activity > threshold
+    return fit_channels(pr['fps'], pr['released'], pr['delta'], sensor, refs, sigproc.foot_channels,
+                        observed=pr['observed'], before_kind=before_kind, sensor_motion=motion)
 
 
 def standardized(shown, aligned, refs):
@@ -115,7 +123,8 @@ def coarse_shift(pr, sensor, refs):
     channels' real samples and the trusted OMC samples at each shift. Each shift needs at least half of the
     joint-valid sensor frames; per-channel standardization retains its own valid frames.
     Moves the stream there (``pr``'s delta and released) and returns the shift (s, positive: the stream later), its
-    NCC and margin (the peak over the best NCC at least correction.margin_exclude_ms away)."""
+    NCC and margin (the peak over the best NCC at least correction.margin_exclude_ms away).
+    None, leaving placement unchanged, when no shift has sufficient finite support."""
     fps, rel = pr['fps'], pr['released']
     n, m = len(rel), int(round(S.COARSE_SEARCH_S * fps))
     times = rel[0] + np.arange(-m, n + m) / fps
@@ -131,6 +140,8 @@ def coarse_shift(pr, sensor, refs):
         xs.append(np.where(ok, (x - x[ok].mean()) / x[ok].std(), 0.0))
     y = np.column_stack([np.where(yv, (v - v[yv].mean()) / v[yv].std(), 0.0) for v in ys])
     r = sigproc.masked_ncc_curve(np.column_stack(xs), y, yv, x_valid=xv)
+    if not np.isfinite(r).any():
+        return None
     shifts = np.arange(-m, m + 1) / fps
     j = int(np.nanargmax(r))
     far = (np.abs(shifts - shifts[j]) >= S.MARGIN_EXCLUDE_MS / 1000) & np.isfinite(r)
@@ -142,7 +153,9 @@ def coarse_shift(pr, sensor, refs):
 
 def coarse_start(pr):
     """coarse_shift() of a foot: its insole IMU channels (methods.foot_channels, as used for alignment) against the OMC
-    foot's."""
+    foot's; None without an observed reference pose."""
+    if pr['omc'] is None or not pr['omc']['valid'].any():
+        return None
     return coarse_shift(pr, {c: (pr['ch'][f'{c}_m'], pr['data']) for c in S.FOOT_CHANNELS},
                         {c: (pr['omc'][c], pr['omc']['valid']) for c in S.FOOT_CHANNELS})
 

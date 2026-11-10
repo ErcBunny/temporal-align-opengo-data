@@ -92,13 +92,13 @@ SETTINGS = {
         'jump_threshold_m': ('OMC_JUMP_M', float),
         'glitch_sigmas': ('GLITCH_SIGMAS', float),
         'glitch_window_s': ('GLITCH_WINDOW_S', float),
+        'foot_offset_m': ('FOOT_OFFSET_M', configspec.list_of(float)),
     },
     'methods': {
         **configspec.INSOLE_ACC,
         'match_omc': ('MATCH_OMC', bool),
         'imu_sites': ('IMU_SITES', configspec.subset_of(*ALL_IMU_SITES)),
         'foot_channels': ('FOOT_CHANNELS', configspec.subset_of(*sigproc.FOOT_CHANNEL_NAMES)),
-        'foot_sole_offset_m': ('FOOT_SOLE_M', float),
         'still_speed_mps': ('STILL_MPS', float),
         'still_height_m': ('STILL_HEIGHT_M', float),
         'site_point': ('SITE_POINT', float),
@@ -128,7 +128,7 @@ OMC_GLITCH_FRAMES: int
 OMC_JUMP_M: float
 MATCH_OMC: bool
 IMU_SITES: list
-FOOT_SOLE_M: float
+FOOT_OFFSET_M: list
 STILL_MPS: float
 STILL_HEIGHT_M: float
 SITE_POINT: float
@@ -159,8 +159,7 @@ def load_config(path):
     run, settings = configspec.load(path, SETTINGS, RUN_SETTINGS)
     if not 0 <= settings['SITE_POINT'] <= 1:
         raise SystemExit('config: methods.site_point must be within [0, 1]')
-    if not -0.25 <= settings['FOOT_SOLE_M'] <= 0.1:
-        raise SystemExit('config: methods.foot_sole_offset_m must be within the foot, [-0.25, 0.1] m')
+    configspec.validate_foot_offset(settings['FOOT_OFFSET_M'])
     if settings['STILL_MPS'] <= 0 or settings['STILL_HEIGHT_M'] <= 0:
         raise SystemExit('config: methods.still_speed_mps and methods.still_height_m must be positive')
     if settings['OMC_DROPOUT_MARGIN_S'] < 0:

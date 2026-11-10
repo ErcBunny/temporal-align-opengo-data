@@ -11,7 +11,7 @@ def summarize(sig, fits, val, start, xr, xfits):
     xs = sig['xsens']
     tl = (xsens_timeline(xr, {k: r for k, r in xfits.items() if r}, xs)
           if xs is not None and xs['segments'] else None)
-    point = lambda f: {k: sig['feet'][f]['omc'][k] for k in ('along_m', 'below_m', 'set_on')}
+    point = lambda f: {k: sig['feet'][f]['omc'][k] for k in ('origin', 'offset_m')}
     summary = {f: pair_summary(fits[f], extra=('centres_q',), required=True) | {'fps': sig['feet'][f]['fps'], 'delta': sig['feet'][f]['delta'],
                                                    'n_frames': len(sig['feet'][f]['released']), 'point': point(f)}
                if fits[f] else None for f in FEET}

@@ -40,6 +40,8 @@ omc:                 # the OMC reference acc: the second derivative of the skele
   lowpass_hz: 7
   lowpass_order: 4
   central_differences: 2     # position -> velocity -> acc
+  # ToeBase origin; x forward, y = unit((Leg - Foot) cross x), z = x cross y.
+  foot_offset_m: [-0.035, 0, -0.035]  # fixed local offset in metres; each component within [-0.25, 0.25]
   grid_tolerance_s: 0.0005   # stop if the Delsys ACC_GYRO TIME is not uniform within this, or the insole Time
                              # is off its 10 ms grid by more (dropped insole samples are put back on the grid
                              # and left out): the whole-frame shifts assume the released grid
@@ -70,13 +72,11 @@ methods:
   foot_channels: [acc, angvel]  # what a foot is fitted on, any of acc (|acc|) and angvel (|angular velocity|);
                              # with both, each channel is scaled on each side to the reference |acc|'s standard
                              # deviation and the NCC and residual are multichannel
-  foot_sole_offset_m: -0.04  # the feet's OMC point: this far along the sole from the ball (ToeBase; - = toward the
-                             # heel), at the ball's height, fixed to the foot (near the insole IMU, which
-                             # Sensors.png draws under the forefoot)
-  still_speed_mps: 0.05      # the sole direction is taken while the foot stands flat: the frames where the ankle
+  still_speed_mps: 0.05      # standing-pitch diagnostic only: frames where the ankle
   still_height_m: 0.01       # and the ball move slower than still_speed_mps and the ball is within still_height_m
                              # of the 20th percentile of its height. With less than 1 s
-                             # of such frames the ball's low frames are used, and the foot is flagged no flat stance
+                             # of such frames the ball's low frames are used, and the foot is flagged no flat stance.
+                             # This diagnostic does not change the configured reference point.
   site_point: 0.5            # the reference point of an IMU site on its limb segment, as a fraction of the way
                              # between the segment's two joints (the sensor sits at about mid-segment)
   newton_refs: [com, hips]   # the Newton check's OMC references (both always available): the whole-body centre

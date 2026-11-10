@@ -21,7 +21,7 @@ omc:
   glitch_sigmas: 4
   glitch_window_s: 0.08
   # ToeBase origin, x forward, y lateral, z toward knee in the three-point plane.
-  # Assumed IMU position, metres; no measured spatial calibration.
+  # Assumed IMU position, metres; each component within [-0.25, 0.25]; no measured spatial calibration.
   foot_offset_m: [-0.035, 0, -0.035]
   dropout_margin_s: 0.2  # missing foot poses and the held-out Hips Newton reference
 methods:

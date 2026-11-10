@@ -24,6 +24,11 @@ may use different reference inputs, masks or interpolation. Older releases may i
 settings.correction.reference_upsample for their dense-grid approximation. These estimator details do not
 change the saved time mapping or this script's segment-local linear resampling of original sensor fields.
 Take-level reporting and decision_metrics are descriptive metadata; reconstruction ignores their layout.
+KEDL's LM-first/MM-fallback three-point foot frame (origin M) and HGOM's HEE/AJC/TOE frame (origin TOE)
+use P = origin + R @ omc.foot_offset_m for optical acceleration. Their omc_point descriptions
+are estimator metadata; reconstruction reads the saved maps and original sensor fields.
+Triangle/step guards, temporally resolved HGOM dorsal polarity, geometric-median foot deglitching and physical insole
+motion gates affect estimation only; they do not transform the original reconstructed fields.
 WHIP's held-out Hips Newton check also leaves its saved per-foot maps and raw-field reconstruction unchanged;
 reconstruction does not read body-tracking data or require body mass for that check.
 Reconstruction preserves the released sensor values and coordinates and applies the saved time mappings;
@@ -227,6 +232,8 @@ def rebuild_step2motion(align, data_dir, take, **_):
     Reinsert missing 100 Hz timestamps, apply each foot's segments, subtract the
     exact delta_s and interpolate onto native BVH frames without crossing gaps or
     breakpoints. No BVH parser, author code or orientation dependency is required.
+    The audit's three-point acceleration offset is used only when estimating the
+    saved maps; rebuilding sampled insole fields does not recompute that reference.
     """
     t = align['takes'][take]
     df = text_export(Path(data_dir) / t['file'])

@@ -25,8 +25,7 @@ RUN_SETTINGS = configspec.run_settings({'dir': 'path', 'subject': configspec.nul
 
 def load_config(path):
     run, settings = configspec.load(path, SETTINGS, RUN_SETTINGS)
-    if len(settings['FOOT_OFFSET_M']) != 3 or not np.isfinite(settings['FOOT_OFFSET_M']).all():
-        raise ValueError('omc.foot_offset_m must contain three finite metre coordinates')
+    configspec.validate_foot_offset(settings['FOOT_OFFSET_M'])
     if settings['OMC_CENTRAL_DIFFS'] != 2:
         raise ValueError('WHIP acceleration requires omc.central_differences: 2')
     if not np.isfinite(settings['DROPOUT_MARGIN_S']) or settings['DROPOUT_MARGIN_S'] < 0:

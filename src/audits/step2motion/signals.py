@@ -3,7 +3,7 @@
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from audit_core import inertial, sigproc, reporting, newton
+from audit_core import geometry, inertial, sigproc, reporting, newton
 from . import settings as S
 
 
@@ -26,11 +26,13 @@ def extract_signals(data):
     rt = np.arange(data['info']['n_frames_reference']) / rfps
     query = t - data['delta_s']
     sig = dict(t=t, t_reference=rt + data['delta_s'])
-    native_valid = (rt >= S.EDGE_S) & (rt <= rt[-1] - S.EDGE_S)
+    native_edges = (rt >= S.EDGE_S) & (rt <= rt[-1] - S.EDGE_S)
     for foot, prefix in zip(sigproc.FEET, ('Left', 'Right')):
         ankle, rotation = data['poses'][prefix + 'Foot']
         toe, _ = data['poses'][prefix + 'ToeBase']
-        pos = (1 - S.FOOT_FRACTION) * ankle + S.FOOT_FRACTION * toe
+        knee = data['poses'][prefix + 'Leg'][0]
+        pos, _, pose_valid = geometry.foot_pose(knee, ankle, toe, S.FOOT_OFFSET_M, rfps)
+        native_valid = native_edges & pose_valid
         native = dict(acc=np.linalg.norm(sigproc.omc_derivative(pos, rfps) + [0, S.G, 0], axis=1),
                       angvel=sigproc.omc_angular_speed(Rotation.from_matrix(rotation), rfps))
         released = dict(acc=np.linalg.norm(sigproc.omc_derivative(pos, rfps, robust=False) + [0, S.G, 0], axis=1),
@@ -59,7 +61,7 @@ def extract_signals(data):
                          shown=shown, fitted=fitted, fit_ref=reference, valid=valid,
                          ref_valid=np.isfinite(reference).all(axis=1), force=ins['force'],
                          report_reference_support=sigproc.valid_on_grid(
-                             reporting.guarded(np.ones(len(rt), bool), rfps), rt, query))
+                             reporting.guarded(pose_valid, rfps), rt, query))
     hips = data['poses']['Hips'][0]
     sig['newton_reference'] = S.G + sigproc.omc_derivative(hips, rfps)[:, 1]
     sig['newton_reference_lp'], sig['newton_reference_lp_report'] = finite_filter(

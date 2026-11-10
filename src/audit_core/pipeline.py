@@ -30,19 +30,21 @@ class Selection(NamedTuple):
 
 
 def evaluator(sensor, reference, fps, decision_use, *, use=None, ref_use=None,
-              rates=None, sl=None, decision_valid=None):
+              rates=None, sl=None, decision_valid=None, sensor_motion=None):
     """A merge/misfit callback, retaining each candidate's existing decision mask.
 
     ``use`` and ``ref_use`` are independent estimation masks. ``decision_use``
     is the dataset's filter-edge-protected scoring window; optional ``decision_valid(times)``
     supplies additional validity on its native reference clock.
+    Optional sensor_motion gates rate eligibility, independently of normalization.
     """
     reference_valid = sigproc.decision_reference_support(reference, fps, ref_use)
     reference_t = np.arange(len(reference)) / fps
 
     def fit(breakpoints, shifts):
+        motion = {} if sensor_motion is None else dict(sensor_motion=sensor_motion)
         corr = fitting.correct(sensor, reference, breakpoints, shifts, fps,
-                               sl=sl, rates=rates, use=use, ref_use=ref_use)
+                               sl=sl, rates=rates, use=use, ref_use=ref_use, **motion)
         tau = fitting.corrected_times(len(sensor), fps, corr)
         ref_at = sigproc.at_times(reference, tau, fps, ref_use=ref_use)
         keep = decision_use & np.isfinite(ref_at).all(axis=1)

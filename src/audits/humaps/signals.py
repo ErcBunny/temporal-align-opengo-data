@@ -75,27 +75,29 @@ def omc_valid(lost, fps):
     return geometry.trusted(lost, fps, S.OMC_DROPOUT_MARGIN_S)
 
 
-def foot_point(joints, side):
-    """The feet's OMC reference point (n, 3) on the ``side`` ('Left' / 'Right') foot: FOOT_SOLE_M along the
-    sole from the ball (ToeBase), at the ball's height, fixed to the foot. The foot frame of each frame:
-    x along the ankle (Foot) -> ball axis, z perpendicular to it in the plane of the knee (Leg), ankle and
-    ball, toward the knee. The sole direction is x tilted up by the axis's pitch while the foot stands
-    flat: its median over the frames where the ankle and the ball both move slower than STILL_MPS and the
-    ball is within STILL_HEIGHT_M of the 20th percentile of its height (the sole is horizontal there).
-    With less than 1 s of such frames, over the frames with the ball that low however it moves (or, with
-    less than 1 s of those, the whole take). Also returns that pitch (degrees) and whether it came from 1 s
-    or more of standing flat (else the foot is flagged: quality_flags())."""
-    knee, ankle, ball = joints[f'{side}Leg'], joints[f'{side}Foot'], joints[f'{side}ToeBase']
-    unit = lambda v: v / np.linalg.norm(v, axis=1, keepdims=True)
+def foot_point(joints, side, fps=OMC_FPS):
+    """ToeBase + R @ omc.foot_offset_m and original three-point validity."""
+    point, _, valid = geometry.foot_pose(joints[f'{side}Leg'], joints[f'{side}Foot'],
+                                        joints[f'{side}ToeBase'], S.FOOT_OFFSET_M, fps)
+    return point, valid
+
+
+def standing_pitch(joints, side):
+    """Legacy standing-pitch/flat-stance diagnostic; never changes the reference point.
+
+    Use one second of low, still ankle/toe frames when available, otherwise low
+    toe frames or the whole take. This retains the cross-take skeleton-pose flags.
+    """
+    ankle, ball = joints[f'{side}Foot'], joints[f'{side}ToeBase']
     speed = lambda p: np.linalg.norm(np.gradient(p, axis=0), axis=1) * OMC_FPS
-    x = unit(ball - ankle)
-    z = np.cross(unit(np.cross(x, knee - ankle)), x)
+    axis = ball - ankle
+    length = np.linalg.norm(axis, axis=1, keepdims=True)
+    x = np.divide(axis, length, out=np.full_like(axis, np.nan), where=length > 1e-8)
     low = ball[:, 2] < np.percentile(ball[:, 2], 20) + S.STILL_HEIGHT_M
     flat = low & (speed(ankle) < S.STILL_MPS) & (speed(ball) < S.STILL_MPS)
     use = flat if flat.sum() >= OMC_FPS else low if low.sum() >= OMC_FPS else np.ones(len(x), bool)
     pitch = float(np.median(np.arcsin(np.clip(-x[use, 2], -1, 1))))
-    return (ball + S.FOOT_SOLE_M * (np.cos(pitch) * x + np.sin(pitch) * z), float(np.degrees(pitch)),
-            bool(flat.sum() >= OMC_FPS))
+    return float(np.degrees(pitch)), bool(flat.sum() >= OMC_FPS)
 
 
 def reference_joints(name):
@@ -120,7 +122,8 @@ def extract_signals(data):
     the released comparison and the breakpoint search's input. ``<pair>_fit`` is the matched magnitude
     with the insole's dropped-sample frames end-held (no NaN): what the fits read, the ``data`` mask and
     use0 leaving those frames out of everything. ``<pair>_omc_valid``: per OMC frame, omc_valid() of the
-    frames where the skeleton lost a joint the pair's reference uses (reference_joints());
+    frames where the skeleton lost a joint the pair's reference uses (reference_joints()),
+    also excluding unusable three-point foot poses and the same dropout margin;
     ``<pair>_omc_ok`` it at the sensor's own frames. ``newton_refs``: per reference in NEWTON_REFS, g
     plus the vertical acc of the reference; ``newton_valid`` its omc_valid()."""
     fps_o = data['fps']['omc']
@@ -140,7 +143,8 @@ def extract_signals(data):
         acc = sigproc.bridge_gaps(data['insoles']['feet'][foot]['acc'])     # NaN frames (dropped samples) filled
         data_mask = data['insoles']['data']
         t_s = data['insoles']['time']
-        point, sig[f'{foot}_pitch_deg'], sig[f'{foot}_flat'] = foot_point(joints, side)
+        point, pose_valid = foot_point(joints, side, fps_o)
+        sig[f'{foot}_pitch_deg'], sig[f'{foot}_flat'] = standing_pitch(joints, side)
         ref = np.linalg.norm(sigproc.omc_derivative(point, fps_o) + gravity, axis=1)
         sig[f'{foot}_ref_released'] = np.linalg.norm(sigproc.omc_derivative(point, fps_o, robust=False) + gravity,
                                                      axis=1)
@@ -155,7 +159,7 @@ def extract_signals(data):
         sig[f'{foot}_angvel_matched'] = np.where(data_mask, np.linalg.norm(sigproc.matched(gyr, fps, 1), axis=1),
                                                  np.nan)
         rot = data['skeleton']['foot_rot'][side]
-        sig[f'{foot}_omc_valid'] = valid(foot)
+        sig[f'{foot}_omc_valid'] = valid(foot) & omc_valid(~pose_valid, fps_o)
         ref_valid = sig[f'{foot}_omc_valid']
         sig[f'{foot}_ref_angvel'] = sigproc.omc_angular_speed(rot, fps_o)
         sig[f'{foot}_ref_angvel_released'] = sigproc.omc_angular_speed(rot, fps_o, robust=False)

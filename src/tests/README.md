@@ -163,9 +163,36 @@ retain their own definitions. See [reference interpolation](../../doc/audit_note
 
 `test_search_range_support.py` varies lag radii with fixed maps and checks identical decision support, scores, margins and quality across all eight reference configurations. It also checks KEDL eligibility, UnderPressure windows, real-pair walkway coarse search and attribution, independent walkway range configuration, and the removal of `quality.shift_edge_s`.
 
+`test_foot_reference.py` checks the shared Leg/Foot/ToeBase frame and configurable
+ToeBase-fixed offset across HUMAPS, STEP2MOTION and WHIP, invalid configuration
+and pose support, and each dataset's unchanged raw/robust angular-speed source.
+HUMAPS standing-pitch settings are diagnostic only. Execution configs now use
+`omc.foot_offset_m`; remove HUMAPS `methods.foot_sole_offset_m` and STEP2MOTION
+`omc.foot_fraction` when migrating older configs. Saved time maps still rebuild.
+All five loaders (including KEDL and HGOM) require three finite metre coordinates, each within
+[-0.25, 0.25], to catch accidental millimetre values.
+
+`test_marker_foot_reference.py` checks KEDL's LM-first/MM-fallback triangle plane,
+M origin and CAL_proj-to-M axis, HGOM's HEE/AJC/TOE frame and TOE origin,
+dorsal z for both feet under rigid motion, configurable local offsets, missing
+and degenerate pose support, and HGOM's independent HEE/TOE/FMH plate assignment.
+KEDL execution configs replace `omc.sole_point`, `omc.flat_min_force_n` and
+`omc.flat_max_angvel` with `omc.foot_offset_m`; HGOM replaces
+`methods.foot_point_m` with `omc.foot_offset_m`. Saved maps still reconstruct.
+
 WHIP coverage (`test_whip.py`) checks the published 30 Hz TAR/NPZ reader,
 three-point foot frames and assumed sensor offset, independent per-foot maps,
 original observation support, shared pages and standalone reconstruction of all
 per-foot sampled fields. Held-out Hips Newton checks cover independent force maps,
 common observed samples, missing/short support, force/Hips isolation from IMU fitting,
 shared STEP2MOTION presentation and validation-only metadata. Author code is not required at runtime.
+
+`test_foot_robustness.py` checks ankle-marker priority and fallback, near-collinear
+conditioning, guarded plane switches, dorsal sign flips and ambiguous guides,
+continuous HGOM polarity under missing/jittering FMH, all-invalid MVC references,
+rotation-equivariant vector Hampel filtering and angular speed, exact dropout-mask
+lengths for short records, and an independent physical insole motion gate for rate
+eligibility and configuration validation. KEDL/HGOM execution configs specify `omc.foot_min_triangle_sine` and
+`omc.foot_max_angular_speed_rad_s`; KEDL additionally specifies
+`methods.min_acc_motion_m_s2` and `methods.min_gyro_motion_rad_s`. These guards
+affect estimation, not standalone reconstruction of the saved sensor mappings.

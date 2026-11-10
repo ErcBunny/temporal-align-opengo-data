@@ -83,6 +83,11 @@ def index_notes(n_sessions, tz, out_dir, alignment):
             f"{m('|<i>a</i>|')} and {m('|<i>ω</i>|')} of both, each standardized, one multichannel NCC; both "
             f"{smoothing_text()}. The insole’s samples on an even 100 Hz grid of its .go clock (start_time plus "
             "its time column; each frame the sample nearest it, within half a frame).",
+            f'The trial OMC foot curves use P = TOE + R @ {S.FOOT_OFFSET_M} m: origin TOE, '
+            'x AJC → TOE, y normal to HEE/AJC/TOE, z = x × y dorsal (up in natural stance). '
+            'Normal polarity is continuous; a median normalized FMH vote chooses the block sign. Conditioned triangles and bounded one-frame rotation steps are required; '
+            'foot vector deglitching uses rotation-equivariant geometric medians. '
+            'This right-handed frame also supplies |ω|. Plate assignment uses the HEE/TOE/FMH centre.',
             f"<b>{newton}</b>: Newton’s second law at the centre of mass, "
             f"{m('<i>F</i><sub>L</sub> + <i>F</i><sub>R</sub>')} (the insoles’ total forces) vs the {label} "
             f"({m('|<i>a</i> + <i>g</i>|')} ~ {m('<i>g</i> + <i>a<sub>z</sub></i>')} near the centre of mass), both "
@@ -194,6 +199,14 @@ def write_index(out_dir, results, alignment, tz):
 
 ALIGNMENT_FILE = 'hgom_alignment.json'
 ALIGNMENT_MODEL = {
+    'omc_point': 'Trial display reference P=TOE+R@omc.foot_offset_m (metres). '
+                 'The HEE/AJC/TOE right-handed frame has x=unit(TOE-AJC), '
+                 'y=unit(x cross (HEE-AJC)), z=x cross y, dorsal (up in natural stance). '
+                 'Normal polarity is unwrapped continuously, then a median normalized FMH vote fixes each block sign; missing/ambiguous guides abstain. Gaps longer than omc.dropout_margin_s start new blocks. Triangle sine and absolute guide-vote cosine must reach omc.foot_min_triangle_sine; '
+                 'steps above omc.foot_max_angular_speed_rad_s are unreliable. Missing/degenerate poses '
+                 'and their omc.dropout_margin_s neighborhood are excluded. Foot deglitching uses '
+                 'rotation-equivariant geometric medians. '
+                 'Insole clock fitting uses the foot Physilog; force-plate assignment uses HEE/TOE/FMH.',
     'time': "the time base is the QTM clock: q, s since the epoch as QTM's TIMECAPTURESTART gives it (local time in "
             "the settings' data.timezone). Every stream gets there through the master Physilog's clock: m, s from "
             "the master's own time 0 (master.start_s, epoch s by its header, which is seconds off QTM's clock). "

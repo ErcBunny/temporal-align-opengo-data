@@ -10,7 +10,7 @@ from scipy.spatial.transform import Rotation
 
 
 INSOLE_FPS = 100.0
-JOINTS = ('Hips', 'LeftFoot', 'LeftToeBase', 'RightFoot', 'RightToeBase')
+JOINTS = ('Hips', 'LeftLeg', 'LeftFoot', 'LeftToeBase', 'RightLeg', 'RightFoot', 'RightToeBase')
 
 
 def iter_takes(root, subject=None, take=None):

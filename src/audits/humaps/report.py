@@ -25,9 +25,10 @@ def index_notes(n_takes, out_dir, alignment):
     site_acc = f"sensor {m('|<i>a</i>|·<i>g</i>')} vs OMC {m('|<i>a</i> + <i>g</i><i>ẑ</i>|')}"
     sections = [
         indexnotes.section('Column groups', f'{feet} · {newton} (validation) · {sites}', [
-            f'<b>{feet}</b>: {acc}, per foot, the OMC point {S.FOOT_SOLE_M * 100:g} cm along the sole from the ball '
-            'of the foot (ToeBase), at its height and fixed to the foot (the sole direction from the frames where '
-            'the foot stands flat and still); near the insole IMU, which the paper draws under the forefoot.'
+            f'<b>{feet}</b>: {acc}, per foot, P = ToeBase + R · '
+            f'({", ".join(f"{v * 1000:g}" for v in S.FOOT_OFFSET_M)}) mm. '
+            'R has x forward along Foot → ToeBase, y = unit((Leg − Foot) × x), z = x × y. '
+            'This fixed offset approximates the IMU location; standing pitch is diagnostic only. '
             + indexpage.foot_channels_html('OMC'),
             f"<b>{newton}</b>: Newton’s second law at the centre of mass, "
             f"{m('<i>F</i><sub>L</sub> + <i>F</i><sub>R</sub>')} (N/kg) vs {m('<i>g</i> + <i>a<sub>z</sub></i>')} "
@@ -78,7 +79,7 @@ def index_notes(n_takes, out_dir, alignment):
             'other takes: solved in another pose for much of the take, so the acc reference point, fixed to the '
             'skeleton’s foot, is misplaced and its NCC low; the take’s page compares it with the ball '
             'joint and |ω|, which do not depend on that tilt), <i>no flat stance</i> (the foot never stood flat '
-            'and still for 1 s: its sole direction, and so its reference point, is less certain). A flagged correction '
+            'and still for 1 s: its standing-pitch diagnostic is less certain). A flagged correction '
             'needs a look before it is used; the flags are in the alignment file.',
             'Duplicate files: a sensor file byte-identical to another take’s belongs to the take whose '
             f'skeleton it fits (the higher corrected NCC, at least {S.QUALITY_MIN_NCC:g}); the other takes compare '
@@ -126,6 +127,11 @@ def write_index(out_dir, results, alignment):
 ALIGNMENT_FILE = 'humaps_alignment.json'
 
 ALIGNMENT_MODEL = {
+    'reference': 'Three-point frame: x = unit(ToeBase - Foot), y = unit((Leg - Foot) cross x), '
+                 'z = x cross y; R has columns x,y,z. P = ToeBase + R @ omc.foot_offset_m '
+                 '(metres, default [-0.035,0,-0.035]); acceleration is |d²P/dt² + (0,0,g)|. '
+                 'Reference angular speed retains the released Foot quaternion and existing '
+                 'OMC differentiation/filtering. Standing pitch does not change P.',
     'time': "t = frame / fps in s, frame 0 = the first sample of the stream as released, not the released time "
             "column: that column is time_column_start_s + t (per take and stream). Each pair has its own grid: "
             "fps_insole = 100 (both feet, Pressure/.../insoles.csv; see insole_grid), fps_imu = 148.148... "
@@ -153,10 +159,8 @@ ALIGNMENT_MODEL = {
              'still for 1 s: foot_sole_pitch_deg is taken over the frames with the ball low however it moves, or '
              'the whole take).',
     'foot_sole_pitch_deg': "per take and foot, the ankle (Foot) -> ball (ToeBase) axis's pitch below horizontal "
-                           'while the foot stands flat (methods.still_*): the feet\'s OMC point is '
-                           'methods.foot_sole_offset_m '
-                           'from the ball along that axis tilted up by it (the sole), in the plane of knee, ankle '
-                           'and ball, fixed to the foot.',
+                           'while the foot stands flat (methods.still_*). Diagnostic for the skeleton pose '
+                           'and cross-take quality flags only; it does not change omc.foot_offset_m or P.',
     'stream_ends': "per pair, its sensor's first and last sample on the OMC clock (corrected: t' of frame 0 and "
                    "of the last frame) and its last sample as released (t of the last frame); with omc_last_frame_s "
                    '(the OMC starts at 0). The paper has one trigger start and one stop every system: these are '
@@ -235,7 +239,7 @@ def caveats(takes):
     withheld = [f'{name} {p}' for name, t in takes.items() for p in t['withheld']]
     own = {'foot pose off': ("the skeleton's foot stands at an unusual pitch for much of the take (more than "
                              'quality.max_foot_pitch_dev_deg off the subject\'s other takes): the OMC foot was solved '
-                             'in another pose, so the reference point on the sole is off.',
+                             'in another pose, so the configured three-point reference may be misplaced.',
                              'the correction is usually still fine (the NCC says how well it fits); check the page.'),
            'no flat stance': ('the foot never stood flat and still for 1 s, so its sole pitch is taken over the frames '
                               'with the ball low.', 'nothing, unless that foot\'s NCC is low too.')}

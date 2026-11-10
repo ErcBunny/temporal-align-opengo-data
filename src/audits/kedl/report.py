@@ -48,11 +48,14 @@ def tip(content, text):
 
 
 def inactive_text(what='the OMC foot moves', unit='m/s²'):
+    physical = (f' For insoles, the physical motion must also exceed {S.MIN_ACC_MOTION:g} m/s² in acc or '
+                f'{S.MIN_GYRO_MOTION:g} rad/s in gyro for the required common duration.'
+                if what == 'the OMC foot moves' else '')
     return (f'Inactive segment: too few common samples, undefined NCC (fit_status), or {what} on common samples '
             f'for less than {S.MIN_ACTIVE_S:g} s (moving: shifting its reference by '
             f'{S.CP_MIN_SHIFT_MS:g} ms changes it by more than {S.MIN_EXCITATION:g} {unit}, RMS over '
             f'{S.ACTIVITY_WINDOW_S:g} s), too little to fit a clock rate (e.g. squats: the feet stay put). No rate; '
-            'the offset (*) keeps the breakpoint search’s constant shift.')
+            'the offset (*) keeps the breakpoint search’s constant shift.' + physical)
 
 
 def correction_cells(s, inactive):
@@ -66,8 +69,9 @@ def correction_cells(s, inactive):
             *ncc(n0, n1, metric=s.get('reporting', {}).get('pair')), f'{s["margin"]:.2f}', *indexpage.rms_cells(r0, r1)]
 
 
-NOT_FITTED = ('Not fitted: the foot’s OMC markers (CAL, 1MT, 5MT) are not all in this take’s QTM export, so there is '
-              'no OMC foot reference (the treadmill check needs the foot’s correction too).')
+NOT_FITTED = ('Not fitted: CAL, 1MT, 5MT and at least one usable ankle marker (LM, otherwise MM) are required. '
+              'Insufficient reliable OMC support also leaves the foot without a correction; '
+              'the treadmill check needs the foot’s correction too.')
 
 
 def take_cells(name, trial, summary):
@@ -167,11 +171,17 @@ def index_notes(n_takes, skipped, out_dir, alignment):
             'each channel retains its own valid-frame standardization. Cubic references use native valid runs; '
             'released and corrected queries require continuous native support, never nearest-frame filling.',
             f'<b>{feet}</b>: insole IMU {m("|<i>a</i>|·<i>g</i>")} vs the OMC foot '
-            f'{m("|<i>a</i> + <i>g</i>|")} of a point on the sole, per foot: {S.SOLE_POINT:g} of the shoe length (EU '
-            'size × 2/3 cm) from the heel marker (CAL) along CAL → the metatarsal heads’ midpoint (1MT, 5MT), at the '
-            f'floor’s height where the foot stands flat (belt above {S.FLAT_MIN_FORCE_N:g} N, foot |ω| below '
-            f'{S.FLAT_MAX_ANGVEL:g} rad/s), fixed to the foot; there the corrected NCC peaks (the sole centre or a '
-            'little ahead of it).' + indexpage.foot_channels_html('OMC')
+            f'{m("|<i>a</i> + <i>g</i>|")} at M + R @ {S.FOOT_OFFSET_M} m. Use the LM/1MT/5MT '
+            'plane where observed and well conditioned, then MM/1MT/5MT; otherwise the pose is unavailable. '
+            'Project CAL onto the selected plane. M is the 1MT/5MT '
+            'midpoint; x points CAL_proj → M, z is the dorsal normal (up in natural stance), y = z × x. '
+            'The offset is fixed in this right-handed frame, as in WHIP, STEP2MOTION and HUMAPS.'
+            f' Triangle sine and absolute dorsal-guide cosine must be ≥ {S.FOOT_MIN_TRIANGLE_SINE:g}; one-frame steps above '
+            f'{S.FOOT_MAX_ANGULAR_SPEED:g} rad/s and LM/MM switches are guarded. '
+            'Foot deglitching uses rotation-equivariant geometric medians. '
+            f'Rate fitting also requires insole motion in physical units (acc change ≥ {S.MIN_ACC_MOTION:g} m/s² '
+            f'or gyro change ≥ {S.MIN_GYRO_MOTION:g} rad/s over the configured shift), before reference scaling.'
+            + indexpage.foot_channels_html('OMC')
             + f' The insole side {figures.smoothed_like_omc()}; its clipped acc (±16 g) and '
             f'{S.CLIP_MARGIN_S:g} s either side left out. A foot without its OMC markers is not fitted (hatched).',
             f'<b>{newton}</b>: Newton’s second law at the centre of mass, '
@@ -253,9 +263,14 @@ ALIGNMENT_MODEL = {
     **alignfile.model("QTM (the authors' placement)", 'insole', 'the insole recording'),
     'flags': alignfile.FLAGS + ' Per foot and for the Xsens suit.',
     'corrected': "q = t' - delta_s: t' by the correction (correction) of t = i / fps, on the authors' placement.",
-    'omc_point': "per foot the OMC reference point, fixed to the foot's frame (x: the heel marker CAL -> the "
-                 "metatarsal heads' midpoint; d: down, normal to x and to 1MT -> 5MT): along_m along x from CAL "
-                 '(sole_point x shoe_length_m), below_m along d, set to the floor in the frames set_on.',
+    'omc_point': 'per foot origin=M, the 1MT/5MT midpoint. Use the observed, conditioned LM/1MT/5MT plane, '
+                 'then MM/1MT/5MT; both unavailable means no pose. Project CAL onto the selected plane; x=unit(M-CAL_proj), '
+                 'z=dorsal plane normal (up in natural stance), y=z cross x. '
+                 'P=M+R@offset_m, offset_m in metres from omc.foot_offset_m; R columns are x/y/z. '
+                 'Triangle sine and absolute dorsal-guide cosine must reach omc.foot_min_triangle_sine; steps above omc.foot_max_angular_speed_rad_s '
+                 'and LM/MM switches are unreliable. Their omc.dropout_margin_s neighborhood is excluded. '
+                 'Geometric-median foot deglitching is rotation equivariant. KEDL rate eligibility additionally '
+                 'requires unscaled insole activity (methods.min_acc_motion_m_s2 / min_gyro_motion_rad_s).',
     'xsens': "the Xsens suit, one correction for every sensor (suit; null: not fitted): frame k of the MVNX (240 Hz) "
              "at q_released = k / 240 - delta_s (the authors' DeltaT.Motion, or for MVC the subject's median moved by "
              'start.Xsens.shift_s), corrected by its segments (correction) as an insole frame; fitted on every '

@@ -59,6 +59,53 @@ Frame Time: 0.04
         data.read_bvh(path, ('Hips', 'Foot'))
 
 
+def test_default_bvh_reader_exposes_knees_with_hierarchy_transforms(tmp_path):
+    path = tmp_path / 'knees.bvh'
+    feet = []
+    for side, x in [('Left', -100), ('Right', 100)]:
+        feet.append(f'''JOINT {side}UpLeg {{
+ OFFSET {x} 0 0
+ CHANNELS 0
+ JOINT {side}Leg {{
+  OFFSET 0 -400 0
+  CHANNELS 0
+  JOINT {side}Foot {{
+   OFFSET 0 -400 0
+   CHANNELS 3 Zrotation Xrotation Yrotation
+   JOINT {side}ToeBase {{
+    OFFSET 200 0 0
+    CHANNELS 0
+    End Site {{ OFFSET 100 0 0 }}
+   }}
+  }}
+ }}
+}}''')
+    path.write_text('''HIERARCHY
+ROOT Hips {
+ OFFSET 0 0 0
+ CHANNELS 6 Xposition Yposition Zposition Zrotation Xrotation Yrotation
+''' + '\n'.join(feet) + '''
+}
+MOTION
+Frames: 2
+Frame Time: 0.04
+1000 2000 3000 90 0 0 0 0 30 0 0 -20
+1200 2100 3200 40 0 0 0 0 10 0 0 -40
+''')
+    result = data.read_bvh(path)
+    assert set(result['poses']) == set(data.JOINTS)
+    root = Rotation.from_euler('z', np.array([[90.], [40.]]), degrees=True)
+    origin = np.array([[1., 2., 3.], [1.2, 2.1, 3.2]])
+    for side, x, angle in [('Left', -.1, [30., 10.]), ('Right', .1, [-20., -40.])]:
+        knee = origin + root.apply([x, -.4, 0.])
+        ankle = origin + root.apply([x, -.8, 0.])
+        foot_rot = root * Rotation.from_euler('y', np.array(angle)[:, None], degrees=True)
+        np.testing.assert_allclose(result['poses'][side+'Leg'][0], knee, atol=1e-14)
+        np.testing.assert_allclose(result['poses'][side+'Foot'][0], ankle, atol=1e-14)
+        np.testing.assert_allclose(result['poses'][side+'ToeBase'][0], ankle+foot_rot.apply([.2, 0., 0.]), atol=1e-14)
+        np.testing.assert_allclose(result['poses'][side+'Foot'][1], foot_rot.as_matrix(), atol=1e-14)
+
+
 def export(path):
     cols = ['time']
     for side in ('left', 'right'):

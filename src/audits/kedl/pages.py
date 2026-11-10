@@ -37,8 +37,9 @@ def build_panels(sig, fits, val, start, xr, xfits):
         return f'{figures.PAIR_LABELS[foot]}: {figures.correction_note(c)}{figures.channel_note(r["ncc_channels"])}'
 
     title = ('Feet: insole IMU vs OMC foot',
-             f'per foot |acc| and |ω|, then | difference | of the fitted channels; OMC acc on the sole, '
-             f'{S.SOLE_POINT:g} of the shoe length from the heel marker (CAL); fitted on {figures.fitted_on()}; blue: '
+             f'per foot |acc| and |ω|, then | difference | of the fitted channels; OMC acc at M + R @ '
+             f'{S.FOOT_OFFSET_M} m (1MT/5MT midpoint M; LM plane, MM fallback; x CAL_proj → M, z dorsal); '
+             f'fitted on {figures.fitted_on()}; blue: '
              + (f'the start: the subject’s median DeltaT.Force ({1000 * sig["authors"]["force_s"]:.0f} ms), then the '
                 'coarse lag ' + ', '.join(f'{figures.PAIR_LABELS[f]} {1000 * v["shift_s"]:.0f} ms (NCC {v["ncc"]:.2f})'
                                           for f, v in start.items() if f in FEET)
@@ -215,11 +216,13 @@ def page_job(job):
     subj, trial, files, prior, out_dir, prev_name, next_name, settings = job
     apply_settings(settings)
     sig = extract(files, prior)
-    start = ({f: coarse_start(sig['feet'][f]) for f in FEET if sig['feet'][f]['omc'] is not None}
+    start = ({f: result for f in FEET if (result := coarse_start(sig['feet'][f])) is not None}
              if prior is not None else None)
     xs = sig['xsens']
     if start is not None and xs is not None and xs['segments']:
-        start[XSENS] = xsens_coarse_start(xs)
+        result = xsens_coarse_start(xs)
+        if result is not None:
+            start[XSENS] = result
     before_kind = 'coarse_start_from_subject_median' if start is not None else 'author'
     fits = {f: fit_foot(sig['feet'][f], before_kind=before_kind) if sig['feet'][f]['omc'] is not None else None for f in FEET}
     xr = fit_xsens(xs, before_kind=before_kind) if xs is not None and xs['segments'] else None

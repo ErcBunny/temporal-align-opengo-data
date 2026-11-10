@@ -47,52 +47,80 @@ def matched(x, fps, diffs=None, reference_fps=None):
     return match_omc(x, fps, diffs, reference_fps) if P.MATCH_OMC else x
 
 
-def hampel_steps(s, fps):
+def geometric_median_windows(v, half):
+    """Euclidean geometric medians, initialized and iterated equivariantly.
+
+    Smoothed Weiszfeld iterations avoid division by zero at repeated samples.
+    All distances/tolerances are scalars, so a fixed rotation rotates the result.
+    """
+    windows = np.lib.stride_tricks.sliding_window_view(
+        np.pad(v, ((half, half), (0, 0)), mode='edge'), 2 * half + 1, axis=0).transpose(0, 2, 1)
+    centre = windows.mean(axis=1)
+    scale = np.maximum(np.linalg.norm(windows-centre[:, None], axis=2).max(axis=1), 1.)
+    for _ in range(40):
+        distance = np.linalg.norm(windows-centre[:, None], axis=2)
+        weight = 1 / np.maximum(distance, 1e-10*scale[:, None])
+        update = np.einsum('nk,nkj->nj', weight, windows) / weight.sum(axis=1)[:, None]
+        done = np.linalg.norm(update-centre, axis=1) <= 1e-9*scale
+        centre = update
+        if done.all():
+            break
+    return centre
+
+
+def hampel_steps(s, fps, *, rotation_invariant=False):
     """The frame steps ``s`` (n or (n, channels); rates) with each step deviating from the median of the
     steps within +/- GLITCH_WINDOW_S by more than GLITCH_SIGMAS times their spread replaced by that median (a
     Hampel filter): a glitch of the OMC fit (a marker lost or swapped: the fit jumps within a frame or two) is
     an outlier there, real motion changes over several frames. The spread: 1.4826 x the median absolute
     deviation from the median within the window, at least its median over the take (standing still, the
     spread would vanish)."""
+    # Foot adapters can opt into a geometric-median centre. The default retains
+    # the established coordinate-median processing of the other references.
     h = max(2, int(round(P.GLITCH_WINDOW_S * fps)))
+    if not len(s):
+        return s.copy()
     v = s.reshape(len(s), -1)
-    med = median_filter(v, size=(2 * h + 1, 1), mode='nearest')
+    med = (geometric_median_windows(v, h) if rotation_invariant and v.shape[1] > 1
+           else median_filter(v, size=(2 * h + 1, 1), mode='nearest'))
     dev = np.linalg.norm(v - med, axis=1)
     spread = 1.4826 * median_filter(dev, size=2 * h + 1, mode='nearest')
     glitch = dev > P.GLITCH_SIGMAS * np.maximum(spread, np.median(spread))
     return np.where(glitch[:, None], med, v).reshape(s.shape)
 
 
-def deglitched(x, fps):
+def deglitched(x, fps, *, rotation_invariant=False):
     """A position path ``x`` (n or (n, 3)) with its frame steps passed through hampel_steps() and integrated
     again from x[0]: a jump of the fit leaves no step (the path after it is shifted, which no derivative
     sees)."""
-    d = hampel_steps(np.diff(x.astype(np.float64), axis=0) * fps, fps) / fps
+    d = hampel_steps(np.diff(x.astype(np.float64), axis=0) * fps, fps,
+                     rotation_invariant=rotation_invariant) / fps
     return np.concatenate([x[:1], x[0] + np.cumsum(d, axis=0)])
 
 
-def body_angular_velocity(rot, fps, robust=True):
+def body_angular_velocity(rot, fps, robust=True, *, rotation_invariant=False):
     """The body-frame angular velocity (n, 3; rad/s) of the orientations ``rot`` (scipy Rotation, n, body to
     world): the rotation's frame steps log(R[k]^T R[k+1]) / dt, passed through hampel_steps() unless not
     ``robust``, averaged onto the frames (the central difference; the end frames take their one step). A gyro
     measures it turned by its constant mounting, which leaves the magnitude as it is."""
     s = (rot[:-1].inv() * rot[1:]).as_rotvec() * fps
-    s = hampel_steps(s, fps) if robust else s
+    s = hampel_steps(s, fps, rotation_invariant=rotation_invariant) if robust else s
     return np.vstack([s[:1], (s[:-1] + s[1:]) / 2, s[-1:]])
 
 
-def omc_angular_speed(rot, fps, robust=True):
+def omc_angular_speed(rot, fps, robust=True, *, rotation_invariant=False):
     """The OMC foot's |angular velocity| (rad/s): body_angular_velocity() (glitches of the fit filtered out
     unless not ``robust``), its components low-passed like one differentiation of the OMC acc (one OMC_LP_HZ
     filtfilt)."""
-    return np.linalg.norm(lowpass(body_angular_velocity(rot, fps, robust), fps, P.OMC_LP_HZ, P.OMC_LP_ORDER), axis=1)
+    return np.linalg.norm(lowpass(body_angular_velocity(rot, fps, robust, rotation_invariant=rotation_invariant),
+                                  fps, P.OMC_LP_HZ, P.OMC_LP_ORDER), axis=1)
 
 
-def omc_derivative(pos, fps, robust=True):
+def omc_derivative(pos, fps, robust=True, *, rotation_invariant=False):
     """The acc of a position series (n, 3) the way PRISM derived the OMC acc: per differentiation an OMC_LP_HZ
     zero-phase low-pass, then a central difference (one-sided at the ends); the path deglitched() first unless
     not ``robust`` (PRISM's released acc: as without)."""
-    x = deglitched(pos, fps) if robust else pos.astype(np.float64)
+    x = deglitched(pos, fps, rotation_invariant=rotation_invariant) if robust else pos.astype(np.float64)
     for _ in range(P.OMC_CENTRAL_DIFFS):
         x = np.gradient(lowpass(x, fps, P.OMC_LP_HZ, P.OMC_LP_ORDER), axis=0) * fps
     return x

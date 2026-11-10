@@ -3,7 +3,7 @@ recordings for display as their minimum and maximum per bin."""
 
 import numpy as np
 
-from audit_core import inertial, sigproc
+from audit_core import geometry, inertial, sigproc
 
 from . import settings as S
 from .settings import FEET, SIDE
@@ -32,10 +32,6 @@ def magnitudes(acc_g, gyr_dps, fps, *, insole=False):
     return {k: np.where(bad, np.nan, v) for k, v in out.items()}
 
 
-def unit(v):
-    return v / np.linalg.norm(v, axis=-1, keepdims=True)
-
-
 def plates_on_frames(rec):
     """A recording's plate forces (data.read_c3d()) on its OMC frames: a zero-phase low-pass at 0.4 x the frame rate,
     then the analog sample at each frame (the analog rate a whole multiple of the frame rate): (frames, plates), N;
@@ -58,27 +54,91 @@ def rod_impact(rec):
     return dict(acc=np.where(valid, acc[:, 0], np.nan), plates=plates_on_frames(rec))
 
 
+def foot_frame(hee, ajc, toe, *, min_sine=0.05, dorsal=None):
+    """TOE frame: x = unit(TOE-AJC), y normal to HEE/AJC/TOE, z dorsal.
+
+    y = unit(x cross (HEE-AJC)); z = x cross y points away from the sole,
+    up in natural stance, for both feet. Columns are right-handed world axes.
+    A supplied dorsal guide chooses only the normal's sign, not its plane.
+    """
+    y, valid = geometry.triangle_normal(ajc, toe, hee, min_sine)
+    x = toe-ajc
+    nx = np.linalg.norm(x, axis=1)
+    valid &= nx > 1e-8
+    rotation = np.full((len(toe), 3, 3), np.nan)
+    x = x[valid]/nx[valid, None]
+    rotation[valid] = np.stack((x, y[valid], np.cross(x, y[valid])), axis=2)
+    if dorsal is not None:
+        direction = np.einsum('ni,ni->n', rotation[:, :, 2], dorsal)
+        size = np.linalg.norm(dorsal, axis=1)
+        valid &= np.isfinite(dorsal).all(axis=1) & (size > 1e-12) & (np.abs(direction) >= min_sine*size)
+        rotation[valid, :, 1:] *= np.sign(direction[valid, None, None])
+        rotation[~valid] = np.nan
+    return rotation, valid
+
+
+def continuous_dorsal(rotation, observed, dorsal, max_gap, min_cos):
+    """Resolve normal polarity by continuity and a robust guide vote per block.
+
+    The two signs describe the same plane. Unwrap them using consecutive poses,
+    then choose the block's absolute sign from the median normalized dorsal dot
+    product. Missing/ambiguous FMH guides abstain; they add no pose requirement.
+    Gaps longer than max_gap frames start independent blocks.
+    """
+    rotation = rotation.copy()
+    ids = np.flatnonzero(observed)
+    for block in np.split(ids, np.flatnonzero(np.diff(ids) > max_gap) + 1):
+        if not len(block):
+            continue
+        axes = rotation[block]
+        alignment = (axes[1:, :, 1:] * axes[:-1, :, 1:]).sum(axis=(1, 2))
+        signs = np.r_[1., np.cumprod(np.where(alignment < 0, -1., 1.))]
+        axes[:, :, 1:] *= signs[:, None, None]
+        if dorsal is not None:
+            guide = dorsal[block]
+            size = np.linalg.norm(guide, axis=1)
+            dot = np.einsum('ni,ni->n', axes[:, :, 2], guide)
+            reliable = np.isfinite(guide).all(axis=1) & (size > 1e-12) & (np.abs(dot) >= min_cos*size)
+            if reliable.any() and np.median(dot[reliable]/size[reliable]) < 0:
+                axes[:, :, 1:] *= -1
+        rotation[block] = axes
+    return rotation
+
+
 def trial_feet(rec):
-    """A trial's feet (data.read_c3d() ``rec``), per foot on its OMC frames: the anatomical foot's |a + g z| (m/s^2) of
-    a point methods.foot_point_m along HEE -> TOE from TOE (near the insole IMU under the forefoot) and its |angular
-    velocity| (rad/s; the foot frame: x HEE -> TOE, z normal to HEE, TOE, FMH, up), NaN where a marker is missing
-    (fit.marker_set()); and its plate force (N): the vertical force of the plates it alone stands on (its markers'
-    centre in a plate's box while that plate reads more than plates.contact_n), NaN where it is on none (or the
-    plate is shared); None without plates."""
-    from scipy.spatial.transform import Rotation
+    """Trial OMC |a + g z| at TOE + R @ omc.foot_offset_m and frame |omega|.
+
+    Missing/degenerate HEE/AJC/TOE poses and their dropout margins are excluded.
+    Plate assignment retains the HEE/TOE/FMH centre and contact rule, independently
+    of the acceleration frame; plate=None without plates.
+    A temporally continuous normal and a robust FMH vote set dorsal polarity;
+    triangle conditioning and pose steps protect
+    the derivatives, whose foot-only vector deglitching is rotation equivariant.
+    """
     from .fit import marker_set
     mk, out, centres = rec['markers'], {}, {}
     for foot in FEET:
+        missing = np.full((rec['frames'], 3), np.nan)
+        hee, ajc, toe = [mk.get(f'{SIDE[foot]}{m}', missing) for m in ('HEE', 'AJC', 'TOE')]
+        fmh = mk.get(f'{SIDE[foot]}FMH')
+        dorsal = None if fmh is None else np.cross(toe-hee, fmh-hee)*(1 if foot == 'R_Foot' else -1)
+        if fmh is not None:
+            dorsal[~np.isfinite(fmh).all(axis=1) | (fmh == 0).all(axis=1)] = np.nan
+        rotation, observed = foot_frame(hee, ajc, toe, min_sine=S.FOOT_MIN_TRIANGLE_SINE)
+        rotation = continuous_dorsal(rotation, observed, dorsal,
+            max_gap=max(1, round(S.OMC_DROPOUT_MARGIN_S*S.OMC_FPS)), min_cos=S.FOOT_MIN_TRIANGLE_SINE)
+        observed = geometry.stable_rotation_support(rotation, observed, S.OMC_FPS, S.FOOT_MAX_ANGULAR_SPEED)
+        point, rot, observed = geometry.marker_pose(toe, rotation, observed, S.FOOT_OFFSET_M, S.OMC_FPS)
+        valid = geometry.trusted(~observed, S.OMC_FPS, S.OMC_DROPOUT_MARGIN_S)
+        if rot is None:
+            valid[:] = False
+            acc = angvel = np.full(rec['frames'], np.nan)
+        else:
+            acc = np.linalg.norm(sigproc.omc_derivative(point, S.OMC_FPS, rotation_invariant=True) + [0, 0, S.G], axis=1)
+            angvel = sigproc.omc_angular_speed(rot, S.OMC_FPS, rotation_invariant=True)
+        out[foot] = dict(acc=np.where(valid, acc, np.nan), angvel=np.where(valid, angvel, np.nan), valid=valid, plate=None)
         names = [f'{SIDE[foot]}{m}' for m in ('HEE', 'TOE', 'FMH')]
-        pts, valid = marker_set(mk, names)
-        hee, toe, fmh = pts[:, 0], pts[:, 1], pts[:, 2]
-        x = unit(toe - hee)
-        z = unit(np.cross(x, fmh - hee)) * (1 if foot == 'R_Foot' else -1)    # FMH is medial
-        rot = Rotation.from_matrix(np.stack([x, np.cross(z, x), z], axis=2))
-        acc = np.linalg.norm(sigproc.omc_derivative(toe + S.FOOT_POINT_M * x, S.OMC_FPS) + [0, 0, S.G], axis=1)
-        angvel = sigproc.omc_angular_speed(rot, S.OMC_FPS)
-        out[foot] = dict(acc=np.where(valid, acc, np.nan), angvel=np.where(valid, angvel, np.nan), plate=None)
-        centres[foot] = pts.mean(axis=1)[:, :2]
+        centres[foot] = marker_set(mk, names)[0].mean(axis=1)[:, :2] if all(n in mk for n in names) else missing[:, :2]
     plates = rec['plates']
     if plates is None:
         return out

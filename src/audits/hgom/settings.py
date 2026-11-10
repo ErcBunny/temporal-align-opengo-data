@@ -52,7 +52,6 @@ SETTINGS = {
         **configspec.INSOLE_ACC,
         'match_omc': ('MATCH_OMC', bool),
         'foot_channels': ('FOOT_CHANNELS', configspec.subset_of(*sigproc.FOOT_CHANNEL_NAMES)),
-        'foot_point_m': ('FOOT_POINT_M', float),
     },
     'plates': {
         'contact_n': ('PLATE_CONTACT_N', float),
@@ -63,9 +62,11 @@ SETTINGS = {
         'margin_exclude_s': ('CLOCK_MARGIN_EXCLUDE_S', float),
     },
     'omc': {
+        **configspec.FOOT_GEOMETRY,
         'glitch_sigmas': ('GLITCH_SIGMAS', float),
         'glitch_window_s': ('GLITCH_WINDOW_S', float),
         'dropout_margin_s': ('OMC_DROPOUT_MARGIN_S', float),
+        'foot_offset_m': ('FOOT_OFFSET_M', configspec.list_of(float)),
     },
     'qtm': {
         'search_s': ('QTM_SEARCH_S', float),
@@ -119,7 +120,9 @@ PHYSILOG_GYR_LSB_PER_DPS: float
 CLOCK_INSOLE_SEARCH_S: float
 CLOCK_PHYSILOG_SEARCH_S: float
 CLOCK_MARGIN_EXCLUDE_S: float
-FOOT_POINT_M: float
+FOOT_OFFSET_M: list
+FOOT_MIN_TRIANGLE_SINE: float
+FOOT_MAX_ANGULAR_SPEED: float
 PLATE_CONTACT_N: float
 OMC_DROPOUT_MARGIN_S: float
 QTM_SEARCH_S: float
@@ -148,6 +151,8 @@ def load_config(path):
     """The run settings ({section: {key: value}} of RUN_SETTINGS) and the module settings ({constant: value}
     of SETTINGS) from the YAML config at ``path`` (configspec.load())."""
     run, settings = configspec.load(path, SETTINGS, RUN_SETTINGS)
+    configspec.validate_foot_offset(settings['FOOT_OFFSET_M'])
+    configspec.validate_foot_geometry(settings)
     if settings['BIN_S'] <= 0:
         raise SystemExit('config: display.bin_s must be positive')
     settings.update(XSENS_SITES=[], NEWTON_REFS=[NEWTON_REF])         # no pairs besides the feet

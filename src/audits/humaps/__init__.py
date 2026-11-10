@@ -36,8 +36,9 @@ and is placed at its own frame time t = frame / fps; the smooth OMC reference is
 by a cubic spline.
 
 - Feet, per foot: insole |acceleration| * g  vs  OMC |a + g z| of a point fixed to the foot near the
-  insole IMU: methods.foot_sole_offset_m along the sole from the ball (ToeBase), at the ball's height
-  (foot_point()); and in rad/s insole |angular|  vs  the |angular velocity| of the skeleton's foot
+  insole IMU: P = ToeBase + R @ omc.foot_offset_m, default (-0.035, 0, -0.035) m. The shared
+  right-handed frame has x along Foot -> ToeBase, y = unit((Leg - Foot) cross x), z = x cross y.
+  Standing pitch is diagnostic only. In rad/s insole |angular|  vs  the |angular velocity| of the skeleton's foot
   orientation (the rotation's central difference, low-passed like one differentiation of the OMC acc).
   methods.foot_channels picks the channels a foot is fitted on (sigproc.foot_channels()); every foot also
   reports each channel's own NCC. Every OMC reference (acc, |angular velocity|) is computed from frame steps

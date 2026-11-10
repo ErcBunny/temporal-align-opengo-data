@@ -38,18 +38,19 @@ omc:                 # the OMC foot references (128 Hz): per differentiation a z
   glitch_window_s: 0.04
   dropout_margin_s: 0.3      # frames with a foot marker missing (interpolated) and this much either side are not
                              # compared
-  sole_point: 0.6            # the insole IMU's point, on the sole: this fraction of the shoe length (EU size x 2/3 cm)
-                             # from the heel marker (CAL), along CAL -> the metatarsal heads' midpoint, at the floor's
-                             # height where the foot stands flat. The point approximates the insole IMU;
-                             # the force check does not determine the IMU clock (see the audit note).
-  flat_min_force_n: 200      # the foot stands flat where its belt reads more than this ...
-  flat_max_angvel: 0.5       # ... and its OMC |angular velocity| is below this (rad/s)
+  foot_offset_m: [-0.035, 0, -0.035]  # P = M + R @ offset, metres; each coordinate within [-0.25, 0.25]
+                             # LM/1MT/5MT plane first; MM/1MT/5MT if LM is missing or unreliable.
+                             # M = midpoint(1MT_proj, 5MT_proj); x = unit(M-CAL_proj), z dorsal, y = z cross x.
+  foot_min_triangle_sine: 0.15  # minimum interior-angle sine and absolute dorsal-guide cosine
+  foot_max_angular_speed_rad_s: 60  # reject implausible adjacent pose steps; guard LM/MM switches too
 
 methods:
   insole_acc_signal: vqf_world  # vqf_world (offlineVQF), mahony_world, body: rotate if selected, filter XYZ, then norm
   match_omc: true            # the insole acc and gyro smoothed like the OMC acc (false: as recorded)
   foot_channels: [acc, angvel]   # what a foot is fitted on: |acc| and |angular velocity|, each standardized, one
                                  # multichannel NCC
+  min_acc_motion_m_s2: 0.1   # independent insole excitation over min_shift_ms, before reference-based scaling
+  min_gyro_motion_rad_s: 0.1 # either configured channel can establish physical insole motion; still needs min_active_s
   clip_margin_s: 0.3         # a clipped insole acc sample (+/-16 g) and this much either side are not compared
   coarse_search_s: 5         # a trial without the authors' DeltaT (MVC): each foot (the Xsens suit) starts at its
                              # subject's median DeltaT.Force (DeltaT.Motion), then the NCC maximum of the whole

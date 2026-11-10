@@ -43,6 +43,13 @@ Clocks (fit.py)
   checks the line (not in the fit), a cropped one gets its crop start.
 
 Both sides of every comparison are low-passed alike (the smoothing section; signals.smoothing_text()).
+The trials' displayed OMC foot frame is HEE/AJC/TOE: origin TOE, x = unit(TOE-AJC),
+y = unit(x cross (HEE-AJC)), z = x cross y dorsal (up in natural stance).
+Its acceleration point is TOE + R @ omc.foot_offset_m (metres); |angular velocity|
+uses the same frame. Normal polarity is continuous in time; a median normalized FMH vote per observed block
+resolves its absolute sign only (missing/ambiguous guides abstain). Conditioned triangles and bounded
+frame steps protect the derivatives. Foot deglitching uses rotation-equivariant geometric
+medians. Plate assignment retains HEE/TOE/FMH. Insole clocks use Physilog.
 
 Session pages
 -------------

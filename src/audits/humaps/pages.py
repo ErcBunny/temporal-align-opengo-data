@@ -53,8 +53,9 @@ def build_panels(data, *, sig=None, res=None, summary=None):
 
     # Feet: per foot |acc| and |angular velocity|, then | difference | of |acc| of both
     title = ('Feet: insole IMU vs OMC foot',
-             f'per foot |acc| and |ω|, then | difference | of |acc|; OMC acc {S.FOOT_SOLE_M * 100:g} cm along the '
-             f'sole from the ball; fitted on {figures.fitted_on()}')
+             f'per foot |acc| and |ω|, then | difference | of |acc|; OMC point = ToeBase + R · '
+             f'({", ".join(f"{v * 1000:g}" for v in S.FOOT_OFFSET_M)}) mm; '
+             f'fitted on {figures.fitted_on()}')
     for i, foot in enumerate(FEET):
         p = foot_panel(foot, acc[foot], (sig[f'{foot}_ref_released'], sig[f'{foot}_ref']), '|acc|', 'OMC |acc + g|',
                        'm/s<sup>2</sup>', title if i == 0 else None)
@@ -211,7 +212,7 @@ def foot_pose_note(foot, pitch, med, summary):
             f"{pitch:.0f}° down; in this subject's other takes {med:.0f}° (they agree to about 1°). For "
             f'this whole take the skeleton fits this foot {abs(pitch - med):.0f}° more {tilt}, most likely a '
             'displaced or mislabelled foot marker (the raw markers are not released). The acc reference point '
-            f'({S.FOOT_SOLE_M * 100:g} cm along the sole from the ball, fixed to the skeleton’s foot) inherits '
+            '(ToeBase + R · omc.foot_offset_m, fixed to the three-point foot frame) inherits '
             f'that tilt, so its |acc| fits worse (NCC {acc:.3f} at the corrected times); the ball joint, which does '
             f'not depend on the foot’s orientation, fits with NCC {s["ball_ncc"]:.3f} on its filter-edge-protected diagnostic window; this value is outside the paired reporting contract. A '
             f'constant tilt leaves |ω| unchanged (NCC {angvel:.3f}; the other foot’s '
@@ -220,7 +221,7 @@ def foot_pose_note(foot, pitch, med, summary):
 
 
 def flag_foot_poses(results):
-    """Adds the flag 'foot pose off' to a foot whose standing pitch (foot_point()) is more than
+    """Adds the flag 'foot pose off' to a foot whose standing pitch (standing_pitch()) is more than
     QUALITY_MAX_PITCH_DEV_DEG off the median of its subject's takes (a property of the subject's skeleton
     model: it varies by ~1 deg between takes), i.e. the skeleton's foot is solved in another pose for much
     of the take; its reference point and NCC are then off. Needs 3 or more of the subject's takes among

@@ -2,30 +2,9 @@
 
 import numpy as np
 from scipy.ndimage import maximum_filter1d
-from scipy.spatial.transform import Rotation, Slerp
-
-from audit_core import inertial, sigproc, reporting, newton
+from audit_core import geometry, inertial, sigproc, reporting, newton
+from audit_core.geometry import foot_frame
 from . import settings as S
-
-
-def foot_frame(knee, ankle, toe):
-    """Origin ToeBase; columns of R are x forward, y lateral, z toward the knee.
-
-    x = unit(ToeBase - Foot), y = unit((Leg - Foot) cross x),
-    z = x cross y. This right-handed construction works identically on both feet.
-    Missing, zero-length or collinear points produce an invalid frame, never an
-    arbitrary fallback orientation.
-    """
-    x = toe - ankle
-    y = np.cross(knee - ankle, x)
-    valid = np.isfinite(np.stack((knee, ankle, toe))).all(axis=(0, 2))
-    valid &= ~np.stack([(p == 0).all(axis=1) for p in (knee, ankle, toe)]).any(axis=0)
-    nx, ny = np.linalg.norm(x, axis=1), np.linalg.norm(y, axis=1)
-    valid &= (nx > 1e-8) & (ny > 1e-8)
-    rotation = np.full((len(x), 3, 3), np.nan)
-    x, y = x[valid] / nx[valid, None], y[valid] / ny[valid, None]
-    rotation[valid] = np.stack((x, y, np.cross(x, y)), axis=2)
-    return rotation, valid
 
 
 def pose_support(valid, fps):
@@ -40,15 +19,11 @@ def pose_support(valid, fps):
 
 def foot_reference(joints, side, fps):
     toe = joints[side + 'ToeBase']
-    rotation, valid = foot_frame(joints[side + 'Leg'], joints[side + 'Foot'], toe)
+    position, r, valid = geometry.foot_pose(joints[side + 'Leg'], joints[side + 'Foot'], toe, S.FOOT_OFFSET_M, fps)
     n = len(toe)
     missing = {c: np.full(n, np.nan) for c in sigproc.FOOT_CHANNEL_NAMES}
     if valid.sum() < 2 or n <= 3 * (S.OMC_LP_ORDER + 1):
         return missing, {c: x.copy() for c, x in missing.items()}, np.zeros(n, bool)
-    t = np.arange(n) / fps
-    # Processing fills only. Original support and the configured margin are restored below.
-    r = Slerp(t[valid], Rotation.from_matrix(rotation[valid]))(np.clip(t, t[valid][0], t[valid][-1]))
-    position = sigproc.bridge_gaps(np.where(valid[:, None], toe, np.nan)) + r.apply(S.FOOT_OFFSET_M)
     supported = pose_support(valid, fps)
     versions = []
     for robust in (False, True):

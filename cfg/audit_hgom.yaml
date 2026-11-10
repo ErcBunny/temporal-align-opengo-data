@@ -52,9 +52,6 @@ methods:
   match_omc: true            # the smoothing above (false: as recorded)
   foot_channels: [acc, angvel]  # what an insole is fitted on against its foot Physilog, any of acc (|acc|) and
                                 # angvel (|angular velocity|); several: each standardized, one multichannel NCC
-  foot_point_m: -0.04        # the trials' OMC foot acc point: this far along the heel (HEE) -> toe (TOE, 2nd metatarsal
-                             # head) line from the toe marker (- = toward the heel), fixed to the foot; near the insole
-                             # IMU under the forefoot
 
 plates:                      # the force plates of the trials, assigned to the feet (display)
   contact_n: 20              # a plate is loaded above this; its force goes to the foot whose markers' centre alone lies
@@ -68,6 +65,10 @@ omc:                         # the OMC references of the QTM anchors (the smooth
   glitch_sigmas: 4
   glitch_window_s: 0.04
   dropout_margin_s: 0.3      # frames with a marker missing (interpolated) and this much either side are not compared
+  foot_offset_m: [-0.035, 0, -0.035]  # P = TOE + R @ offset, metres; each coordinate within [-0.25, 0.25]
+                             # x = unit(TOE-AJC); y normal to HEE/AJC/TOE, z = x cross y dorsal (up in stance).
+  foot_min_triangle_sine: 0.05  # minimum interior-angle sine and absolute cosine for dorsal votes
+  foot_max_angular_speed_rad_s: 60  # reject implausible adjacent pose steps
 
 qtm:                         # the master clock on the QTM clock (the time base): a line through the anchors, the
                              # recordings whose start on the QTM clock is known (uncropped c3d): the rod impacts (the

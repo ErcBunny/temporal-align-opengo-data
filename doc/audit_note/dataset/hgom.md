@@ -31,6 +31,16 @@
 
 master 对 QTM 的直线由未裁剪录制提供锚点：杆敲击使用杆 marker 与 master 加速度，普通 trial 使用 cluster 与对应 Physilog。每条锚点保留 NCC 曲线，联合搜索会话直线。只有有限锚点的会话无法独立检验速率；缺少足够锚点时使用配置定义的先验，并明确标记。
 
+逐 trial 展示的足部 OMC frame 原点为 TOE，`x = normalize(TOE − AJC)`；
+y 是 HEE/AJC/TOE 平面法向，取 `y = normalize(x × (HEE − AJC))`，
+`z = x × y` 朝脚背外侧（自然站立时向上），组成右手坐标系；FMH 仅用于确定法向正负，不改变 HEE/AJC/TOE 平面。
+加速度参考点为 `P = TOE + R @ omc.foot_offset_m`，R 的列为 x/y/z；
+默认偏移 `[-0.035, 0, -0.035] m`，与 WHIP、STEP2MOTION、HUMAPS 的固定局部偏移公式一致。
+角速度来自此 frame 的旋转。三角形三个内角正弦的最小值须达到 `omc.foot_min_triangle_sine`（默认 0.05，适用于 HEE/AJC/TOE 的较瘦三角形，同时作为脚背方向投票的绝对余弦下限），相邻旋转不得超过 `omc.foot_max_angular_speed_rad_s`（默认 60 rad/s）；法向正负沿时间连续展开，FMH 的归一化脚背方向以区间中位数投票确定整体正负，缺失或方向模糊的 FMH 不投票；超过 dropout margin 的姿态缺口开始新投票区间。FMH 不逐帧改变法向正负。不可靠姿态、缺点、全零及其 `omc.dropout_margin_s` 邻域排除，插值只用于处理。足部去异常采用旋转等变的向量几何中位数；杆与 cluster 的去异常路径保持原定义。
+力台归属仍用 HEE/TOE/FMH 中心。鞋垫时钟拟合使用同脚 Physilog，cluster 锚点也保留原定义。
+执行配置迁移时移除 `methods.foot_point_m`，改用 `omc.foot_offset_m`（三个有限米坐标，各在 `[-0.25, 0.25]`）；
+alignment 的 `model.omc_point` 描述该 frame 与参考点，已保存的时间映射可继续独立重建。
+
 裁剪起始帧按 cluster 与 Physilog 的内容搜索；清楚且各 cluster 一致时记为 found，否则保留 most likely 和歧义说明。周期步行或跑步可能相差一个周期，短录制尤其不确定。没有 cluster 的纵跳以测力台竖直力对鞋垫总力放置；未裁剪纵跳只检验会话直线，不参与其拟合。牛顿校核使用骶部 Physilog 与双脚总力，只作验证。
 
 ### 定性发现与局限

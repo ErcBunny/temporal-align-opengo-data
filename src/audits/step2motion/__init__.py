@@ -5,7 +5,9 @@ Reading order: settings, data, signals, fit, results, pages, report. The run mod
 adapters on audit_core's existing algorithms and page components.
 Each foot jointly fits acceleration and angular-speed magnitudes; pressure, total
 force and CoP follow that foot's map. The acceleration reference is the configured
-Foot–ToeBase fraction (default midpoint); rotations come directly from BVH forward
+ToeBase + R @ omc.foot_offset_m (default (-0.035, 0, -0.035) m), using the shared
+Leg/Foot/ToeBase frame: x forward, y = unit((Leg - Foot) cross x), z = x cross y.
+Reference angular speed still uses Foot world rotations directly from BVH forward
 kinematics. Native timestamps, missing observations, the precise JSON/header origin
 and BVH frame rate are retained. Before means that nominal placement, not the
 authors' duration-matched and resampled training tensors. Dancing is outside scope.

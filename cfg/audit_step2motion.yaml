@@ -28,7 +28,8 @@ omc:
   central_differences: 2
   glitch_sigmas: 4
   glitch_window_s: 0.08
-  foot_fraction: 0.5        # Foot + fraction * (ToeBase - Foot); not a measured IMU location
+  # ToeBase origin; x forward, y = unit((Leg - Foot) cross x), z = x cross y.
+  foot_offset_m: [-0.035, 0, -0.035]  # fixed local offset in metres; each component within [-0.25, 0.25]
 
 methods:
   insole_acc_signal: vqf_world  # existing offlineVQF / mahony_world / body selection

@@ -270,7 +270,7 @@ def refine_rate_grid(rr, oo, fg, score):
                                refinements=len(levels), plateau_points=points, status=status, failures=failures)
 
 
-def correct(ins, omc, breakpoints, shifts, fps, sl=None, rates=None, use=None, ref_use=None):
+def correct(ins, omc, breakpoints, shifts, fps, sl=None, rates=None, use=None, ref_use=None, *, sensor_motion=None):
     """Per-segment offset/rate NCC, with a single objective throughout each fine box.
 
     Coarse cells nominate a box using their own real pairs. ALL near-top coarse
@@ -290,6 +290,8 @@ def correct(ins, omc, breakpoints, shifts, fps, sl=None, rates=None, use=None, r
     Coarse cells and fine common samples require CP_MIN_COMMON_S seconds of samples.
     Reference derivatives and activity are computed within valid runs only.
     Activity is checked first on sensor samples and again on the common samples.
+    Optional sensor_motion is a separate physical-unit insole motion gate;
+    it restricts rate eligibility without removing observations from scoring.
     Unidentifiable segments keep their search shift and have no fitted rate or
     uncertainty. ``fit_status`` explains why; search.support records box sizes
     and sample counts. Returns the existing correction fields and search grids
@@ -298,7 +300,7 @@ def correct(ins, omc, breakpoints, shifts, fps, sl=None, rates=None, use=None, r
     n = len(omc)
     cuts = [0] + [int(round(ts * fps)) for ts, *_ in breakpoints] + [n]
     segs = list(zip(cuts, cuts[1:]))
-    fit_segment, grid = _segment_fitter(ins, omc, fps, sl, rates, use, ref_use)
+    fit_segment, grid = _segment_fitter(ins, omc, fps, sl, rates, use, ref_use, sensor_motion=sensor_motion)
     fitted = [fit_segment(a, b, shift) for (a, b), shift in zip(segs, shifts)]
     search = dict(coarse_steps=(grid.coarse_step, P.CORR_OFFSETS_MS.coarse_step),
                   coarse=[s.coarse for s in fitted], fine=[s.fine for s in fitted],
@@ -332,7 +334,7 @@ class _SegmentFit:
     rate_levels: list
 
 
-def _segment_fitter(ins, omc, fps, sl, rates, use, ref_use):
+def _segment_fitter(ins, omc, fps, sl, rates, use, ref_use, *, sensor_motion=None):
     """Prepare immutable pair inputs, then fit one segment at a time.
 
     Each segment owns its support history and diagnostics. Local grid refinement
@@ -353,6 +355,11 @@ def _segment_fitter(ins, omc, fps, sl, rates, use, ref_use):
     rates, offsets_ms = grid.values, P.CORR_OFFSETS_MS.values
     w, activity = reference_motion(omc, fps, valid)
     moving = activity > P.MIN_EXCITATION
+    if sensor_motion is not None:
+        sensor_motion = np.asarray(sensor_motion, bool)
+        if sensor_motion.shape != (n,):
+            raise ValueError('sensor_motion must have one value per sensor frame')
+        moving &= sensor_motion
     # Supplied ref_use defines knots; fitting-internal query guards only restrict queries.
     ref = accel.reference(sigproc.CubicReference.from_samples(omc, fps, ref_use))
     step_r, step_o = grid.fine_step, P.CORR_OFFSETS_MS.fine_step

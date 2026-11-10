@@ -18,7 +18,7 @@ def audit(data):
     No sensor series is resampled for the metrics: each sensor sample keeps its value and gets its
     corrected time (tau), and the smooth OMC reference is interpolated there (ref_at). A sample counts
     as released (``use0``) where the OMC is trusted at its own time (omc_valid(): within the recording,
-    away from the frames where the skeleton lost a joint of the pair's reference; the insole sometimes
+    away from lost reference joints or unusable three-point foot poses; the insole sometimes
     runs past the skeleton) and as corrected (``use``) where it is at its corrected time; the reference
     is end-held and interpolated elsewhere only for the filters' sake. The Newton check compares the
     force sums as released and corrected over the same OMC frames: scored, trusted for the reference,

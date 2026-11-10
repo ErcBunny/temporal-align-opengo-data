@@ -67,6 +67,24 @@ def list_of(typ):
     return ('list_of', typ)
 
 
+def validate_foot_offset(offset):
+    """A foot-frame-fixed offset in metres, with a foot-scale guard against unit errors."""
+    if len(offset) != 3 or not np.isfinite(offset).all():
+        raise ValueError('omc.foot_offset_m must contain three finite metre coordinates')
+    if np.any(np.abs(offset) > 0.25):
+        raise ValueError('omc.foot_offset_m coordinates must be within [-0.25, 0.25] metres')
+
+
+def validate_foot_geometry(settings):
+    """Relative triangle conditioning and a physical angular-speed limit."""
+    sine = settings['FOOT_MIN_TRIANGLE_SINE']
+    speed = settings['FOOT_MAX_ANGULAR_SPEED']
+    if not np.isfinite(sine) or not 0 < sine < 1:
+        raise ValueError('omc.foot_min_triangle_sine must be finite and within (0, 1)')
+    if not np.isfinite(speed) or speed <= 0:
+        raise ValueError('omc.foot_max_angular_speed_rad_s must be finite and positive')
+
+
 def mapping(**keys):
     """Config type: a mapping of exactly the ``keys`` (key -> type)."""
     return ('mapping', keys)
@@ -161,6 +179,10 @@ CONSTANTS = {
 }
 INSOLE_ACC = {
     'insole_acc_signal': ('INSOLE_ACC_SIGNAL', one_of('vqf_world', 'mahony_world', 'body')),
+}
+FOOT_GEOMETRY = {
+    'foot_min_triangle_sine': ('FOOT_MIN_TRIANGLE_SINE', float),
+    'foot_max_angular_speed_rad_s': ('FOOT_MAX_ANGULAR_SPEED', float),
 }
 SIGNALS = {
     'imu_lowpass_hz': ('IMU_LOWPASS_HZ', float),

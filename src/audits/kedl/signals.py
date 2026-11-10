@@ -31,34 +31,73 @@ def marker_set(markers, names):
     return geometry.marker_set(markers, names, OMC_FPS, S.OMC_DROPOUT_MARGIN_S)
 
 
-def omc_foot(markers, side, shoe_m, floor, belt):
-    """A foot's OMC reference on the QTM frames from its shoe markers (heel CAL, metatarsal heads 1MT and 5MT), the
-    shared OMC derivatives (sigproc.omc_derivative(), omc_angular_speed()): the foot's |angular velocity| (rad/s; its
-    frame: x CAL -> the metatarsal heads' midpoint, l lateral (toward 5MT), d down, normal to both) and |a + g| (m/s^2;
-    y up) of a point on the sole fixed to the foot: omc.sole_point of the shoe length ``shoe_m`` along x from CAL, and
-    along d down to the floor (height ``floor``, m) in the frames the foot stands flat (its belt's force ``belt`` above
-    omc.flat_min_force_n and its |angular velocity| below omc.flat_max_angvel; the loaded frames if fewer than a second
-    are). Also the trusted frames, the point's offsets (m: along x, down along d) and the frames it is set on. None
-    without the markers."""
-    names = [f'{side}{m}' for m in ('CAL', '1MT', '5MT')]
-    if not all(n in markers for n in names):
+def foot_frame(points, side, *, min_sine=0.15, max_speed=None, return_source=False):
+    """LM/CAL/MM/1MT/5MT -> M frame; use LM, then MM, else degenerate.
+
+    Each candidate plane contains its ankle marker, 1MT and 5MT. CAL is
+    projected onto it; origin M is the metatarsal midpoint, x points CAL_proj
+    to M, z is dorsal, y = z cross x. source: 0 unavailable, 1 LM, 2 MM.
+    """
+    lm, cal, mm, m1, m5 = np.moveaxis(points, 1, 0)
+    m = (m1+m5)/2
+    dorsal = np.cross(m1-cal, m5-cal)*(1 if side == 'L' else -1)
+    dorsal_size = np.linalg.norm(dorsal, axis=1)
+    cal_ok = np.isfinite(cal).all(axis=1) & ~(cal == 0).all(axis=1)
+    candidates = []
+    for ankle in (lm, mm):
+        z, good = geometry.triangle_normal(ankle, m1, m5, min_sine)
+        direction = np.einsum('ni,ni->n', z, dorsal)
+        good &= cal_ok & (dorsal_size > 1e-12) & (np.abs(direction) >= min_sine*dorsal_size)
+        z *= np.sign(direction[:, None])
+        cal_proj = cal-np.einsum('ni,ni->n', cal-ankle, z)[:, None]*z
+        x = m-cal_proj
+        length = np.linalg.norm(x, axis=1)
+        good &= length > 1e-8
+        rotation = np.full((len(points), 3, 3), np.nan)
+        x = x[good]/length[good, None]
+        rotation[good] = np.stack((x, np.cross(z[good], x), z[good]), axis=2)
+        if max_speed is not None:
+            good = geometry.stable_rotation_support(rotation, good, OMC_FPS, max_speed)
+        candidates.append((rotation, good))
+    source = np.where(candidates[0][1], 1, np.where(candidates[1][1], 2, 0))
+    valid = source > 0
+    rotation = np.full((len(points), 3, 3), np.nan)
+    for i, (candidate, _) in enumerate(candidates, 1):
+        rotation[source == i] = candidate[source == i]
+    origin = np.where(valid[:, None], m, np.nan)
+    result = (origin, rotation, valid)
+    return (*result, source) if return_source else result
+
+
+def omc_foot(markers, side):
+    """LM-first, MM-fallback three-point foot references on the QTM grid.
+
+    Acceleration uses M + R @ omc.foot_offset_m; z is dorsal and QTM has y up.
+    Missing/degenerate poses, implausible steps and LM/MM switches receive the
+    existing dropout guard. Filling never adds observations. Vector deglitching
+    uses a rotation-equivariant geometric median for this foot reference only.
+    """
+    base = [f'{side}{m}' for m in ('CAL', '1MT', '5MT')]
+    if not all(n in markers for n in base) or not any(f'{side}{m}' in markers for m in ('LM', 'MM')):
         return None
-    pts, valid = marker_set(markers, names)
-    cal, m1, m5 = pts[:, 0], pts[:, 1], pts[:, 2]
-    x = unit((m1 + m5) / 2 - cal)
-    lat = m5 - m1
-    lat = unit(lat - (lat * x).sum(axis=1, keepdims=True) * x)
-    normal = np.cross(x, lat)
-    down = normal if np.median(normal[:, 1]) < 0 else -normal
-    angvel = sigproc.omc_angular_speed(Rotation.from_matrix(np.stack([x, lat, normal], axis=2)), OMC_FPS)
-    loaded = (belt > S.FLAT_MIN_FORCE_N) & valid
-    flat = loaded & (angvel < S.FLAT_MAX_ANGVEL)
-    on = flat if flat.sum() >= OMC_FPS else loaded
-    along = S.SOLE_POINT * shoe_m
-    below = float(np.median((floor - cal[on, 1] - along * x[on, 1]) / down[on, 1]))
-    acc = np.linalg.norm(sigproc.omc_derivative(cal + along * x + below * down, OMC_FPS) + [0, S.G, 0], axis=1)
-    return dict(acc=acc, angvel=angvel, valid=valid, along_m=along, below_m=below,
-                set_on='flat stance' if on is flat else 'loaded frames')
+    missing = np.full_like(markers[base[0]], np.nan)
+    points = np.stack([markers.get(f'{side}{m}', missing) for m in ('LM', 'CAL', 'MM', '1MT', '5MT')], axis=1)
+    origin, rotation, observed, source = foot_frame(points, side, min_sine=S.FOOT_MIN_TRIANGLE_SINE,
+        max_speed=S.FOOT_MAX_ANGULAR_SPEED, return_source=True)
+    observed = geometry.stable_rotation_support(rotation, observed, OMC_FPS, S.FOOT_MAX_ANGULAR_SPEED)
+    switches = (source[1:] != source[:-1]) & (source[1:] > 0) & (source[:-1] > 0)
+    observed[:-1] &= ~switches
+    observed[1:] &= ~switches
+    point, rot, _ = geometry.marker_pose(origin, rotation, observed, S.FOOT_OFFSET_M, OMC_FPS)
+    valid = trusted(~observed)
+    if rot is None:
+        valid[:] = False
+        acc = angvel = np.full(len(point), np.nan)
+    else:
+        acc = np.linalg.norm(sigproc.omc_derivative(point, OMC_FPS, rotation_invariant=True) + [0, S.G, 0], axis=1)
+        angvel = sigproc.omc_angular_speed(rot, OMC_FPS, rotation_invariant=True)
+    return dict(acc=np.where(valid, acc, np.nan), angvel=np.where(valid, angvel, np.nan), valid=valid,
+                origin='M', offset_m=list(S.FOOT_OFFSET_M), plane_source=source)
 
 
 def belt_force(belt, n_frames):
@@ -241,7 +280,7 @@ def extract(files, prior=None):
             data=s['data'], held=s['held'],
             observed=reporting.imu_observations(s['acc'], s['gyr'], s['held']), ch=imu_channels(s['acc'] * S.G, np.deg2rad(s['gyr']), s['data']),
             force=np.where(s['held'], s['force'], np.nan), belt=belt, belt_valid=belt_ok,
-            omc=omc_foot(qtm['markers'], side, shoe_m, qtm['floor'], belt))
+            omc=omc_foot(qtm['markers'], side))
     return sig
 
 def on_qtm(t_q, times, y, segs):

@@ -307,8 +307,8 @@ def build_panels(sync, qtm, axis, master_curve, fits, forces, newton, master):
              f'{S.BIN_S * 1000:g} ms; fitted on {figures.fitted_on()}',
              'red: the foot Physilog on the master clock (its sync records); blue: the insole at its .go time minus '
              'the master\'s header start (absolute times); green: the insole as corrected; purple: the OMC foot of '
-             f'each trial (|a + g z| of a point {S.FOOT_POINT_M * 100:g} cm along HEE → TOE from TOE; |ω| of the '
-             'foot frame from HEE, TOE, FMH), from its first frame (a cropped trial\'s at its crop start: found or '
+             f'each trial (|a + g z| at TOE + R @ {S.FOOT_OFFSET_M} m; |ω| of the HEE/AJC/TOE frame: '
+             'x AJC → TOE, y normal to its plane, z dorsal), from its first frame (a cropped trial\'s at its crop start: found or '
              'the most likely)')
     marks, bp_fits = {}, {}
     for i, foot in enumerate(FEET):

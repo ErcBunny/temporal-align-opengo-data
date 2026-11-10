@@ -98,8 +98,8 @@ def read_insole(path):
 
 def read_qtm(path):
     """The QTM export: markers {label: (frames, 3) m, NaN where missing; y up}, the frame count (the frame rate
-    checked: 128 Hz), per belt (L, R) its vertical force (N, 2048 Hz: Force[2] of 'Force-plate Left' / 'Right') and the
-    floor's height (m: the mean height of the belts' corners, ForcePlateLocation)."""
+    checked: 128 Hz), and per belt (L, R) its vertical force
+    (N, 2048 Hz: Force[2] of 'Force-plate Left' / 'Right')."""
     m = sio.loadmat(path, squeeze_me=True, struct_as_record=False)
     m = m[next(k for k in m if not k.startswith('__'))]
     if abs(float(m.FrameRate) - OMC_FPS) > 1e-9:
@@ -110,8 +110,7 @@ def read_qtm(path):
     for f in np.atleast_1d(m.Force):
         side = 'L' if 'Left' in f.ForcePlateName else 'R'
         belts[side] = dict(fz=np.asarray(f.Force[2], float), fps=float(f.Frequency))
-    floor = float(np.mean([np.asarray(f.ForcePlateLocation)[:, 1] for f in np.atleast_1d(m.Force)])) / 1000
-    return dict(markers=markers, frames=int(m.Frames), belts=belts, floor=floor)
+    return dict(markers=markers, frames=int(m.Frames), belts=belts)
 
 
 MVNX_FRAME = re.compile(r'<frame time="\d+" index="(\d+)" type="normal"[^>]*>.*?'

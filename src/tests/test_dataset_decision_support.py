@@ -179,7 +179,7 @@ def test_humaps_native_runs_used_by_extraction_and_audit(monkeypatch):
                       foot_rot={s:Rotation.identity(n_o) for s in ('Left','Right')}),imu={'acc':{}})
     with configure(monkeypatch,'humaps',IMU_SITES=[],XSENS_SITES=[],NEWTON_REFS=[],
                    FOOT_CHANNELS=['acc'],INSOLE_ACC_SIGNAL='body'):
-        monkeypatch.setattr(signals,'foot_point',lambda *a:(point,np.zeros(n_o),np.ones(n_o,bool)))
+        monkeypatch.setattr(signals,'foot_point',lambda *a:(point,np.ones(n_o,bool)))
         monkeypatch.setattr(signals,'centre_of_mass',lambda *a:point)
         original_evaluator=pipeline.evaluator
         native_valid=signals.omc_valid(lost.any(axis=1),fps_o)
