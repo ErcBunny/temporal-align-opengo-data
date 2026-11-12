@@ -81,7 +81,7 @@ def apply_settings(settings):
 # (constant, type).
 SETTINGS = {
     'constants': configspec.CONSTANTS,
-    'omc': {
+    'omc': {**configspec.VECTOR_HAMPEL,
         'lowpass_hz': ('OMC_LP_HZ', float),
         'lowpass_order': ('OMC_LP_ORDER', int),
         'central_differences': ('OMC_CENTRAL_DIFFS', int),

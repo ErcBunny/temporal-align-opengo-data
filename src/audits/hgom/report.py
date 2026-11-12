@@ -216,13 +216,13 @@ ALIGNMENT_MODEL = {
             '(crop_frame + k) / 100 (recordings).',
     'physilog_time': "a Physilog's own time s = (tick - its first acc sample's tick) / 512: its samples on the grid "
                      'of its 512 Hz tick counter, acc and gyro every 2 ticks (fps 256; the .BIN format is GaitUp\'s, '
-                     'not published: read_physilog() in reconstruct.py decodes it); start_s: the epoch of own time 0 '
+                     'not published: read_physilog() in src/reconstruct.py decodes it); start_s: the epoch of own time 0 '
                      'by its header (to the second, plus the first tick).',
     'physilogs': "per site the line through its radio sync records (the master's tick carried by a slave's record "
                  'against its own): m = a + b * s (a in s); rate_ppm = (b - 1) * 1e6; sync_records and rms_ms (the '
                  "records' residual to the line); the master has a = 0, b = 1.",
     'insole_grid': "an insole's samples on an even 100 Hz grid of its .go clock: frame i at T0_s + i / 100 (.go epoch "
-                   's: start_time plus the time column, which advances ~10.01 ms per sample, unevenly) holds the '
+                   's: start_time plus the time column, which advances about 10 ms per sample, unevenly) holds the '
                    'sample nearest it within half a frame; a frame none is within has no data (the clock skips a frame '
                    'where it is slower than the grid). insole_origin_s = T0_s - master.start_s: frame 0 on the '
                    "master clock's origin; offset_ms is insole time minus master time (positive: the insole is late).",
@@ -269,7 +269,7 @@ def sources():
         'researchdata/, holding PNN_S01/RAW_DATA (the c3d, .BIN and .go files) and the three Supplementary Excel '
         'files: pass it as DATA_DIR. SYNC_DATA is not used.',
         "the authors' MATLAB preprocessing (gitlab.unige.ch/KLab); their synchronization script is not published, "
-        "and its output, SYNC_DATA, is not usable (coverage). Not needed: reconstruct.py decodes the Physilogs' "
+        "and its output, SYNC_DATA, is not usable (coverage). Not needed: src/reconstruct.py decodes the Physilogs' "
         '.BIN and reads the .go with h5py.')
 
 
@@ -285,7 +285,7 @@ def coverage():
             s('RAW_DATA/*_<site>_Inertial_sensor.BIN (8 Physilogs: acc, gyro)', 'corrected',
               "each Physilog on the master Physilog's clock by its radio sync records (one line per Physilog), and "
               "the master on QTM's clock by the QTM line. The .BIN format is GaitUp's and not published: "
-              "reconstruct.py decodes the acc and gyro (the nominal scales; the header's per-sensor calibration is "
+              "src/reconstruct.py decodes the acc and gyro (the nominal scales; the header's per-sensor calibration is "
               'not decoded, which affects amplitudes, not timing). Its magnetometer and barometer records share the '
               'tick counter but are not decoded.'),
             s('RAW_DATA/*_Sensor_insoles.go (left, right)', 'corrected',
@@ -294,7 +294,7 @@ def coverage():
             s('SYNC_DATA/*.csv', 'not corrected',
               "the authors' synchronization, not usable: for a cropped trial it squeezes the whole uncropped "
               "recording's wearable data into the cropped frames (its time step is the uncropped over the cropped "
-              'duration, up to several times 10 ms), and both insoles share one mapping. Use this file instead.')]
+              'duration), and both insoles share one mapping. Use this file instead.')]
 
 
 def caveats(takes):
@@ -319,7 +319,7 @@ def caveats(takes):
              alignfile.caveat('QTM line rate from other sessions', [n for n, q in lines.items() if q and q['prior']],
                               'anchors on one side only: the rate is the median of the other sessions with the same '
                               'master (prior), only the offset is fitted; the error grows away from the anchor.',
-                              'treat timing far from the anchor as uncertain by several ms.'),
+                              'treat timing far from the anchor as uncertain.'),
              alignfile.caveat('no insoles', [n for n, t in takes.items() if not t['pairs']],
                               'the session has no insole recording (reason).', 'nothing to correct there.')]
             + alignfile.flag_caveats([(label, v['flags']) for label, v in pairs])

@@ -37,9 +37,8 @@ ALIGNMENT_MODEL = {
                   "after restoring the full time grid, corrected frame i holds right frame i + c (R'[i] = R[i + c]); "
                   'frames beyond the exported data are empty. Positive: the right foot was late in the export '
                   '(its data move to earlier frames). Every right column moves (the 16 pressures, acc, gyro, '
-                  'total force, CoP); the four '
-                  "P18 exports' right steps[] step-event column does not (reconstruct.py skips it: step codes, not a "
-                  'waveform).',
+                  'total force, CoP). Discrete right steps[] event codes also move by exact rows without interpolation; '
+                  'global annotations remain on the export clock.',
     **lr_refine.ALIGNMENT_MODEL,
     'timing': "start_off_ms, span_diff_ms, end_off_ms: right minus left, of the feet's first sample, their spans and "
               'their last sample in the export; timing: the class at 40 ms (both ends agree, starts agree, ends '
@@ -78,9 +77,9 @@ def coverage():
               'every right column (the 16 pressures, acceleration, angular velocity, total force, CoP) moved by a '
               'constant number of 10 ms frames against the left (correction_ms), after restoring omitted time '
               'rows as NaN, by a learned L/R sync score (see model).'),
-            s('Stage 2 .../Pressure Insole/<condition>.txt: the right steps[] column (P18 only)', 'not corrected',
-              'a sparse step-event code column of the four P18 exports: it stays as exported (reconstruct.py skips '
-              'it: the codes stamp events, they are not a waveform to move).'),
+            s('Stage 2 .../Pressure Insole/<condition>.txt: the right steps[] column (P18 only)', 'corrected',
+              'discrete step-event codes follow the right foot by exact rows, without interpolation; '
+              'left step-event codes remain on the left reference clock.'),
             s('Stage 2 Vicon/geophone CSVs (both stages)', 'not corrected',
               'this audit aligns the two insoles only: the insole exports are not synced to the Vicon/geophone '
               'recordings (the paper says so), and that alignment is not audited here.'),
@@ -100,13 +99,16 @@ def write_alignment(cfg):
     root = resolve(cfg['paths']['gaitvibe'])
     files = {take_of(p): p.relative_to(root).as_posix() for p in insole_files(root)}
     takes = _lr_report.recording_takes(c, files)
+    from audit_core.opengo import column_kinds
+    for take, result in takes.items():
+        result['column_kinds'] = column_kinds(root/files[take])
     flagged = lambda w, h: [k for k, t in takes.items() if t['p_desync'][w] and (t['p_desync'][w][h] or 0) >= 0.5]
     caveats = [
         alignfile.caveat('no ground truth', list(takes),
                          'the insole exports have no independent reference for the feet\'s relative timing (the '
                          'dataset\'s Vicon and geophone streams are not synced to the insoles): each correction is '
-                         'the best of three bounded adaptive candidate neighbourhoods by a score trained on six '
-                         'other audited datasets (held-out AUROC 0.97-1.00 there), not a measured offset. Endpoint '
+                         'the best of three bounded adaptive candidate neighbourhoods by a score trained and '
+                         'validated on other audited datasets, not a measured offset. Endpoint '
                          'differences are hypotheses and may reflect acquisition ranges or missing samples; they '
                          'are not independent timing truth.',
                          'use the corrected data as the best estimate; compare with the export where it matters.'),
@@ -125,8 +127,8 @@ def write_alignment(cfg):
                          'leave the gap rows as exported.'),
         alignfile.caveat('step event columns', [k for k in takes if k.startswith('P18/')],
                          'the right steps[] column of the four P18 exports is a sparse step-event code column, not a '
-                         'waveform: it stays as exported (reconstruct.py skips it), so it does not follow the right '
-                         "foot's correction.", 'read step events from the export; derive them from the corrected '
+                         'waveform: its event codes follow the right '
+                         "foot's correction by exact rows.", 'inspect shifted events against the corrected '
                          'right foot where the timing matters.'),
     ]
     caveats += lr_refine.caveats(takes)
@@ -145,7 +147,8 @@ def write(cfg):
     out.mkdir(parents=True, exist_ok=True)
     config = Path(cfg['_path'])
     if config.resolve() != (out / 'config.yaml').resolve():
-        shutil.copyfile(config, out / 'config.yaml')
+        from audit_core.runner import copy_config
+        copy_config(config, out / 'config.yaml')
     model = out / 'model'
     s = cfg['session']
     md = ['# GaitVibe (Dong 2026) L/R sync audit', '',

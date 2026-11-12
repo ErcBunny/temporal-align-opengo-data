@@ -9,26 +9,22 @@ Usage
 -----
 The only argument is the path of a YAML config; every setting is in it (see cfg/audit_humaps.yaml,
 which documents each key). Relative paths in the config are relative to the repository root.
-Page staging uses scratch/humaps-pages; AUDIT_SCRATCH_DIR selects a writable scratch
-root when the checkout is read-only. It never uses the release output as a fallback.
+Page staging uses a temporary workspace selected by AUDIT_SCRATCH_DIR; it never uses the
+release output as a fallback.
 
 It is dispatched by src/run_audit.py from its config's audit: key; this module holds the audit's main().
 
     # pages to <output.dir>/<subj>/<take>.html (and <take>_search.html) plus <output.dir>/index.html,
     # a copy of the config and <output.alignment_dir>/humaps_alignment.json (all it takes to build the
     # aligned data: the correction model and per take and pair its segments, offsets, rate);
-    # with run.serve set, they are then served at http://127.0.0.1:<port> (localhost only; on a remote
-    # machine, forward the port, e.g. ssh -L <port>:127.0.0.1:<port>)
+    # with run.serve set, they are then served at http://127.0.0.1:<port>
     python src/run_audit.py cfg/audit_humaps.yaml
 
     # one subject / one take: set data.subject / data.take (the index, config copy and alignment file
     # of the last full run are kept)
 
     # serve the existing pages without processing them again
-    python -m http.server 8000 --bind 127.0.0.1 --directory <output.dir>
-    # (opencode and other coding agents probe http://127.0.0.1:8000/health to discover a local vLLM
-    # server: with the pages served on 8000 that request is a 404 in this server's log, harmless;
-    # any free port works)
+    python -m http.server <port> --bind 127.0.0.1 --directory <output.dir>
 """
 
 import os
@@ -39,6 +35,8 @@ from concurrent.futures import ProcessPoolExecutor
 import shutil
 
 from audit_core import runner
+from audit_core.dependencies import group_closure
+from audits.humaps.results import dependency_job
 
 from audits.humaps.settings import apply_settings, load_config
 from audits.humaps.data import duplicate_files, iter_takes, withhold_duplicates
@@ -64,6 +62,12 @@ def main(config):
     # partial run.
     every = list(iter_takes(data_dir))
     groups = duplicate_files(every)
+    selected_names = {f'{subj}/{t}' for subj, t, _ in takes}
+    subjects = {subj for subj, _, _ in takes}
+    scope = selected_names | {f'{subj}/{t}' for subj, t, _ in every if subj in subjects}
+    required = set(group_closure(scope, [names for _, names in groups]))
+    dependencies = [(subj, t, files) for subj, t, files in every
+                    if f'{subj}/{t}' in required-selected_names]
     duplicates = {}
     for kind, names in groups:
         for name in names:
@@ -76,8 +80,11 @@ def main(config):
             jobs = [(subj, t, files, duplicates.get(f'{subj}/{t}', []), stage, neighbor(f'{subj}/{t}', -1),
                      neighbor(f'{subj}/{t}', 1), settings) for subj, t, files in takes]
             results = runner.run_jobs(pool, page_job, jobs, 'page', result_name=lambda result: result[1])
-        withhold_duplicates(results, groups)
-        mark_pages(results, flag_foot_poses(results), out_dir)
+            context = runner.run_jobs(pool, dependency_job,
+                [(subj, t, files, settings) for subj, t, files in dependencies], 'group dependency')
+        complete = results + context
+        withhold_duplicates(complete, groups)
+        mark_pages(results, flag_foot_poses(complete), out_dir)
         if not (out_dir / 'plotly.min.js').exists():
             shutil.copyfile(stage / 'plotly.min.js', out_dir / 'plotly.min.js')
     print_summary(results)

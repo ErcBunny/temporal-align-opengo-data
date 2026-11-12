@@ -6,31 +6,46 @@ The initial 0/head/tail hypotheses remain the anchors; expansion is bounded by g
 
 import numpy as np
 
+DEFAULTS = dict(refine_ms=50, max_refine_ms=200, min_score_gain=.02, stride_fraction=.25,
+    alias_tolerance_ms=40, weak_score_max=.1, rescue_max_ms=300, rescue_stride_fraction=.3,
+    rescue_min_score=.5, rescue_min_windows=3, rescue_vote_fraction=.75, rescue_vote_tolerance_ms=30)
+
 REFINEMENT_COLUMNS = ['initial_correction_ms', 'refinement_ms', 'refinement_limit_ms', 'refinement_status',
                       'score_gain', 'stride_ms', 'search_boundary', 'periodic_rejected', 'rescue_status',
-                      'rescue_correction_ms', 'rescue_score', 'rescue_vote_fraction', 'rescue_windows']
+                      'rescue_correction_ms', 'rescue_score', 'rescue_vote_fraction', 'rescue_windows',
+                      'comparison_status', 'score_gain_status', 'selection_n_windows',
+                      'selection_window_samples', 'score_source', 'baseline_unavailable',
+                      'final_comparison_status', 'incomparable_candidate_count',
+                      'rescue_prefilter_score', 'rescue_prefilter_status']
 
 ALIGNMENT_MODEL = {
-    'candidates': 'start at +/-refine_ms around 0 (as exported), +start_off_ms (head) and +end_off_ms (tail). '
+    'candidates': 'Nominate on each shift own valid windows at +/-refine_ms around 0 (as exported), '
+                  '+start_off_ms (head) and +end_off_ms (tail). No search-range common crop. '
+                  'Starting from the exported map when computable, accept initial nominations in anchor order '
+                  'only with positive score gain after both specific maps are rescored on common windows. '
                   'Grow only while the edge score is still rising, up to max_refine_ms and stride_fraction '
                   'of the estimated stride (never below the initial radius). Accept a changed correction only '
                   'with raw score gain >= min_score_gain; reject changes near whole/half strides '
                   '(alias_tolerance_ms). Probabilities do not select corrections. Candidate names identify '
                   'peaks within 20 ms of the winner. No global wide-sweep maximum.',
-    'weak_peak_fallback': 'if the selected raw score is below weak_score_max, search complete neighbourhoods '
+    'weak_peak_fallback': 'if the selected own-support raw score is below weak_score_max, nominate in complete neighbourhoods '
                           'of the original 0/head/tail anchors, including across valleys, bounded by '
                           'rescue_max_ms and rescue_stride_fraction of a known stride (at least refine_ms). '
+                          'Recheck current weakness and proposal strength on their common windows. '
                           'Require score >= rescue_min_score, reject whole/half-stride jumps and still-rising '
                           'boundaries, then require at least rescue_min_windows and rescue_vote_fraction '
                           'support: each supporting window has score >= rescue_min_score at the proposal and '
                           'best residual within rescue_vote_tolerance_ms. No probability-based selection.',
-    'refinement': 'initial_correction_ms is the fixed-radius choice; correction_ms is the final choice. '
+    'refinement': 'initial_correction_ms is the pairwise-qualified fixed-radius choice; correction_ms is the final choice. '
                   'refinement_ms is the selected radius; refinement_limit_ms is its period-dependent cap. '
                   'refinement_status records initial, expanded, small_gain, periodic_ambiguity, refinement_limit '
                   'or weak_peak_recovered. score_gain compares final and initial scores. stride_ms bounds '
                   'search, not timing truth; search_boundary marks a still-rising retained edge and '
                   'periodic_rejected a rejected alias proposal. rescue_status, rescue_correction_ms, '
                   'rescue_score, rescue_vote_fraction and rescue_windows describe fallback confirmation. '
+                  'comparison_status and score_gain_status record computability; selection_n_windows and '
+                  'selection_window_samples describe the recorded common comparison. Diagnostic feature n_windows '
+                  'is separate. Full per-shift and comparison evidence is in the selection-support artifact. '
                   'Windows may overlap and are not independent timing truth.',
 }
 
@@ -44,7 +59,7 @@ def refinement_spec():
 
 
 def check_refinement(opt, grid_ms):
-    """Validate the grid and bounds shared by the three trained-score audits."""
+    """Validate the grid and bounds shared by the trained-score audits."""
     if grid_ms != 10:
         raise SystemExit('config: data.grid_ms must be 10 (OpenGo grid and trained model)')
     if not (0 < opt['refine_ms'] <= opt['max_refine_ms'] and opt['min_score_gain'] >= 0
@@ -70,6 +85,7 @@ def description(opt):
             f'≥{opt["rescue_min_score"]:g} and support from ≥{100 * opt["rescue_vote_fraction"]:g}% '
             f'of ≥{opt["rescue_min_windows"]} windows (residual ≤{opt["rescue_vote_tolerance_ms"]:g} ms). '
             'Selection uses model scores, not P(desync); no global wide-sweep maximization. '
+            'Coarse shifts retain their own valid windows; only specific final candidate comparisons use common windows. '
             'After-correction scores are consistency checks, not independent timing validation.')
 
 
@@ -78,12 +94,12 @@ def diagnostics(row):
     from .alignfile import num
     result = {}
     for key in REFINEMENT_COLUMNS:
-        value = row[key]
+        value = row.get(key)
         if value is None or (not isinstance(value, str) and not np.isfinite(value)):
             result[key] = None
-        elif key in ('search_boundary', 'periodic_rejected'):
+        elif key in ('search_boundary', 'periodic_rejected', 'baseline_unavailable'):
             result[key] = bool(value)
-        elif key in ('refinement_status', 'rescue_status'):
+        elif isinstance(value, str):
             result[key] = str(value)
         elif key == 'rescue_windows':
             result[key] = int(value)
@@ -96,6 +112,18 @@ def caveats(takes):
     """Search diagnostics with identical meanings in every L/R alignment release."""
     from .alignfile import caveat
     return [
+        caveat('incomparable candidate support', [k for k, t in takes.items()
+                if 'incomparable' in str(t.get('comparison_status', ''))],
+               'one or more proposed changes lacked a computable common-window comparison and were not accepted '
+               'in those comparisons; other supported proposals may have been accepted. '
+               'final_comparison_status records the final-versus-initial comparison.',
+               'inspect the selection-support artifact; coarse proposals keep their own valid edge windows.'),
+        caveat('limited comparison windows', [k for k, t in takes.items() if t.get('selection_n_windows') == 1],
+               'the recorded comparison uses one valid model window; the finite candidate remains applied.',
+               'inspect the actual window support; one window is not independent timing ground truth.'),
+        caveat('exported baseline unavailable', [k for k, t in takes.items() if t.get('baseline_unavailable')],
+               'the exported zero-shift model was uncomputable; the first computable anchor entered the comparison.',
+               'inspect the candidate and observation support before interpreting the map.'),
         caveat('adaptive expansion', [k for k, t in takes.items() if t['correction_ms'] is not None
                                       and t['correction_ms'] != t['initial_correction_ms']],
                'a bounded score-supported refinement changed the fixed-radius choice; this is not independent '
@@ -122,7 +150,7 @@ def near_periodic_shift(delta_ms, stride, tolerance_ms):
     return abs(abs(delta_ms) - multiple * half_ms) < tolerance_ms
 
 
-def adaptive_correction(around, timing, grid_ms, options, period_ms, confirm=None):
+def adaptive_correction(around, timing, grid_ms, options, period_ms, confirm=None, *, compare=None):
     """Highest candidate score with a bounded, adaptive neighbourhood; no probability-based selection.
 
     Start at refine_ms around each of 0/head/tail. If the maximum is on an edge and the score continues
@@ -145,10 +173,10 @@ def adaptive_correction(around, timing, grid_ms, options, period_ms, confirm=Non
         curve, center, half = got
         at = anchor - center + half
         lo, hi = max(0, at - radius), min(len(curve), at + radius + 1)
-        if hi <= lo or not np.isfinite(curve[lo:hi]).all():
+        if hi <= lo or not np.isfinite(curve[lo:hi]).any():
             return None
         values = curve[lo:hi]
-        highest = float(np.max(values))
+        highest = float(np.nanmax(values))
         # A flat peak retains the point nearest its anchor, instead of drifting to an arbitrary edge.
         tied = np.flatnonzero(np.isclose(values, highest, rtol=0, atol=1e-12)) + lo
         j = int(tied[np.argmin(np.abs(tied - at))])
@@ -176,22 +204,58 @@ def adaptive_correction(around, timing, grid_ms, options, period_ms, confirm=Non
         extended[name] = selected
     if not base:
         return None
-    old = max(base.values(), key=lambda p: p['score'])
-    proposal = max(extended.values(), key=lambda p: p['score'])
-    changed = proposal['rows'] != old['rows']
-    gain = proposal['score'] - old['score']
-    periodic = changed and near_periodic_shift((proposal['rows'] - old['rows']) * grid_ms,
-                                None if period_ms is None else period_ms / 1000,
-                                options['alias_tolerance_ms'])
-    accepted = changed and gain >= options['min_score_gain'] and not periodic
-    selected, candidates = (proposal, extended) if accepted else (old, base)
-    status = ('expanded' if accepted else 'periodic_ambiguity' if periodic else
-              'small_gain' if changed else 'initial')
+    comparisons = []
+    def common(first, second, stage):
+        # Pure mathematical curve callers already supply one common objective.
+        # Actual recording selection always supplies the observation-aware callback.
+        result = (compare(first['rows'], second['rows'], stage=stage) if compare is not None else
+                  dict(status='ok', scores=[first['score'], second['score']],
+                       gain=second['score']-first['score'], n_windows=None, window_samples=None))
+        comparisons.append(result)
+        return result
+
+    zero = peak(0, 0)
+    baseline_unavailable = zero is None
+    old = zero if zero is not None else next(iter(base.values()))
+    old = dict(old, radius=initial)
+    for name, proposal in base.items():
+        if proposal['rows'] == old['rows']:
+            old = proposal
+            continue
+        check = common(old, proposal, 'initial:'+name)
+        check['accepted'] = check['status'] == 'ok' and check['gain'] > 0
+        if check['accepted']:
+            old = proposal
+
+    selected, candidates = old, base
+    periodic, attempted = False, False
+    for name, proposal in extended.items():
+        if proposal['rows'] == old['rows']:
+            continue
+        attempted = True
+        alias = near_periodic_shift((proposal['rows']-old['rows'])*grid_ms,
+                    None if period_ms is None else period_ms/1000, options['alias_tolerance_ms'])
+        qualification = common(old, proposal, 'expansion qualification:'+name)
+        periodic |= (alias and qualification['status'] == 'ok'
+                     and qualification['gain'] >= options['min_score_gain'])
+        qualified = (qualification['status'] == 'ok'
+                     and qualification['gain'] >= options['min_score_gain'] and not alias)
+        qualification['qualified'] = bool(qualified)
+        if not qualified:
+            continue
+        challenge = common(selected, proposal, 'expansion selection:'+name)
+        challenge['accepted'] = challenge['status'] == 'ok' and challenge['gain'] > 0
+        if challenge['accepted']:
+            selected, candidates = proposal, extended
+    status = ('expanded' if selected['rows'] != old['rows'] else 'periodic_ambiguity' if periodic else
+              'small_gain' if attempted else 'initial')
     if selected['boundary'] and selected['radius'] == cap:
         status = 'refinement_limit'
     rescue_status, rescue_rows, rescue_score = 'not_needed', None, None
     vote_fraction, vote_windows = None, 0
-    if selected['score'] < options.get('weak_score_max', -np.inf):
+    prefilter_score = selected['score']
+    prefilter_weak = prefilter_score < options.get('weak_score_max', -np.inf)
+    if prefilter_weak:
         rescue_status = 'no_period' if period_ms is None else 'no_strong_peak'
         if period_ms is not None:
             rescue_cap = max(initial, int(min(options['rescue_max_ms'],
@@ -206,7 +270,14 @@ def adaptive_correction(around, timing, grid_ms, options, period_ms, confirm=Non
                 rescue_rows, rescue_score = rescue['rows'], rescue['score']
                 alias = near_periodic_shift((rescue_rows - old['rows']) * grid_ms,
                                             period_ms / 1000, options['alias_tolerance_ms'])
-                if rescue['score'] >= options['rescue_min_score']:
+                check_common = common(selected, rescue, 'rescue')
+                rescue_score = check_common['scores'][1] if check_common['status'] == 'ok' else None
+                if check_common['status'] != 'ok':
+                    rescue_status = 'insufficient_common_support'
+                elif check_common['scores'][0] >= options['weak_score_max']:
+                    rescue_status = 'not_weak_on_common_support'
+                elif check_common['scores'][1] >= options['rescue_min_score']:
+                    rescue_score = check_common['scores'][1]
                     if alias:
                         rescue_status, periodic = 'periodic_ambiguity', True
                     elif rescue['boundary']:
@@ -214,18 +285,30 @@ def adaptive_correction(around, timing, grid_ms, options, period_ms, confirm=Non
                     elif confirm is None:
                         rescue_status = 'unverified'
                     else:
-                        check = confirm(rescue_rows)
+                        check = (confirm(rescue_rows, check_common) if compare is not None else confirm(rescue_rows))
                         vote_fraction, vote_windows = check['fraction'], check['n_windows']
                         rescue_status = check['reason']
                         if check['accepted']:
+                            check_common['accepted'] = True
                             selected, candidates, cap = rescue, alternatives, rescue_cap
                             status = 'weak_peak_recovered'
     names = ' = '.join(name for name, p in candidates.items()
                        if abs(p['rows'] - selected['rows']) * grid_ms <= 20)
+    final_gain = common(old, selected, 'final versus initial')
+    incomplete = any(c['status'] != 'ok' for c in comparisons)
     return dict(correction_rows=selected['rows'], correction_ms=selected['rows'] * grid_ms, candidate=names,
                 initial_correction_ms=old['rows'] * grid_ms, refinement_ms=selected['radius'] * grid_ms,
                 refinement_limit_ms=cap * grid_ms, refinement_status=status,
-                score_gain=float(selected['score'] - old['score']), stride_ms=period_ms,
+                score_gain=final_gain['gain'] if final_gain['status'] == 'ok' else None, stride_ms=period_ms,
                 search_boundary=selected['boundary'], periodic_rejected=bool(periodic),
                 rescue_status=rescue_status, rescue_correction_ms=None if rescue_rows is None else rescue_rows * grid_ms,
-                rescue_score=rescue_score, rescue_vote_fraction=vote_fraction, rescue_windows=vote_windows)
+                rescue_score=rescue_score, rescue_vote_fraction=vote_fraction, rescue_windows=vote_windows,
+                comparison_status='incomparable candidates retained' if incomplete else 'ok',
+                score_gain_status=final_gain['status'], selection_n_windows=final_gain.get('n_windows'),
+                selection_window_samples=final_gain.get('window_samples'),
+                score_source='pairwise common windows' if compare is not None else 'supplied common objective',
+                baseline_unavailable=bool(baseline_unavailable),
+                final_comparison_status=final_gain['status'],
+                incomparable_candidate_count=sum(c['status'] != 'ok' for c in comparisons),
+                rescue_prefilter_score=prefilter_score,
+                rescue_prefilter_status='own-support weak nomination' if prefilter_weak else 'own-support not weak')

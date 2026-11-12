@@ -2,7 +2,9 @@
 
 import shutil
 import time
-from dataclasses import dataclass
+import json
+from dataclasses import dataclass, field
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -13,15 +15,22 @@ from .lr_score import features, refinement
 from . import lr_snapshot
 
 MODELS = ('ours',)
+FEATURE_SUPPORT_COLUMNS = ['feature_window_samples', 'feature_protocol', 'feature_status']
 MODEL_FILES = ('best.pt', 'norm.npz', 'heads.json', 'config.yaml', 'metrics.csv', 'evaluation.csv',
                'rates_by_shift.csv', 'sessions_test.csv', 'split.csv')
 DATA_COLUMNS = ['take', 'subject', 'condition', 'duration_s', 'timing', 'start_off_ms', 'span_diff_ms', 'end_off_ms',
-                'gap_rows_l', 'gap_rows_r', 'omitted_rows', 'long_gap_rows', 'model', 'shift_ms', 'n_windows', 's0',
-                'sbest', 'abs_best_ms', 'sharp', 'best_ms', 'label', 'p_platt', 'p_logit']
+                'gap_rows_l', 'gap_rows_r', 'omitted_rows', 'long_gap_rows', 'model', 'shift_ms', 'n_windows', 'used_span_ms', 'short_sweep_status', 's0',
+                'sbest', 'abs_best_ms', 'sharp', 'best_ms', 'label', 'p_platt', 'p_logit'] + FEATURE_SUPPORT_COLUMNS
 CORRECTED_COLUMNS = ['take', 'subject', 'condition', 'duration_s', 'timing', 'start_off_ms', 'span_diff_ms',
                      'end_off_ms', 'gap_rows_l', 'gap_rows_r', 'omitted_rows', 'long_gap_rows', 'correction_ms',
-                     'correction_rows', 'candidate', 'model', 'when', 'shift_ms', 'n_windows', 's0', 'sbest',
-                     'abs_best_ms', 'sharp', 'best_ms', 'label', 'p_platt', 'p_logit'] + REFINEMENT_COLUMNS
+                     'correction_rows', 'candidate', 'model', 'when', 'shift_ms', 'n_windows', 'used_span_ms', 'short_sweep_status', 's0', 'sbest',
+                     'abs_best_ms', 'sharp', 'best_ms', 'label', 'p_platt', 'p_logit'] + REFINEMENT_COLUMNS + FEATURE_SUPPORT_COLUMNS
+
+
+def recording_columns(metadata, *, corrected=False):
+    """Dataset metadata followed by the shared model-score column contract."""
+    common = CORRECTED_COLUMNS[12:] if corrected else DATA_COLUMNS[12:]
+    return list(dict.fromkeys([*metadata, *common]))
 
 
 def signed(shifts):
@@ -52,17 +61,67 @@ def copy_model(cfg):
     missing = [name for name in MODEL_FILES if not (src / name).exists()]
     if missing:
         raise SystemExit(f'{src}: missing {missing} (paths.model: run the ImbalanSense audit first)')
+    validate_model(cfg, src)
     tables = lr_snapshot.tables(src, fallback=resolve(cfg['paths']['model_corpus']))
     (dst / 'corpus').mkdir(parents=True, exist_ok=True)
     for name in MODEL_FILES:
-        shutil.copyfile(src / name, dst / name)
+        if name == 'config.yaml':
+            from .runner import copy_config
+            copy_config(src/name, dst/name)
+        else:
+            shutil.copyfile(src / name, dst / name)
     for table in tables.values():
         shutil.copyfile(table, dst / 'corpus' / table.name)
-    if (src / lr_snapshot.MANIFEST).exists():
-        shutil.copyfile(src / lr_snapshot.MANIFEST, dst / lr_snapshot.MANIFEST)
-    else:
-        (dst / lr_snapshot.MANIFEST).unlink(missing_ok=True)
     return dst
+
+
+def validate_model(cfg, model_dir, *, heads=True):
+    """Validate the input contract independently of the dataset applying the model."""
+    import yaml
+    from .lr_score import FEATURES
+    root = Path(model_dir)
+    model = yaml.safe_load((root/'config.yaml').read_text())
+    for key in ('grid_ms', 'channels', 'window_samples'):
+        if cfg['data'][key] != model['data'][key]:
+            raise SystemExit(f'data.{key} must match the trained model')
+    channels = len(model['data']['channels'])
+    if model['model']['backbone'] != 'cnn' or model['model'].get('in_channels', channels) != channels:
+        raise SystemExit('Model architecture/channel count does not match its configuration')
+    import torch
+    from .lr_model import MoCoV3
+    architecture = dict(model, model=dict(model['model'], in_channels=channels))
+    try:
+        with torch.device('meta'):
+            expected = MoCoV3(architecture).state_dict()
+        weights = torch.load(root/'best.pt', map_location='cpu', weights_only=True)['model']
+        if weights.keys() != expected.keys() or any(weights[k].shape != v.shape or
+                not torch.isfinite(weights[k]).all() for k, v in expected.items()):
+            raise ValueError('Checkpoint architecture or values do not match')
+    except (KeyError, RuntimeError, ValueError, TypeError) as exc:
+        raise SystemExit(f'Invalid model checkpoint: {exc}') from exc
+    with np.load(root/'norm.npz') as norm:
+        for key in ('mean', 'std'):
+            if norm[key].shape != (channels,) or not np.isfinite(norm[key]).all():
+                raise SystemExit('Invalid model normalization shape or values')
+        if not (norm['std'] > 0).all():
+            raise SystemExit('Model normalization scales must be positive')
+    if heads:
+        data = json.loads((root/'heads.json').read_text())
+        if set(data) != set(MODELS):
+            raise SystemExit('Calibrated heads must cover the configured model')
+        for item in data.values():
+            for key in ('platt', 'logit'):
+                head = item[key]
+                count = len(head['columns'])
+                if not count or len(set(head['columns'])) != count or not set(head['columns']) <= set(FEATURES):
+                    raise SystemExit('Unsupported model head features')
+                for field in ('mean', 'std', 'coef'):
+                    values = np.asarray(head[field], float)
+                    if values.shape != (count,) or not np.isfinite(values).all():
+                        raise SystemExit('Invalid calibrated head dimensions or values')
+                if not (np.asarray(head['std']) > 0).all() or not np.isfinite(head['intercept']):
+                    raise SystemExit('Invalid calibrated head normalization')
+    return model
 
 
 def session_metadata(info):
@@ -79,49 +138,77 @@ class Scores:
     local_curves: dict
     local_centres: list
     half: int
+    support: list = field(default_factory=list)
+    curve_counts: dict = field(default_factory=dict)
+    selection_path: object = None
 
 
 def score_recordings(files, read, cfg, scorers, options, span, shifts, *, id_column='take',
-                     metadata=lambda info: info, short_sweep=False, progress_every=10):
+                     metadata=lambda info: info, selection_path=None, progress_every=10):
     """One inference loop; dataset adapters retain readers and metadata.
 
-    Only raw-export audits that already used a shorter wide sweep enable
-    ``short_sweep``. Unsearched outer shifts remain NaN, never invented scores.
-    Candidate selection and window confirmation use the existing scorer.
+    The diagnostic sweep and head-feature cohorts never constrain coarse
+    nominations. Unsearched/invalid cells remain NaN, with actual counts.
+    ``selection_path`` streams each recording's support evidence to that JSON
+    file as it finishes, so peak memory does not grow with the cohort; without
+    it the evidence is retained for write_scores().
     """
     grid = cfg['data']['grid_ms']
     inner = cfg['session']['span_ms'] // grid
-    half = max(options['max_refine_ms'] // grid + inner, options['rescue_max_ms'] // grid + 1)
+    half = inner
     rows, corrected, ids = [], [], []
     curves, local_curves = ({model: [] for model in scorers} for _ in range(2))
+    curve_counts = {model: [] for model in scorers}
+    support_records = []
+    selection = None
+    if selection_path is not None:
+        from .alignfile import finite
+        selection_path = Path(selection_path)
+        selection_tmp = selection_path.with_name(f'.{selection_path.name}.tmp')
+        selection = selection_tmp.open('w', encoding='utf-8')
+        selection.write('{\n "version": 1,\n'
+            ' "coarse_support": "Each shift uses its own valid windows; no search-range common crop.",\n'
+            ' "comparison_support": "Only specific competing maps are rescored on pairwise common windows.",\n'
+            ' "takes": {\n')
+        first_evidence = True
     local_centres, started = [], time.time()
     for k, path in enumerate(files, 1):
         left, right, bad, info = read(path)
         ids.append(info[id_column])
         meta = metadata(info)
-        mean = {}
+        mean, sweep_evidence, matrices = {}, {}, {}
+        evidence = dict(recording=info[id_column], diagnostics={}, features={}, models={})
         for model, scorer in scorers.items():
-            c, starts = scorer.curves(left, right, span, cfg, bad=bad, shrink=True)
+            matrix = scorer.diagnostic(left, right, span, cfg, bad=bad, shrink=True)
             used_span = span
-            if short_sweep and c is None:
-                used_span = max(inner + max(abs(d) for d in shifts) // grid, half)
-                c, starts = scorer.curves(left, right, used_span, cfg, bad=bad, shrink=True)
-            if c is None:
-                rows.append(dict(meta, model=model, shift_ms=0, n_windows=0))
-                curves[model].append(np.full(2 * span + 1, np.nan, np.float32))
-                continue
-            if short_sweep:
-                curve = np.full(2 * span + 1, np.nan)
-                curve[span - used_span:span + used_span + 1] = c.mean(axis=0)
-            else:
-                curve = c.mean(axis=0)
+            policy = options.get('short_sweep', dict(enabled=False, span_ms=0))
+            enabled = policy['enabled']
+            if enabled and (matrix.values is None or not matrix.counts.any()):
+                needed = inner + max((abs(d) for d in shifts), default=0)//grid
+                used_span = min(span, max(policy['span_ms']//grid, needed, half))
+                matrix = scorer.diagnostic(left, right, used_span, cfg, bad=bad, shrink=True)
+            matrices[model] = matrix
+            sweep_evidence[model] = dict(used_span_ms=used_span*grid,
+                short_sweep_status='unavailable' if not matrix.counts.any() else 'short' if used_span < span else 'full')
+            curve = np.full(2*span+1, np.nan)
+            counts = np.zeros(2*span+1, int)
+            curve[span-used_span:span+used_span+1] = matrix.mean
+            counts[span-used_span:span+used_span+1] = matrix.counts
             mean[model] = curve
             curves[model].append(curve.astype(np.float32))
-            for shift in shifts:
-                rows.append(dict(meta, model=model, shift_ms=shift, n_windows=len(starts),
-                                 **features(curve, int(round(shift / grid)), inner, grid)))
+            curve_counts[model].append(counts)
+            evidence['diagnostics'][model] = dict(window_samples=matrix.window,
+                starts=matrix.starts.tolist(), center=matrix.center, half=matrix.half, counts=matrix.counts.tolist())
+            evidence['features'][model] = dict(injected={})
+            for shift in shifts if matrix.counts.any() else [0]:
+                feature = matrix.feature(int(round(shift/grid)), inner, grid)
+                evidence['features'][model]['injected'][str(shift)] = feature
+                rows.append(dict(meta, model=model, shift_ms=shift,
+                                 short_sweep_status=sweep_evidence[model]['short_sweep_status'], **feature))
 
-        best, around, half = refinement(scorers, left, right, bad, info, cfg, options, mean, span)
+        best, around, half = refinement(scorers, left, right, bad, info, cfg, options, mean, span, diagnostics=matrices)
+        evidence['models'] = {model: value.metadata() for model, value in around.support.items()}
+        evidence['selection'] = best
         empty = dict(correction_ms=None, correction_rows=None, candidate=None,
                      **{key: None for key in REFINEMENT_COLUMNS})
         correction = dict(meta, **(empty if best is None else best))
@@ -130,22 +217,34 @@ def score_recordings(files, read, cfg, scorers, options, span, shifts, *, id_col
         if best is not None:
             for model in scorers:
                 for when, shift in (('before', 0), ('after', best['correction_rows'])):
-                    got = around(model, shift)
-                    if got is None:
-                        continue
-                    curve, cen, width = got
-                    corrected.append(dict(correction, model=model, when=when, shift_ms=shift * grid, n_windows=1,
-                                          **features(curve, shift - cen, inner, grid)))
-                    if when == 'after' and width == half:
-                        local[model], centre = curve.astype(np.float32), cen
+                    matrix = around.matrix(model, shift)
+                    feature = matrix.feature(shift, inner, grid)
+                    evidence['features'][model][when] = feature
+                    protocol = ('local' if matrix.protocol == 'local_fixed_slice' else
+                                sweep_evidence[model]['short_sweep_status'])
+                    corrected.append(dict(correction, model=model, when=when, shift_ms=shift*grid,
+                                          short_sweep_status=protocol, **feature))
+                    if when == 'after' and matrix.protocol == 'local_fixed_slice':
+                        local[model], centre = matrix.mean.astype(np.float32), matrix.center
         else:
-            corrected.append(dict(correction, model='ours', when='before', n_windows=0))
+            corrected.append(dict(correction, model='ours', when='before', n_windows=0, **sweep_evidence['ours']))
         local_centres.append(centre)
         for model in scorers:
             local_curves[model].append(local[model])
+        if selection is None:
+            support_records.append(evidence)
+        else:
+            block = json.dumps(str(info[id_column])) + ': ' + json.dumps(finite(evidence), indent=1)
+            selection.write(('' if first_evidence else ',\n') + '  ' + block.replace('\n', '\n  '))
+            first_evidence = False
         if k % progress_every == 0 or k == len(files):
             print(f'  fit [{k}/{len(files)}] {info[id_column]} ({time.time() - started:.0f} s)', flush=True)
-    return Scores(rows, corrected, ids, curves, local_curves, local_centres, half)
+    if selection is not None:
+        selection.write('\n }\n}\n')
+        selection.close()
+        selection_tmp.replace(selection_path)
+    return Scores(rows, corrected, ids, curves, local_curves, local_centres, half, support_records, curve_counts,
+                  selection_path if selection is not None else None)
 
 
 def write_scores(out, name, scores, cfg, heads, span, *, id_column='take', columns=None, corrected_columns=None):
@@ -163,7 +262,14 @@ def write_scores(out, name, scores, cfg, heads, span, *, id_column='take', colum
     np.savez(out / f'{name}_curves.npz', **{id_column: np.array(scores.ids)}, span=span,
              grid_ms=cfg['data']['grid_ms'], local_half=scores.half, local_centre=np.array(scores.local_centres),
              **{model: np.stack(values) for model, values in scores.curves.items()},
-             **{f'local_{model}': np.stack(values) for model, values in scores.local_curves.items()})
+             **{f'local_{model}': np.stack(values) for model, values in scores.local_curves.items()},
+             **{f'counts_{model}': np.stack(values) for model, values in scores.curve_counts.items()})
+    if scores.selection_path is None:
+        from .alignfile import finite
+        (out/f'{name}_selection.json').write_text(json.dumps(finite(dict(
+            version=1, coarse_support='Each shift uses its own valid windows; no search-range common crop.',
+            comparison_support='Only specific competing maps are rescored on pairwise common windows.',
+            takes={key: evidence for key, evidence in zip(scores.ids, scores.support)})), indent=1)+'\n')
     corrected = table(scores.corrected, corrected_columns)
     corrected.to_csv(out / f'{name}_corrected.csv', index=False)
     return frame, corrected

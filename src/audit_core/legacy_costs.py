@@ -1,14 +1,14 @@
-"""Compatibility objectives retained for existing callers and regression tests.
+"""Residual-only and fixed-support objectives used by regression tests and direct callers.
 
-Current reference-pair estimation uses BreakpointCosts, not these residual-only
-or fixed-support adapters. Their original fitting/accel imports remain aliases.
+Reference-pair estimation uses BreakpointCosts. The fitting/accel aliases below
+expose these objectives to those callers.
 """
 
 import numpy as np
 
 
 def coarse_ncc_costs(ins, omc, fps, sl=None, use=None):
-    """Legacy fixed-support integer-lag NCC utility; current breakpoint search uses breakpoint_costs()."""
+    """Fixed-support integer-lag NCC utility; breakpoint search uses breakpoint_costs()."""
     from . import accel
     from .sigproc import scored
     from .ncc_costs import NumpyNccCosts
@@ -20,7 +20,7 @@ def coarse_ncc_costs(ins, omc, fps, sl=None, use=None):
 
 
 class CumulativeCosts:
-    """Legacy residual-only adapter for binary_segmentation(), used by compatibility tests.
+    """Residual-only adapter for binary_segmentation(), used by regression tests.
 
     Built from ``cumulative(s)``, the cumulative per-frame
     squared residual (L + 1 values) at a shift of s frames; accel.residual_costs() is the same on the GPU."""
@@ -48,7 +48,7 @@ class CumulativeCosts:
 
 
 class GpuCosts:
-    """Legacy residual-only GPU costs for compatibility callers: ``ins_ch`` (channels,
+    """Residual-only GPU costs for direct callers: ``ins_ch`` (channels,
     L frames from ``lo``) against ``omc_ch`` (channels, n frames) at frame - s for whole-frame shifts s (clamped to
     the ends), the per-frame squared residual summed over the channels and weighted by ``data`` (bool per frame or
     None), its sums over a segment's frames taken chunk by chunk of shifts; only the results leave the GPU."""

@@ -48,14 +48,11 @@ def tip(content, text):
 
 
 def inactive_text(what='the OMC foot moves', unit='m/s²'):
-    physical = (f' For insoles, the physical motion must also exceed {S.MIN_ACC_MOTION:g} m/s² in acc or '
-                f'{S.MIN_GYRO_MOTION:g} rad/s in gyro for the required common duration.'
-                if what == 'the OMC foot moves' else '')
-    return (f'Inactive segment: too few common samples, undefined NCC (fit_status), or {what} on common samples '
-            f'for less than {S.MIN_ACTIVE_S:g} s (moving: shifting its reference by '
-            f'{S.CP_MIN_SHIFT_MS:g} ms changes it by more than {S.MIN_EXCITATION:g} {unit}, RMS over '
-            f'{S.ACTIVITY_WINDOW_S:g} s), too little to fit a clock rate (e.g. squats: the feet stay put). No rate; '
-            'the offset (*) keeps the breakpoint search’s constant shift.' + physical)
+    return ('Inactive segment: uncomputable selected-channel normalization, insufficient common samples or '
+            'undefined NCC (fit_status). Retains its entering coarse shift and starting placement, without '
+            'a fitted local rate. Weak finite candidates remain applied with a weak motion flag; physical '
+            f'thresholds: acc {S.MOTION_THRESHOLDS["acc"]:g} m/s², angular speed '
+            f'{S.MOTION_THRESHOLDS["angvel"]:g} rad/s, duration {S.MIN_ACTIVE_S:g} s.')
 
 
 def correction_cells(s, inactive):
@@ -179,8 +176,9 @@ def index_notes(n_takes, skipped, out_dir, alignment):
             f' Triangle sine and absolute dorsal-guide cosine must be ≥ {S.FOOT_MIN_TRIANGLE_SINE:g}; one-frame steps above '
             f'{S.FOOT_MAX_ANGULAR_SPEED:g} rad/s and LM/MM switches are guarded. '
             'Foot deglitching uses rotation-equivariant geometric medians. '
-            f'Rate fitting also requires insole motion in physical units (acc change ≥ {S.MIN_ACC_MOTION:g} m/s² '
-            f'or gyro change ≥ {S.MIN_GYRO_MOTION:g} rad/s over the configured shift), before reference scaling.'
+            f'Physical motion evidence uses acc change ≥ {S.MOTION_THRESHOLDS["acc"]:g} m/s² '
+            f'or angular speed change ≥ {S.MOTION_THRESHOLDS["angvel"]:g} rad/s before scaling. '
+            'Weak finite candidates stay applied and are flagged.'
             + indexpage.foot_channels_html('OMC')
             + f' The insole side {figures.smoothed_like_omc()}; its clipped acc (±16 g) and '
             f'{S.CLIP_MARGIN_S:g} s either side left out. A foot without its OMC markers is not fitted (hatched).',
@@ -210,7 +208,7 @@ def index_notes(n_takes, skipped, out_dir, alignment):
             'offset and a '
             f'rate. A segment enters the fit if its sensor’s data and its OMC markers cover at least '
             f'{100 * S.XSENS_MIN_COVERAGE:.0f}% of the frames (the fit compares the frames where every segment’s do; '
-            'running takes lose a cluster for most of the take); the others are only aligned on their own (†). '
+            'a cluster can be missing for much of a running take); the others are only aligned on their own (†). '
             f'Dropped frames (all-zero orientation) are bridged and, ±{S.XSENS_DROPOUT_MARGIN_S:g} s, not compared.',
             f'<b>{XSENS_NCC_HEADING}</b>: each sensor’s |ω| NCC with its OMC segment under the suit’s correction '
             '(hover: before → after, and its own fit).',
@@ -253,8 +251,8 @@ ALIGNMENT_MODEL = {
             "treadmill's belts).",
     'insole_grid': "per foot, the insole's samples (the text file's rows of that side, its time column in ms from its "
                    'own first sample) on an even 100 Hz grid of its own clock: frame i at i * 10 ms holds the sample '
-                   'nearest it within half a frame (none: no data; about 3% of the frames, the time stamps stepping '
-                   '7-13 ms). insole_t0_ms: each foot\'s first time stamp; insole_mean_step_ms: the mean step of its '
+                   'nearest it within half a frame (none: no data; the time stamps do not land on every grid frame). '
+                   'insole_t0_ms: each foot\'s first time stamp; insole_mean_step_ms: the mean step of its '
                    'time stamps, a diagnostic (not used to build the grid).',
     'released': "the authors' placement (before): insole frame i at q_released = i / 100 - delta_s, delta_s their "
                 'DeltaT.Force (BioMechPro S12_Sychronize; one for both feet). MVC (start not null: the authors did not '
@@ -269,8 +267,8 @@ ALIGNMENT_MODEL = {
                  'P=M+R@offset_m, offset_m in metres from omc.foot_offset_m; R columns are x/y/z. '
                  'Triangle sine and absolute dorsal-guide cosine must reach omc.foot_min_triangle_sine; steps above omc.foot_max_angular_speed_rad_s '
                  'and LM/MM switches are unreliable. Their omc.dropout_margin_s neighborhood is excluded. '
-                 'Geometric-median foot deglitching is rotation equivariant. KEDL rate eligibility additionally '
-                 'requires unscaled insole activity (methods.min_acc_motion_m_s2 / min_gyro_motion_rad_s).',
+                 'Geometric-median foot deglitching is rotation equivariant. Physical motion evidence uses '
+                 'correction.motion_thresholds on original observations; weak finite candidates remain applied.',
     'xsens': "the Xsens suit, one correction for every sensor (suit; null: not fitted): frame k of the MVNX (240 Hz) "
              "at q_released = k / 240 - delta_s (the authors' DeltaT.Motion, or for MVC the subject's median moved by "
              'start.Xsens.shift_s), corrected by its segments (correction) as an insole frame; fitted on every '
@@ -359,7 +357,7 @@ def caveats(takes, skipped):
                               '(start) before relying on it.'),
              alignfile.caveat('Xsens segments not in the suit fit', [name for name, s in suits if s['segments_not_in_fit']],
                               "segments whose sensor or OMC markers cover too little of the take (xsens.min_coverage; "
-                              'running loses a cluster for most of the take) are left out of the suit\'s fit; the '
+                              'a cluster can be missing for much of a running take) are left out of the suit\'s fit; the '
                               "suit's one correction still applies to them.", 'nothing: the suit is one clock.'),
              alignfile.caveat('Xsens sensor cycle slips', [f'{name} {k}' for name, tl in timeline.items()
                                                            for k in tl['slipped']],

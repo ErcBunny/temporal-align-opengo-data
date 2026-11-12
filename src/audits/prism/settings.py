@@ -19,7 +19,7 @@ PAIR_COLORS = {'Pelvis': figures.C3, 'L_Knee': figures.C4, 'R_Knee': figures.C5}
 # (constant, type); 'grid' is a {min, max, coarse_step, fine_step} mapping read as a configspec.Grid.
 SETTINGS = {
     'constants': configspec.CONSTANTS,
-    'omc': {
+    'omc': {**configspec.VECTOR_HAMPEL,
         'lowpass_hz': ('OMC_LP_HZ', float),
         'lowpass_order': ('OMC_LP_ORDER', int),
         'central_differences': ('OMC_CENTRAL_DIFFS', int),

@@ -2,10 +2,11 @@
 interactive plotly page per take plus an index of the per-take results (the audit note:
 doc/audit_note/dataset/humaps.md).
 
-Insole acceleration for alignment is selected by methods.insole_acc_signal: vqf_world (default,
+Raw measured IMU acceleration for alignment is selected by methods.insole_acc_signal: vqf_world (default,
 offlineVQF 6D), mahony_world (Mahony IMU, k_P=1, k_I=0.3), or body (component filtering then norm).
 World methods rotate raw acceleration before the existing component filter and norm; gravity is
-retained. Reference IMUs, other sensor sites and angular-speed processing keep their existing paths.
+retained. The selection includes measured reference IMUs and Delsys sites. Already-world and
+position-derived vectors retain their frames; angular-speed magnitudes use body components.
 
 On a page (see src/audit_core for the controls): the bar's curves toggle switches the sensor curves of the feet and
 IMU sites (their differences, always against the filtered OMC reference, and NCC delta too) between as released
@@ -18,7 +19,7 @@ Per take, from the released CSVs under data.dir: the Moticon insole export
 (Pressure/<subj>/<take>/insoles.csv; 100 Hz, a uniform 10 ms Time grid except that some takes drop a
 sample, the rows then placed on the grid with the frames no row lands on left out of every fit and
 metric), the Delsys IMU export (IMU/<subj>/<take>/imu.csv; 148.148... Hz, its ACC_GYRO TIME column is
-TIME[0] + frame * 6.75 ms with TIME[0] up to ~7 ms), the Qualisys skeleton
+TIME[0] + frame * 6.75 ms, with a small TIME[0]), the Qualisys skeleton
 (Motion_Capture/Skeleton/<subj>/<take>/skeleton.csv; tab-separated, 120 Hz, frame = its Frame column - 1,
 positions in mm; QTM writes a joint it lost as (0, 0, 0), and some joints jump off their path for a
 frame or two or snap by tens of cm (omc.glitch_*, omc.jump_threshold_m): those positions are
@@ -26,8 +27,8 @@ interpolated for the filters' sake and, with omc.dropout_margin_s either side, l
 metrics of the pairs whose reference uses the joint) and the subject
 measurements (Measures/<subj>/measures.txt: weight kg, height m, gender). Every stream's time is
 t = frame / fps from its first sample (the alignment file reports each time column's first value). The
-streams' first samples are within a few ms of each other (the insole software triggers the sEMG and
-Qualisys systems); whether they are aligned in content is what this audit measures.
+streams' first samples are close (the insole software triggers the sEMG and Qualisys systems);
+whether they are aligned in content is what this audit measures.
 
 Pairs
 -----
@@ -109,35 +110,7 @@ withheld: hatched empty cells, the reason under Flags, left out of the alignment
 header has a histogram of the column; each take links to its page and its correction-search page; the
 notes link the config copy and the alignment file.
 
-Breakpoint search omits filter edges only. Sensor and reference masks are independent;
-NCC nominates whole and side lags on real pairs. Each cut freezes its whole/split common
-sensor samples, then compares split SSE with the best constant-lag SSE covering that
-entire set. Both sides need breakpoints.min_common_s of real pairs and common samples.
-Reference queries may cross the numeric sensor-side boundary. Fine correction freezes one real sample set per box, recomputing the whole box when
-widened and rejecting query intervals crossing reference gaps. Candidate fits and quality scores retain their own decision support. Post-fit merge/misfit compares
-candidates on common decision samples; see audit_core's method docstring.
-
-Adaptive rate refinement uses audit_core.fitting on the original frozen fine samples: sparse
-selected plateaus halve their local rate spacing, retaining all near-top basins and reusing
-existing rows. correction.rate_refinement controls the point target and step floor; rate_search
-records the actual step and stopping reason; unresolved plateaus are flagged and have no ellipse.
-Undefined midpoint/sub-grid evaluations retain a finite grid correction on the same samples,
-record rate_search.failures and the rate refinement undefined flag, and withhold the ellipse.
-Resolved describes sampling density; global range boundaries are checked separately.
-The step floor may prevent the first halving; enabled=false explicitly disables adaptation.
-
-NCC delta uses the shared bounded-gap diagnostic: ncc_delta.max_gap_s (default 0.1 s)
-permits internal short-gap interpolation only. Original sensor/reference masks survive
-processing fills; larger gaps and missing ends remain unsupported. Low-pass filtering
-runs within supported spans. Undefined window values break the existing lines; gray
-bands mark the union of unavailable window-centre intervals. Force diagnostics start
-from raw sums. This diagnostic does not alter fitting, public reporting, validation or reconstruction.
-
-Reporting: audit_core.reporting, contract version 1. Paired scores use identical
-samples, empirical reporting.edge_guard_s at recording ends, no extra internal-gap widening or search-radius crop.
-Each channel records support, retaining input-reader joint observation constraints. Quality flags keep their
-original per-candidate decision metrics. Merge/misfit compares candidates on intersected decision support
-with at least min_common_s of samples; insufficient or undefined comparisons retain the current model.
-selection_comparisons within decision_metrics records the samples, scores and decision. Reporting guards
-do not enter model selection; signal preprocessing is unchanged.
+Breakpoint search, correction, rate refinement, NCC delta and candidate selection follow audit_core's
+module docstring and audit_core.pipeline. Reporting and quality contracts follow
+audit_core.reporting (doc/audit_note/reporting_metrics.md).
 """

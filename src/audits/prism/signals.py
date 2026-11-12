@@ -3,7 +3,7 @@
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from audit_core import figures, inertial, sigproc
+from audit_core import figures, inertial, sigproc, pair, reporting
 
 from . import settings as S
 from .smpl import centre_of_mass
@@ -42,12 +42,20 @@ def extract_signals(data):
         sig[f'{foot}_smpl_angvel'] = sigproc.omc_angular_speed(rot, fps)
         sig[f'{foot}_smpl_angvel_released'] = sigproc.omc_angular_speed(rot, fps, robust=False)
         sig[f'{foot}_force'] = insole[foot]['force'][:, 0].astype(np.float64)
+        sig[f'{foot}_pair'] = pair.prepare(
+            {c: sig[f'{foot}_insole_{c}'] for c in sigproc.FOOT_CHANNEL_NAMES},
+            {c: sig[f'{foot}_insole_{c}_matched'] for c in sigproc.FOOT_CHANNEL_NAMES},
+            {c: sig[f'{foot}_smpl_{c}'] for c in sigproc.FOOT_CHANNEL_NAMES}, fps, fps,
+            sensor_observed=reporting.imu_observations(acc, gyr))
     sig['force_sum'] = sig['L_Foot_force'] + sig['R_Foot_force']
     for site in S.XSENS_SITES:
         sig[f'{site}_smpl_acc'] = sigproc.omc_derivative(imu_gt[site]['pos_world'], fps)
         xsens = imu[site]['acc_world_raw'].astype(np.float64)
         sig[f'{site}_xsens_acc'] = displayed(xsens)
         sig[f'{site}_xsens_acc_matched'] = sigproc.matched(xsens, fps)
+        sig[f'{site}_pair'] = pair.prepare({'acc': sig[f'{site}_xsens_acc']},
+            {'acc': sig[f'{site}_xsens_acc_matched']}, {'acc': sig[f'{site}_smpl_acc']},
+            fps, fps, sensor_observed=np.isfinite(xsens).all(axis=1), names=['acc'], raw_single=True)
     sig['newton_refs'] = {ref: S.G + newton_acc(data, ref)[:, 2] for ref in S.NEWTON_REFS}
     return sig
 
@@ -64,6 +72,9 @@ def newton_acc(data, ref):
 
 def foot_signals(sig, name):
     """foot_channels() of a PRISM foot."""
+    if f'{name}_pair' in sig:
+        p = sig[f'{name}_pair']
+        return p['shown'], p['fitted'], p['fit_ref']
     channels = sigproc.FOOT_CHANNEL_NAMES
     return sigproc.foot_channels(*({c: sig[f'{name}_insole_{c}{v}'] for c in channels} for v in ('', '_matched')),
                                  {c: sig[f'{name}_smpl_{c}'] for c in channels})
@@ -71,6 +82,9 @@ def foot_signals(sig, name):
 
 def pair_signals(sig, name):
     """(sensor as displayed, sensor matched(), OMC reference) of a pair in pairs(), each (n, channels)."""
+    if f'{name}_pair' in sig:
+        p = sig[f'{name}_pair']
+        return p['shown'], p['fitted'], p['fit_ref']
     if name in sigproc.FEET:
         return foot_signals(sig, name)
     return sig[f'{name}_xsens_acc'], sig[f'{name}_xsens_acc_matched'], sig[f'{name}_smpl_acc']

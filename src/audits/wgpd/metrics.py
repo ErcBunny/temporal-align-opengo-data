@@ -1,7 +1,7 @@
 """WearGait reports preserve walkway fitting, attribution and decision flags."""
 
 import numpy as np
-from audit_core import fitting, reporting as R, sigproc
+from audit_core import fitting, reporting as R, sigproc, params as P
 from .settings import FEET, FPS, WALKWAY
 from .signals import on_mat
 
@@ -9,15 +9,20 @@ from .signals import on_mat
 def update_report(data, sig, res):
     for foot in FEET:
         s, r = sig[foot], res[foot]
+        observed = s.get('sensor_observed', {c: s['data'] for c in sigproc.FOOT_CHANNEL_NAMES})
+        reference_observed = s.get('native_reference_observed',
+                                  {c: s['xsens_ok'] for c in sigproc.FOOT_CHANNEL_NAMES})
         channels = {c: R.on_sensor_grid(sigproc.bridge_gaps(s[f'{c}_lp']),
             sigproc.bridge_gaps(s[f'x{c}_lp']), r['tau'], FPS,
-            sensor_valid=s['data'] & np.isfinite(s[f'{c}_lp']),
-            reference_support=R.guarded(np.isfinite(data['feet'][foot]['xacc' if c == 'acc' else 'xgyr']).all(axis=1), FPS) & s['xsens_ok'],
-            ref_use=s['xsens_ok'], name=c, residual=False) for c in sigproc.FOOT_CHANNEL_NAMES}
+            sensor_valid=observed[c] & np.isfinite(s[f'{c}_lp']),
+            reference_support=R.guarded(reference_observed[c], FPS),
+            ref_use=s['xsens_ok'], name=c, residual=False,
+            after_reference=s['raw_references'][c].at(r['tau']) if 'raw_references' in s else None)
+            for c in sigproc.FOOT_CHANNEL_NAMES}
         m = R.on_sensor_grid(s['fit'], s['fit_ref'], r['tau'], FPS,
-            sensor_valid=s['data'], reference_support=R.guarded(
-                np.isfinite(data['feet'][foot]['xacc']).all(axis=1)
-                & np.isfinite(data['feet'][foot]['xgyr']).all(axis=1), FPS) & s['xsens_ok'], ref_use=s['xsens_ok'],
+            sensor_valid=np.logical_and.reduce([observed[c] for c in P.FOOT_CHANNELS]),
+            reference_support=R.guarded(np.logical_and.reduce([reference_observed[c] for c in P.FOOT_CHANNELS]), FPS),
+            ref_use=s['xsens_ok'],
             after_reference=r['ref_at'], name=foot)
         res[foot] = R.with_reporting(r, m, channels)
     force, checks = res['force'], res['checks']
@@ -25,7 +30,8 @@ def update_report(data, sig, res):
     task = {}
     for foot in FEET:
         f = force[foot]
-        valid = R.guarded(data['feet'][foot]['data'] & np.isfinite(data['feet'][foot]['force']), FPS)
+        valid = R.guarded(data['feet'][foot].get('force_data', np.isfinite(data['feet'][foot]['force']))
+                          & np.isfinite(data['feet'][foot]['force']), FPS)
         bv[foot] = valid
         av[foot] = fitting.warp(valid.astype(float), FPS, res[foot]) > 1 - 1e-9
         key = WALKWAY[foot]

@@ -10,7 +10,7 @@ from . import legacy_costs as _legacy_costs
 from . import params as P
 from .sigproc import FEET, bridge_gaps, scored
 
-# Compatibility exports for callers using the original fitting-module names.
+# Objective aliases used by tests and direct callers.
 CumulativeCosts = _legacy_costs.CumulativeCosts
 coarse_ncc_costs = _legacy_costs.coarse_ncc_costs
 
@@ -51,7 +51,10 @@ def find_breakpoints(ins, omc, fps, sl=None, use=None, ref_use=None):
     """
     sl = sigproc.breakpoint_scored(len(ins), fps) if sl is None else sl
     lo, hi = sl.start, sl.stop
-    if hi - lo < P.MIN_SEARCH_S * fps:
+    sensor_valid = np.isfinite(ins).all(axis=1)
+    if use is not None:
+        sensor_valid &= use
+    if hi-lo < P.MIN_SEARCH_S*fps or sensor_valid[sl].sum() < max(2, int(np.ceil(P.CP_MIN_COMMON_S*fps))):
         return [], [], [0.0]
     costs = breakpoint_costs(ins, omc, fps, sl, use, ref_use)
     return binary_segmentation(costs, costs.side_ncc, hi - lo,
@@ -270,7 +273,8 @@ def refine_rate_grid(rr, oo, fg, score):
                                refinements=len(levels), plateau_points=points, status=status, failures=failures)
 
 
-def correct(ins, omc, breakpoints, shifts, fps, sl=None, rates=None, use=None, ref_use=None, *, sensor_motion=None):
+def correct(ins, omc, breakpoints, shifts, fps, sl=None, rates=None, use=None, ref_use=None, *,
+            sensor_motion=None, reference=None, motion=None, locations=True):
     """Per-segment offset/rate NCC, with a single objective throughout each fine box.
 
     Coarse cells nominate a box using their own real pairs. ALL near-top coarse
@@ -285,35 +289,120 @@ def correct(ins, omc, breakpoints, shifts, fps, sl=None, rates=None, use=None, r
 
     Sensor samples use filter edges only by default; ``sl`` overrides that
     window, ``use`` marks real sensor samples, and ``ref_use`` independently
-    marks real reference samples. A sensor segment does not bound reference
-    queries. The reference is cubic within each valid run, never through a gap.
+    marks real reference samples when the reference is built here. A prepared
+    ``reference`` already carries its construction and query masks; ``ref_use``
+    then only affects diagnostics outside this function. A sensor segment does
+    not bound reference queries. The reference is cubic within each valid run,
+    never through a gap.
     Coarse cells and fine common samples require CP_MIN_COMMON_S seconds of samples.
     Reference derivatives and activity are computed within valid runs only.
-    Activity is checked first on sensor samples and again on the common samples.
-    Optional sensor_motion is a separate physical-unit insole motion gate;
-    it restricts rate eligibility without removing observations from scoring.
-    Unidentifiable segments keep their search shift and have no fitted rate or
+    Physical motion is diagnostic only; weak finite candidates remain applied.
+    Optional sensor_motion supplies physical evidence without gating a fit.
+    ``locations=False`` skips the per-breakpoint location profile for
+    exploratory candidate fits; the selected map should profile it once.
+    Uncomputable segments keep their entering search shift and have no fitted rate or
     uncertainty. ``fit_status`` explains why; search.support records box sizes
     and sample counts. Returns the existing correction fields and search grids
     (rates x absolute offsets in ms), plus these diagnostics.
     """
-    n = len(omc)
+    n = len(ins)
     cuts = [0] + [int(round(ts * fps)) for ts, *_ in breakpoints] + [n]
     segs = list(zip(cuts, cuts[1:]))
-    fit_segment, grid = _segment_fitter(ins, omc, fps, sl, rates, use, ref_use, sensor_motion=sensor_motion)
+    if len(shifts) != len(segs):
+        raise ValueError('correct() needs one entering shift per segment')
+    fit_segment, grid = _segment_fitter(ins, omc, fps, sl, rates, use, ref_use,
+        sensor_motion=sensor_motion, reference=reference, motion=motion)
     fitted = [fit_segment(a, b, shift) for (a, b), shift in zip(segs, shifts)]
     search = dict(coarse_steps=(grid.coarse_step, P.CORR_OFFSETS_MS.coarse_step),
                   coarse=[s.coarse for s in fitted], fine=[s.fine for s in fitted],
                   offset_windows=[s.offset_window for s in fitted], support=[s.support for s in fitted],
                   rate_levels=[s.rate_levels for s in fitted])
-    return dict(segs=segs, cut_times=[a / fps for a, _ in segs[1:]], offsets=[s.offset for s in fitted],
+    result = dict(segs=segs, cut_times=[a / fps for a, _ in segs[1:]], offsets=[s.offset for s in fitted],
+                entering_offsets=list(shifts),
+                centre_weight_sums=[s.weight_sum for s in fitted],
+                centre_weighted_time_sums=[s.weighted_time_sum for s in fitted],
                 rates=[s.rate for s in fitted], centres=[s.centre for s in fitted],
                 active=[s.active for s in fitted], fit_status=[s.status for s in fitted],
+                motion_evidence=[s.motion_evidence for s in fitted],
                 rate_search=[s.rate_search for s in fitted],
                 fine_samples=[s.support[-1]['samples'] if s.support else None for s in fitted],
                 rate_spans=[s.rate_span for s in fitted],
                 rate_widths=[s.rate_span[1] - s.rate_span[0] if s.rate_span else float('inf') for s in fitted],
                 offset_spans=[s.offset_span for s in fitted], ellipses=[s.ellipse for s in fitted], search=search)
+    result['breakpoint_locations'] = (breakpoint_locations(ins, omc, fps, result, sl=sl,
+        use=use, ref_use=ref_use, reference=reference) if locations else [])
+    return result
+
+
+def breakpoint_locations(sensor, reference_values, fps, correction, *, sl=None, use=None,
+                         ref_use=None, reference=None):
+    """Profile each retained cut with the two fitted lines held fixed.
+
+    Every candidate uses the SAME original observations, valid under both line
+    queries. Prefix moments compute multichannel NCC for all frame-boundary cuts.
+    This diagnostic does not refit, move or veto a map. Its NCC plateau is a
+    sensitivity measure, not a statistical confidence interval.
+    """
+    if len(correction['segs']) < 2:
+        return []
+    n = len(sensor)
+    sensor = np.asarray(sensor).reshape(n, -1)
+    valid_sensor = np.isfinite(sensor).all(axis=1)
+    if use is not None:
+        valid_sensor &= use
+    allowed = np.zeros(n, bool)
+    allowed[sigproc.scored(n, fps) if sl is None else sl] = True
+    valid_sensor &= allowed
+    prepared = (sigproc.CubicReference.from_samples(reference_values, fps, ref_use).guard(edge_s=P.EDGE_S)
+                if reference is None else reference)
+    minimum = max(2, int(np.ceil(P.CP_MIN_COMMON_S*fps)))
+    side = int(np.ceil(P.CP_MIN_SPLIT_S*fps))
+    out = []
+    for k, ((a, cut), (_, b)) in enumerate(zip(correction['segs'], correction['segs'][1:])):
+        item = dict(frame=int(cut), frame_origin=0, fps=float(fps),
+            basis='fixed adjacent lines; identical original observations under both queries',
+            ncc_tolerance=float(P.RATE_PLATEAU_TOL), status='insufficient common support',
+            plateau_frames=None, width_s=None, support_frames=0)
+        frames = np.arange(a, b)
+        times = frames/fps
+        ys = [prepared.at(times-line_at(correction, j, times)/1000).reshape(len(frames), -1)
+              for j in (k, k+1)]
+        common = valid_sensor[frames] & np.isfinite(ys[0]).all(axis=1) & np.isfinite(ys[1]).all(axis=1)
+        item['support_frames'] = int(common.sum())
+        cuts = np.arange(a+side, b-side+1)
+        if not len(cuts) or common.sum() < 2*minimum:
+            out.append(item); continue
+        x = np.where(common[:, None], sensor[frames], 0.)
+        y0, y1 = [np.where(common[:, None], y, 0.) for y in ys]
+        prefix = lambda v: np.concatenate([np.zeros((1, v.shape[1])), np.cumsum(v, axis=0)])
+        count = np.r_[0, np.cumsum(common)]
+        indices = cuts-a
+        eligible = (count[indices] >= minimum) & (count[-1]-count[indices] >= minimum)
+        # Samples and x moments never depend on a cut; only y and xy switch lines.
+        sums = lambda v0, v1: prefix(v0)[indices] + prefix(v1)[-1] - prefix(v1)[indices]
+        sy, syy, sxy = sums(y0, y1), sums(y0*y0, y1*y1), sums(x*y0, x*y1)
+        total = count[-1]
+        sx = x.sum(axis=0)
+        vx = np.sum(x*x)-np.sum(sx*sx)/total
+        vy = syy.sum(axis=1)-np.sum(sy*sy, axis=1)/total
+        covariance = sxy.sum(axis=1)-np.sum(sy*sx, axis=1)/total
+        with np.errstate(invalid='ignore', divide='ignore'):
+            scores = covariance/np.sqrt(vx*vy)
+        scores[~eligible] = np.nan
+        if not np.isfinite(scores).any():
+            item['status'] = 'undefined common NCC'; out.append(item); continue
+        peak = float(np.nanmax(scores))
+        near = np.isfinite(scores) & (scores >= peak-P.RATE_PLATEAU_TOL)
+        # Keep disconnected alternatives visible, rather than bridging a valley.
+        runs = [[int(cuts[i]), int(cuts[i+length-1])] for i, length in sigproc.runs(near)]
+        chosen = np.flatnonzero(cuts == cut)
+        selected = float(scores[chosen[0]]) if len(chosen) else float('nan')
+        width = (runs[-1][1]-runs[0][0])/fps
+        resolved = len(runs) == 1 and runs[0][0] <= cut <= runs[0][1] and runs[0][1]-runs[0][0] <= 1
+        item.update(status='frame resolved' if resolved else 'uncertain', plateau_frames=runs,
+            width_s=float(width), selected_ncc=selected, peak_ncc=peak)
+        out.append(item)
+    return out
 
 
 @dataclass
@@ -332,28 +421,30 @@ class _SegmentFit:
     offset_window: tuple | None
     support: list
     rate_levels: list
+    motion_evidence: dict
+    weight_sum: float
+    weighted_time_sum: float
 
 
-def _segment_fitter(ins, omc, fps, sl, rates, use, ref_use, *, sensor_motion=None):
+def _segment_fitter(ins, omc, fps, sl, rates, use, ref_use, *, sensor_motion=None, reference=None, motion=None):
     """Prepare immutable pair inputs, then fit one segment at a time.
 
     Each segment owns its support history and diagnostics. Local grid refinement
     remains inside that segment's original frozen box.
     """
-    n = len(omc)
+    n = len(ins)
     t = np.arange(n) / fps
     sl = sigproc.breakpoint_scored(n, fps) if sl is None else sl
     sensor = np.isfinite(ins).all(axis=1)
     if use is not None:
         sensor &= use
-    valid = np.isfinite(omc).all(axis=1)
-    if ref_use is not None:
-        valid &= ref_use
-    edge = sigproc.breakpoint_scored(n, fps)
-    valid[:edge.start], valid[edge.stop:] = False, False
+    prepared = (sigproc.CubicReference.from_samples(omc, fps, ref_use).guard(edge_s=P.EDGE_S)
+                if reference is None else reference)
+    valid = prepared.valid
     grid = P.CORR_RATES_PPM if rates is None else rates
     rates, offsets_ms = grid.values, P.CORR_OFFSETS_MS.values
-    w, activity = reference_motion(omc, fps, valid)
+    nominal_valid = prepared.query_valid(t)
+    w, activity = reference_motion(omc, fps, nominal_valid)
     moving = activity > P.MIN_EXCITATION
     if sensor_motion is not None:
         sensor_motion = np.asarray(sensor_motion, bool)
@@ -361,7 +452,7 @@ def _segment_fitter(ins, omc, fps, sl, rates, use, ref_use, *, sensor_motion=Non
             raise ValueError('sensor_motion must have one value per sensor frame')
         moving &= sensor_motion
     # Supplied ref_use defines knots; fitting-internal query guards only restrict queries.
-    ref = accel.reference(sigproc.CubicReference.from_samples(omc, fps, ref_use))
+    ref = accel.reference(prepared)
     step_r, step_o = grid.fine_step, P.CORR_OFFSETS_MS.fine_step
     stride = int(round(grid.coarse_step / step_r))
     o_stride = int(round(P.CORR_OFFSETS_MS.coarse_step / step_o))
@@ -396,16 +487,20 @@ def _segment_fitter(ins, omc, fps, sl, rates, use, ref_use, *, sensor_motion=Non
         rate_search = dict(initial_step_ppm=step_r, final_step_ppm=None, refinements=0,
                            plateau_points=None, status='not fitted', failures=[])
         status = 'fitted'
+        motion_evidence = dict(status='ok', active_s=float(moving[fr].sum()/fps),
+                               minimum_s=float(P.MIN_ACTIVE_S), basis='reference activity')
+        if motion is not None:
+            motion_evidence.update(motion.describe(fr, fps))
+        if motion_evidence['active_s'] < P.MIN_ACTIVE_S:
+            motion_evidence['status'] = 'weak motion'
         if not np.isfinite(cg).any():
-            status = 'undefined coarse NCC'
-        elif moving[fr].sum() < P.MIN_ACTIVE_S * fps:
-            status = 'too little motion'
+            status = 'cannot_normalize' if not sensor.any() or not prepared.valid.any() else 'undefined coarse NCC'
         else:
             rw = box(coarse_rows, cg.max(axis=1), len(rates), stride)
             ow = box(coarse_cols, cg.max(axis=0), len(offsets_ms), o_stride)
             while True:
                 rr, oo = rates[rw[0]:rw[1] + 1], d0 + offsets_ms[ow[0]:ow[1] + 1]
-                common = sigproc.common_reference_support(ts, tc, rr, oo, valid, fps)
+                common = prepared.common_support(ts, tc, rr, oo)
                 fixed_frames = fr[common]
                 history.append(dict(rates=(float(rr[0]), float(rr[-1])),
                                     offsets=(float(oo[0]), float(oo[-1])),
@@ -413,9 +508,11 @@ def _segment_fitter(ins, omc, fps, sl, rates, use, ref_use, *, sensor_motion=Non
                 if common.sum() < min_samples:
                     status = 'insufficient common samples'
                     break
-                if moving[fixed_frames].sum() < P.MIN_ACTIVE_S * fps:
-                    status = 'too little common motion'
-                    break
+                motion_evidence['common_active_s'] = float(moving[fixed_frames].sum()/fps)
+                if motion is not None:
+                    motion_evidence['common_active_s'] = motion.describe(fixed_frames, fps)['active_s']
+                if motion_evidence['common_active_s'] < P.MIN_ACTIVE_S:
+                    motion_evidence['status'] = 'weak motion'
                 ft = np.ascontiguousarray(ts[common])
                 x = ins[fixed_frames] - ins[fixed_frames[0]]
                 x = np.ascontiguousarray((x - x.mean(axis=0)).T)
@@ -423,7 +520,15 @@ def _segment_fitter(ins, omc, fps, sl, rates, use, ref_use, *, sensor_motion=Non
                 r, o = np.meshgrid(rr, oo, indexing='ij')
                 fg = accel.cell_nccs(ref, ft, x, xx, r.ravel(), o.ravel(), tc).reshape(r.shape)
                 if not np.isfinite(fg).all():
-                    status = 'undefined common NCC'
+                    if np.isfinite(fg).any():
+                        i, j = np.unravel_index(np.argmax(np.where(np.isfinite(fg), fg, -np.inf)), fg.shape)
+                        rate, offset = float(rr[i]), float(oo[j])
+                        fine = dict(rates=rr, offsets=oo, grid=fg)
+                        rate_search.update(status='undefined common cells',
+                            failures=[dict(stage='common', undefined_cells=int((~np.isfinite(fg)).sum()),
+                                           attempted_step_ppm=None, reason='nonfinite NCC')])
+                    else:
+                        status = 'undefined common NCC'
                     break
                 fg = np.clip(fg, -1, 1)
                 prof = fg.max(axis=1)
@@ -464,12 +569,22 @@ def _segment_fitter(ins, omc, fps, sl, rates, use, ref_use, *, sensor_motion=Non
                     break
                 rw, ow = wider_r, wider_o  # rebuild support AND every cell next round
         active = status == 'fitted'
+        if active and motion is not None:
+            query = t[fr]-offset/1000-rate*1e-6*(t[fr]-tc)
+            motion_evidence.update(motion.describe(fr, fps, query))
+            if history:
+                common_frames = fr[prepared.common_support(ts, tc, history[-1]['rates'], history[-1]['offsets'])]
+                query = t[common_frames]-offset/1000-rate*1e-6*(t[common_frames]-tc)
+                motion_evidence['common_active_s'] = motion.describe(common_frames, fps, query)['active_s']
+            motion_evidence['status'] = ('weak motion' if min(motion_evidence['active_s'],
+                motion_evidence.get('common_active_s', motion_evidence['active_s'])) < P.MIN_ACTIVE_S else 'ok')
         if not active:
             rate_search['status'] = 'not fitted'
         window = (float(fine['offsets'][0]), float(fine['offsets'][-1])) if active else None
         return _SegmentFit(offset if active else float(d0), rate if active else float('nan'),
                            tc, active, status, rate_search, rate_span, off_span, ellipse,
-                           coarse, fine, window, history, levels if active else [])
+                           coarse, fine, window, history, levels if active else [], motion_evidence,
+                           float(ws.sum()), float(np.dot(ws, ts)))
     return fit_segment, grid
 
 
@@ -508,7 +623,7 @@ def peak_ellipse(g, offsets, rates):
                 x=u[0] + offsets[k], y=u[1] + rates[i])
 
 
-def peak_margin(ins, omc, corr, fps, sl=None, use=None, ref_use=None):
+def peak_margin(ins, omc, corr, fps, sl=None, use=None, ref_use=None, *, reference=None):
     """The smallest NCC peak margin over the segments of a correction: per segment, its sensor samples
     (``ins``, matched()) at their corrected times vs ``omc`` at those times
     shifted by every whole-frame lag within +/- MARGIN_RANGE_S, and the margin of the NCC peak over the
@@ -517,8 +632,10 @@ def peak_margin(ins, omc, corr, fps, sl=None, use=None, ref_use=None):
     in the scored frames (``sl``, default scored()), with room for every lag, and that are data
     (``use``, bool per frame; default all) count. Reference validity (``ref_use``)
     is independent; every lag uses the same finite sensor samples whose entire
-    query interval stays in one valid reference run. NaN if no segment has more
-    than 2 * MARGIN_RANGE_S of them or a defined peak and competing NCC."""
+    query interval stays in one valid reference run. NaN without min_common_s
+    of samples or a defined peak and competing NCC. ``ref_use`` constructs the
+    reference only when ``reference`` is None; a prepared reference already
+    carries its masks."""
     if not corr['segs']:
         return float('nan')
     n, R = len(omc), int(round(P.MARGIN_RANGE_S * fps))
@@ -526,18 +643,18 @@ def peak_margin(ins, omc, corr, fps, sl=None, use=None, ref_use=None):
     sl = scored(n, fps) if sl is None else sl
     tau = corrected_times(len(ins), fps, corr) * fps                 # in OMC frames
     lags = np.arange(-R, R + 1)
-    valid = sigproc.decision_reference_support(omc, fps, ref_use)
-    ref = accel.reference(sigproc.CubicReference.from_samples(omc, fps, ref_use))
+    prepared = (sigproc.CubicReference.from_samples(omc, fps, ref_use).guard(edge_s=P.EDGE_S)
+                if reference is None else reference)
+    ref = accel.reference(prepared)
     margins = []
     for a, b in corr['segs']:
         q = tau[a:b]
-        keep = (q >= max(sl.start, R)) & (q < min(sl.stop, n - R) - 1)
+        keep = (np.arange(a, b) >= sl.start) & (np.arange(a, b) < sl.stop)
         keep &= np.isfinite(ins[a:b]).all(axis=1)
-        keep &= sigproc.common_reference_support(q / fps, 0., [0., 0.],
-                                                 lags[[0, -1]] * 1000 / fps, valid, fps)
+        keep &= prepared.common_support(q/fps, 0., [0., 0.], lags[[0, -1]]*1000/fps)
         if use is not None:
             keep &= use[a:b]
-        if keep.sum() <= 2 * R:
+        if keep.sum() < max(2, int(np.ceil(P.CP_MIN_COMMON_S*fps))):
             continue
         x = ins[a:b][keep]
         x = np.ascontiguousarray((x - x.mean(axis=0)).T)          # channel-major, as in correct()
@@ -593,8 +710,12 @@ def line_at(corr, j, c):
 
 
 def merged_centre(corr, segs):
-    """Where the segments ``segs`` (indices) of a correction hold their offset once merged: their centres
-    weighted by their lengths."""
+    """Use the exact derivative moments that anchor a combined fit on the same inputs."""
+    segs = list(segs)
+    if 'centre_weight_sums' in corr:
+        weight = sum(corr['centre_weight_sums'][k] for k in segs)
+        if weight > 0:
+            return sum(corr['centre_weighted_time_sums'][k] for k in segs)/weight
     lens = [corr['segs'][k][1] - corr['segs'][k][0] for k in segs]
     return sum(corr['centres'][k] * n for k, n in zip(segs, lens)) / sum(lens)
 
@@ -611,7 +732,7 @@ def merge_drift(tests, breakpoints, shifts, fit, *, compare=None, comparisons=No
     (correct()), its corrected NCC, ...). The tests (find_breakpoints()) of the dropped breakpoints are
     marked as not accepted. ``compare(first, second)`` supplies common-support NCCs and a status;
     incomparable candidates cannot replace the current model. ``comparisons`` collects decision records.
-    Omitting compare retains the scalar-score callback interface for compatibility.
+    Omitting compare retains the scalar-score callback interface.
     Returns the breakpoints, shifts and fit kept."""
     best = fit(breakpoints, shifts)
     while breakpoints:
@@ -653,7 +774,7 @@ def misfit_check(tests, breakpoints, shifts, best, fit, *, compare=None, compari
     ``fit`` as in merge_drift(). Returns the breakpoints, shifts and fit used, and the check: the NCC of the one
     segment and of the segments on common support, the misfit removed and whether they are kept
     (None without breakpoints). An insufficient/undefined common comparison keeps the current segmented model.
-    Omitting compare retains the scalar-score callback interface for compatibility."""
+    Omitting compare retains the scalar-score callback interface."""
     if not breakpoints:
         return breakpoints, shifts, best, None
     corr = best[0]
@@ -739,4 +860,8 @@ def quality_flags(r):
         flags.append('rate refinement undefined')
     if any(s is not None and s[2] for s in r.get('offset_spans', ())):
         flags.append('offset at grid end')
+    if any(m.get('status') == 'weak motion' for m in r.get('motion_evidence', ())):
+        flags.append('weak motion')
+    if any(x.get('status') != 'frame resolved' for x in r.get('breakpoint_locations', ())):
+        flags.append('breakpoint location uncertain')
     return flags

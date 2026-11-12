@@ -70,7 +70,8 @@ def test_session_jobs_render_scored_and_unscored_pages(recordings, dataset, monk
     left = np.zeros((64, 6));left[:, 0] = np.arange(64.)
     right = left * 2
     def read(path, gap):
-        return left, right, np.zeros(64, bool), dict(t0_s=0., subject='S', condition=path.stem,
+        bad = np.zeros((64, 2), bool); bad[10, 1] = True
+        return left, right, bad, dict(t0_s=0., subject='S', condition=path.stem,
                                                    start_off_ms=0., end_off_ms=0.)
     monkeypatch.setattr(data, 'read', read)
     real_write = pageshell.write_figure
@@ -82,6 +83,8 @@ def test_session_jobs_render_scored_and_unscored_pages(recordings, dataset, monk
     with P.scope({}):
         for job in jobs:
             assert module.recording_page(job) == job[3 if dataset == 'imbalansense' else 2]
+    assert np.isfinite(captured[0].data[0].y[10])
+    assert np.isnan(captured[0].data[1].y[10])
     # A missing correction preserves the right-foot time axis; +10 ms moves it earlier.
     np.testing.assert_allclose(captured[0].data[3].x, np.arange(64) / 100)
     np.testing.assert_allclose(captured[1].data[3].x, np.arange(64) / 100 - .01)
@@ -114,7 +117,7 @@ def test_model_report_uses_bound_tables_instead_of_other_workspace_data(tmp_path
     np.savez(corpus / 'example.npz', L=[1], R=[1])
     for p in ('best.pt', 'norm.npz', 'heads.json'):(model / p).write_bytes(p.encode())
     pd.DataFrame([dict(dataset='example',subject='s1',split='train')]).to_csv(model/'split.csv',index=False)
-    lr_snapshot.capture(model,corpus,['example']);lr_snapshot.bind(model)
+    lr_snapshot.capture(model,corpus,['example'])
     (model/'config.yaml').write_text(yaml.safe_dump(dict(evaluation=dict(session_s=20))))
     pd.DataFrame([dict(epoch=0,val_auc=.7),dict(epoch=1,val_auc=.9)]).to_csv(model/'metrics.csv',index=False)
     rows=[dict(dataset=ds,model='ours',head=h,n=2,auroc=.9,ap=.8,brier=.1,ece=.1,

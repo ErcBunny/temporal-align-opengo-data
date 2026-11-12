@@ -5,10 +5,8 @@
 # OMC foot, starting from the authors' alignment (BioMechPro's DeltaT.Force); validated by the Newton check and the
 # treadmill. The Xsens suit on the QTM clock too, one correction fitted on its segments' angular speed against the OMC
 # (BioMechPro's DeltaT.Motion the start). To only serve pages already in output.dir:
-#   python -m http.server 8000 --bind 127.0.0.1 --directory <output.dir>
-# (opencode and other coding agents probe http://127.0.0.1:8000/health to discover a local vLLM
-# server: with the pages served on 8000 that request is a 404 in this server's log, harmless; any
-# free port works)
+#   python -m http.server <port> --bind 127.0.0.1 --directory <output.dir>
+# (open http://127.0.0.1:<port>/, Ctrl+C to stop)
 
 audit: kedl   # the audit src/run_audit.py runs (its main(): src/audits/kedl/run.py)
 
@@ -30,6 +28,7 @@ constants:
   g: 9.81            # m/s^2; the insole acc is in g
 
 omc:                 # the OMC foot references (128 Hz): per differentiation a zero-phase low-pass, then a central
+  vector_hampel: rotation_invariant  # coordinate is an explicit alternative policy
                      # difference; the frame steps through a Hampel filter first (labelling glitches)
   lowpass_hz: 7
   lowpass_order: 4
@@ -45,12 +44,10 @@ omc:                 # the OMC foot references (128 Hz): per differentiation a z
   foot_max_angular_speed_rad_s: 60  # reject implausible adjacent pose steps; guard LM/MM switches too
 
 methods:
-  insole_acc_signal: vqf_world  # vqf_world (offlineVQF), mahony_world, body: rotate if selected, filter XYZ, then norm
+  insole_acc_signal: vqf_world  # shared raw IMU acc: vqf_world (offlineVQF), mahony_world, body; rotate, filter XYZ, norm
   match_omc: true            # the insole acc and gyro smoothed like the OMC acc (false: as recorded)
   foot_channels: [acc, angvel]   # what a foot is fitted on: |acc| and |angular velocity|, each standardized, one
                                  # multichannel NCC
-  min_acc_motion_m_s2: 0.1   # independent insole excitation over min_shift_ms, before reference-based scaling
-  min_gyro_motion_rad_s: 0.1 # either configured channel can establish physical insole motion; still needs min_active_s
   clip_margin_s: 0.3         # a clipped insole acc sample (+/-16 g) and this much either side are not compared
   coarse_search_s: 5         # a trial without the authors' DeltaT (MVC): each foot (the Xsens suit) starts at its
                              # subject's median DeltaT.Force (DeltaT.Motion), then the NCC maximum of the whole
@@ -67,7 +64,7 @@ xsens:                       # the Xsens suit (IMC vs OMC): one correction for t
                              # are bridged and, with this much either side, not compared
   min_coverage: 0.8          # a segment enters the suit's fit if this fraction of the Xsens frames has its sensor's
                              # data and its OMC markers trusted (the fit compares the frames where every segment's are;
-                             # running takes lose a cluster for most of the take); the others are only aligned on their
+                             # a cluster can be missing for much of a running take); the others are only aligned on their
                              # own
 
 signals:
@@ -83,7 +80,7 @@ ncc_delta:                   # the windowed NCC delta subplot
   max_gap_s: 0.1              # internal gaps up to 100 ms interpolated for NCC delta only
 
 reporting:                  # empirical reporting support only; never a search-radius crop
-  edge_guard_s: 0.1        # each source recording, on its native clock
+  edge_guard_s: 0.2        # each source recording, on its native clock
 
 breakpoints:                 # real-pair NCC proposals and common-sample SSE split checks, per pair
   max_shift_s: 0.5           # shift search range, +/- around each segment's center
@@ -91,7 +88,7 @@ breakpoints:                 # real-pair NCC proposals and common-sample SSE spl
   # Both candidates need min_common_s of common samples; otherwise retain the current model.
   # Reporting uses the independent reporting guards and common before/after samples.
   # Fine correction freezes support over its box; expanding it recomputes all cells.
-  edge_s: 0.1                # exclude filter edges independently on each estimation time axis
+  edge_s: 0.2                # exclude filter edges independently on each estimation time axis
   min_search_s: 2
   min_shift_ms: 40
   min_gain: 0.2              # common-sample SSE reduction vs the best feasible constant-lag null
@@ -103,16 +100,17 @@ breakpoints:                 # real-pair NCC proposals and common-sample SSE spl
   min_misfit_removed: 0.10
 
 correction:                  # per segment an offset and clock rate correcting the authors' placement
-  rate_ppm: {min: -5000, max: 5000, coarse_step: 200, fine_step: 10}
+  rate_ppm: {min: -10000, max: 10000, coarse_step: 100, fine_step: 5}
   offset_ms: {min: -50, max: 50, coarse_step: 4, fine_step: 0.5}
   rate_plateau_tolerance: 0.0003   # NCC drop defining the selected peak's local rate/offset plateau spans
   # min_step_ppm bounds the next halving (including the first); enabled: false disables adaptation.
   rate_refinement: {enabled: true, min_points: 9, min_step_ppm: 0.5}  # halve sparse rate grids on frozen samples
   ellipse_fit_drop: 0.001    # quadratic fit/connectivity use max(this, rate_plateau_tolerance); no ellipse across basins
   peak_tie_tolerance: 1.0e-9
-  min_excitation: 0.1
+  min_excitation: 0.1  # reference-only diagnostic for direct fitting callers; no fit veto
   activity_window_s: 0.5
-  min_active_s: 3            # minimum moving time, rechecked on fixed common samples; otherwise no rate fit
+  min_active_s: 3  # weak-motion duration diagnostic; finite candidates remain applied
+  motion_thresholds: {acc: 0.1, angvel: 0.1}  # m/s^2 and rad/s; uncertainty diagnostics only
   margin_range_s: 1.5
   margin_exclude_ms: 250
 

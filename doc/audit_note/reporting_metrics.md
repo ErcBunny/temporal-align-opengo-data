@@ -1,6 +1,6 @@
 # 成对报告指标
 
-八个参考审计共享 `audit_core.reporting` 的报告契约，版本为 1。公式统一不表示不同信号、基线或数据集的 gain 可以直接排名。
+参考审计共享 `audit_core.reporting` 的报告定义。公式统一不表示不同信号、基线或数据集的 gain 可以直接排名。
 
 每个成对比较只构造一次最终共同支撑。before 和 after 的 NCC，以及适用的残差 RMS，均使用这些相同样本。联合 NCC 要求全部参与通道有效；逐通道 NCC 各自记录配对支撑。NCC 按通道去均值后汇总乘积与能量，RMS 是逐帧差向量范数的均方根。原信号、标准化及插值定义不随报告窗口重新估计。
 
@@ -8,19 +8,26 @@ index 的 RMS reduction 独立切换绝对下降量 `before − after` 与相对
 
 ## 窗口与有效性
 
-报告不预留搜索半径。`reporting.edge_guard_s` 仅控制各源录制首尾的滤波保护，六个审计为 0.1 s，Step2Motion 和 WHIP 为 0.2 s。这是经验值，不是自动滤波误差保证。报告排除原始缺失点，不额外扩大内部缺口；原有光学丢失、超量程等质量屏蔽保留。掩码在源记录的原生时钟上构造，再映射到评价网格。
+报告不预留搜索半径。`reporting.edge_guard_s` 仅控制各源录制首尾的滤波保护，参考审计统一为 0.2 s。这是经验值，不是自动滤波误差保证。报告排除原始缺失点，不额外扩大内部缺口；原有光学丢失、超量程等质量屏蔽保留。掩码在源记录的原生时钟上构造，再映射到评价网格。
 
 用于处理的填补值不成为观测；缺口和记录外查询不计分。walkway 等保留任务区间。脚对固定传感器样本、改变参考查询位置；Newton 等固定各自验证网格，分别检查所有源在两个放置下的有效性。不同记录范围、offset、rate 或缺口可改变最终覆盖率，因此不承诺跨 take 使用完全相同的时间区间。
 
 ## 记录与展示
 
-alignment 的 `reporting_contract_version` 为 1。每个比较声明实际 before 来源、评价时钟、原点、采样率、窗口和保护值，以及候选、before、after、共同帧数。契约版本 1 的 `gap_guard_s` 元数据固定为 0，表示不附加缺口邻域保护；它不是配置项。`support_runs` 是评价网格上的半开索引区间，可恢复具体样本；`support_duration_s` 为共同帧数/采样率，`coverage` 为共同帧数/候选帧数。插值后的帧数不等于独立观测数。
+每个比较声明实际 before 来源、评价时钟、原点、采样率、窗口和保护值，以及候选、before、after、共同帧数。`gap_guard_s` 元数据固定为 0，表示不附加缺口邻域保护；它不是配置项。`support_runs` 是评价网格上的半开索引区间，可恢复具体样本；`support_duration_s` 为共同帧数/采样率，`coverage` 为共同帧数/候选帧数。插值后的帧数不等于独立观测数。
 
-alignment 的 `reporting_summary` 按 take 等权汇总，仅在两侧 NCC 都可计算的共同集合上求中位数，并分别记录 paired、undefined、withheld、missing 数量。before/after 直方图使用同一可计算集合；表格仍可显示单侧有定义的数值。
+alignment 的 `reporting_summary` 按 take 等权汇总，仅在两侧 NCC 都可计算的共同集合上求中位数，并分别记录 paired、undefined、withheld、excluded、missing 数量。明确人工判错的负控制退出质量汇总及直方图，保留逐条结果；普通质量提示不触发这项排除。before/after 直方图使用同一可计算集合；表格仍可显示单侧有定义的数值。
 
 index 默认显示 ΔNCC，即 after-before，可切换相对增益 `(after-before)/abs(before)`。切换同时更新排序和直方图，与 offset 报告点切换独立。tooltip 和 take 页面说明实际支撑。
 
 空支撑的指标为 null；单帧和零去均值能量的 NCC 为 null，不能当作零相关。单帧的残差 RMS 仍可计算，但不表示有足够证据评价整段对齐。零 baseline NCC 的相对增益为 null，ΔNCC 仍可定义。
+
+## 窗口 NCC delta
+
+NCC delta 使用共享缺样处理：`ncc_delta.max_gap_s` 默认 0.1 s，只插值内部小缺口；
+保留原始传感器与参照的有效性掩码，大缺口和缺失端点不填。诊断低通在有效连续段内运行，
+无法计算的窗口断线，灰色 shading 标出这些窗口中心的并集，其他有效曲线仍显示。
+Force 诊断从原始总力开始；此规则不改变拟合、正式 NCC/RMS、validation 分数或重建。
 
 ## 决策与验证
 
@@ -28,15 +35,15 @@ index 默认显示 ΔNCC，即 after-before，可切换相对增益 `(after-befo
 
 报告窗口改变前后的信号比较须固定输入范围、处理段、缺口填补、姿态初始化、标准化和插值定义。被置 NaN 或切片前的数值在运行内保留；必要时用同一输入和算法重跑，不在裁短的报告片段上重新滤波或运行姿态估计。
 
-HUMAPS ball 是正式契约外的单侧诊断；HGOM crop/jump/cluster、UnderPressure ncc_in/out 及窗口 NCC delta 保留各自诊断定义，不混入正式配对 gain。
+HUMAPS ball 是正式契约外的单侧诊断；HGOM crop/jump/cluster、UnderPressure `ncc_officially_aligned_by_part`（`sync_window` / `extrapolated`）及窗口 NCC delta 保留各自诊断定义，不混入正式配对 gain。
 
 ## 序列化接口
 
 每个 take 的 `reporting` 是唯一规范位置，映射“比较路径 → 指标”；路径中的字面
-`reporting` 段被移除，`channels`、`fits`、`feet`、`validations`、`checks`、`sensors`
+`reporting` 段不进入指标键，`channels`、`fits`、`feet`、`validations`、`checks`、`sensors`
 等命名空间保留，用来区分同名脚、验证和独立设备拟合。消费者应按指标的 `name`、`role`
-及路径选择比较，不能假设八个数据集有相同的比较清单。pair 内不重复序列化这些元数据。
-`model.metrics` 描述共享评分契约，旧的信号说明保存在 `model.signal_metrics`。
+及路径选择比较，不能假设各数据集有相同的比较清单。pair 内不重复序列化这些元数据。
+`model.metrics` 描述共享评分契约；`model.signal_metrics` 保存信号说明。
 
 `origin_s` 是评价网格索引 0 在 `clock` 所指时钟上的时刻；索引 `i` 对应
 `origin_s + i/fps`。`sensor`/`insole` 表示从该传感器记录起点计时，
@@ -65,9 +72,9 @@ HUMAPS ball 是正式契约外的单侧诊断；HGOM crop/jump/cluster、UnderPr
 HUMAPS `ball_ncc` 是仅排除滤波边缘的评分窗上的单侧诊断，不属于
 `reporting`，不参与 `reporting_summary`。summary 只统计 `kind=paired`。
 
-版本 1 保留可直接重建掩码的半开区间列表，不以计数或摘要替代；JSON 中区间紧凑输出。
-改变样本支撑或字段含义、删除字段、更换支撑编码须提升契约版本；文案和不改变字段语义的
-序列化空白调整不提升版本。录制首尾经验保护不保证消除全部滤波误差；内部缺口邻域的
+`support_runs` 保留可直接重建掩码的半开区间列表，不以计数或摘要替代；JSON 中区间紧凑输出。
+改变样本支撑或字段含义、删除字段或更换支撑编码时，须同步更新重建脚本、消费者与测试；
+文案和不改变字段语义的序列化空白调整不需要改动。录制首尾经验保护不保证消除全部滤波误差；内部缺口邻域的
 滤波瞬态仍可能进入评分，当前不额外扩大内部缺口。
 
 ## 候选模型选择的共同支持
@@ -76,4 +83,4 @@ merge/misfit 比较两个候选仅排除滤波边缘和实际无效样本的 dec
 
 每对信号的 `decision_metrics` 中，`selection_comparisons` 记录原各自支持上的 NCC、共同支持上的两个 NCC、候选样本数、共同样本数、最小样本数、状态和实际决定。`support_runs` 是该 sensor 评价网格的半开帧区间，配合 `n_frames` 和 `fps` 可还原共同样本身份；网格索引加 `native_frame_origin` 得到原始 sensor 帧索引，用于 UnderPressure 的前后扩展网格。质量阈值继续使用选中模型自己的 decision 评分；公开的前后 NCC/RMS 仍使用独立的 paired reporting 支持。
 
-`quality.shift_edge_s` 与 `offset near search edge` 已移除：绝对 offset 不能表示继承中心附近的实际搜索边界。旧执行配置须删除该字段；`offset at grid end` 仍标记实际精搜 offset 平台达到边界的情况。WGPD 的 walkway 搜索范围独立配置，粗搜逐 lag 检查真实有效配对，不再按最大 lag 预裁 passes；设备归因检查拟合状态及实际 offset 平台边界。
+质量字段不使用 `quality.shift_edge_s` 或 `offset near search edge`：绝对 offset 不能表示继承中心附近的实际搜索边界。`offset at grid end` 标记实际精搜 offset 平台达到边界的情况。WGPD 的 walkway 搜索范围独立配置，粗搜逐 lag 检查真实有效配对，不按最大 lag 预裁 passes；设备归因检查拟合状态及实际 offset 平台边界。

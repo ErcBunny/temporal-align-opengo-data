@@ -22,7 +22,9 @@ def update_report(data, sig, res):
             channels = {}
             for c, key in [('acc', 'acc_local_raw'), ('angvel', 'gyr_local_raw')]:
                 channels[c] = R.on_sensor_grid(sig[f'{name}_insole_{c}_matched'], sig[f'{name}_smpl_{c}'],
-                    r['tau'], fps, sensor_valid=observed[c], name=c, residual=False)
+                    r['tau'], fps, sensor_valid=observed[c], name=c, residual=False,
+                    after_reference=sig[f'{name}_pair']['raw_references'][c].at(r['tau'])
+                        if f'{name}_pair' in sig else None)
         res[name] = R.with_reporting(r, metric, channels)
     nw = res['Newton']
     nw['decision_metrics'] = {'ncc': dict(nw['ncc'])}

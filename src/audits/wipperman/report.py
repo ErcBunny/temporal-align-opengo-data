@@ -1,7 +1,5 @@
 """Wipperman report, alignment release, sources, coverage and caveats from the L/R inference tables."""
 
-import json
-import shutil
 from pathlib import Path
 
 import pandas as pd
@@ -9,7 +7,7 @@ import pandas as pd
 from audit_core import lr_refine, lr_report as _lr_report
 
 from .data import CONDITIONS, TIMING
-from .settings import MODEL_SOURCE, resolve
+from .settings import resolve
 
 LABELS = _lr_report.LABELS
 label_of = _lr_report.label_of
@@ -27,15 +25,15 @@ ALIGNMENT_MODEL = {
     'correction': "R'[i] = R[i + c] on the restored full 10 ms grid, c = correction_rows = correction_ms / 10. "
                   'Frame indices are not original file row numbers. Positive c moves right data earlier; '
                   'empty beyond the export. All sampled right columns move together (pressure, acceleration, angular '
-                  'velocity, force, CoP); sparse steps[] columns stay as exported.',
+                  'velocity, force, CoP); discrete right steps[] event codes also move by exact rows, without interpolation.',
     **lr_refine.ALIGNMENT_MODEL,
-    'channels': 'force N, acceleration g, CoP fractions -0.5..0.5. The old CoP [%] header already stores fractions '
-                '(observed -0.46..0.41); no factor of 100 is applied.',
+    'channels': 'force N, acceleration g, CoP fractions -0.5..0.5. The CoP [%] header already stores fractions; '
+                'no factor of 100 is applied.',
     'short_recordings': 'if the wide sweep has no usable window, score +/-400 ms (head sweep plus injected shifts). '
                         'Unsearched outer shifts remain NaN; candidate-centred sweeps are still tried separately.',
     'timing': 'start_off_ms, span_diff_ms and end_off_ms are right minus left; timing uses 40 ms tolerance. '
               'These endpoint differences are hypotheses, not timing ground truth.',
-    'p_desync': 'Platt (zero-lag score) and logistic (sweep features within +/-200 ms), calibrated on the six '
+    'p_desync': 'Platt (zero-lag score) and logistic (sweep features within +/-200 ms), calibrated on the '
                 'audited public datasets with a balanced class prior. Applied here without retraining. The after '
                 'score uses the same curve and is a consistency check, not independent validation.',
 }
@@ -65,8 +63,8 @@ def coverage():
           'means there is no usable scoring window; those recordings stay as exported.'),
         s('raw exports with a missing or entirely empty foot', 'not corrected',
           'cannot score L/R without two feet; individual files and reasons are listed in excluded.'),
-        s('raw exports: sparse steps[] event columns', 'not corrected',
-          'event codes stay as exported, including the HC_04/04_f export; rederive events from corrected signals '
+        s('raw exports: right steps[] event column', 'corrected',
+          'stream-bound event codes follow their foot by exact rows, including the HC_04/04_f export; rederive events from corrected signals '
           'if their timing is needed.'),
         s('data/Moticon/*vGRF*.csv', 'not corrected',
           'processed stance-normalized curves; no continuous time axis to align or independently validate.'),
@@ -75,16 +73,6 @@ def coverage():
         s('data/GaitREC/*.csv', 'not corrected',
           'separate force-plate cohort, not simultaneous reference recordings of these insole participants.'),
     ]
-
-
-def model_provenance(out):
-    """Portable model identity and hashes; remove storage locations from older manifests on republication."""
-    path = out / 'model/provenance.json'
-    provenance = json.loads(path.read_text())
-    if provenance['source'] != MODEL_SOURCE:
-        provenance['source'] = MODEL_SOURCE
-        path.write_text(json.dumps(provenance, indent=2) + '\n')
-    return provenance
 
 
 def write_alignment(cfg):
@@ -100,6 +88,9 @@ def write_alignment(cfg):
     paths, excluded = inventory(root)
     files = {take_of(p): p.relative_to(root).as_posix() for p in paths}
     takes = _lr_report.recording_takes(c, files)
+    from audit_core.opengo import column_kinds
+    for take, result in takes.items():
+        result['column_kinds'] = column_kinds(root/files[take])
     flagged = lambda w, h: [k for k, t in takes.items() if t['p_desync'][w] and (t['p_desync'][w][h] or 0) >= 0.5]
     caveats = [
         alignfile.caveat('no ground truth', list(takes),
@@ -124,8 +115,8 @@ def write_alignment(cfg):
                          'of the score; the correction is one constant shift over the session.',
                          'leave the gap rows as exported.'),
         alignfile.caveat('step event columns', ['HC_04/04_f'],
-                         'sparse steps[] event codes stay on the original export timeline.',
-                         'derive events again from the corrected right signals where timing matters.'),
+                         'sparse steps[] event codes follow their foot by exact rows.',
+                         'inspect shifted events against the corrected right signals where timing matters.'),
         alignfile.caveat('constant shift only', list(takes),
                          'one constant shift per recording; drift and within-recording jumps are not fitted.',
                          'inspect local agreement throughout longer recordings before time-critical use.'),
@@ -135,7 +126,7 @@ def write_alignment(cfg):
                     description='Wipperman 2024: the right insole on the left insole\'s timeline, per insole '
                                 'text session: all it takes to build the left/right aligned data from the raw '
                                 'OpenGo exports (see model).',
-                    model=ALIGNMENT_MODEL, provenance=model_provenance(out),
+                    model=ALIGNMENT_MODEL,
                     excluded=excluded, takes=takes)
     print(f'alignment file: {out / ALIGNMENT_FILE}')
 
@@ -147,7 +138,8 @@ def write(cfg):
     out.mkdir(parents=True, exist_ok=True)
     config = Path(cfg['_path'])
     if config.resolve() != (out / 'config.yaml').resolve():
-        shutil.copyfile(config, out / 'config.yaml')
+        from audit_core.runner import copy_config
+        copy_config(config, out / 'config.yaml')
     model = out / 'model'
     s = cfg['session']
     md = ['# Wipperman 2024 L/R sync audit', '',
@@ -161,9 +153,9 @@ def write(cfg):
     md += ['## Excluded raw exports', '', table(pd.DataFrame(excluded)[['take', 'file', 'reason']]), '',
            'All other raw exports have individual plots, including recordings without a usable moving window. '
            'HC ids and OA ids are separate subjects. HC recording suffix: repeat plus f/n/s speed; OA: D1/D85 visit.',
-           '', 'Inference only: [model provenance and SHA-256 hashes](model/provenance.json). '
+           '', 'Inference only: the ImbalanSense L/R model. '
            'The encoder, normalization and calibrated heads are copied unchanged; no training or calibration here.',
-           '', 'The old CoP [%] columns contain fractions (-0.46..0.41), matching the trained model without scaling.', '']
+           '', 'The CoP [%] columns contain fractions, matching the trained model without scaling.', '']
     md += model_sections(cfg, model)
     md += exported_sections(cfg, out)
     md += corrected_sections(cfg, out)
@@ -186,15 +178,8 @@ def exported_sections(cfg, out):
 def corrected_sections(cfg, out):
     """Shared statistics with this dataset's established correction explanation."""
     def introduction(still_after):
-        return [
-              'The corrected session (the right foot moved by correction_rows) is scored again; the candidates are as '
-              'exported (0), head (+start_off: both feet started together) and tail (+end_off: both ended together), '
-              f'initial radius ±{cfg["wipperman"]["refine_ms"]} ms, rising boundaries expanded up to '
-              f'{cfg["wipperman"]["max_refine_ms"]} ms (also capped by a quarter estimated stride), requiring score '
-              'gain >=0.02 and rejecting whole/half-stride jumps. Weak selected scores <0.1 also get a bounded '
-              '300 ms / 30%-stride valley-crossing search, requiring score >=0.5 and >=75% window support '
-              '(at least 3 windows, best residual within 30 ms). The highest permitted score wins. Sessions still '
-              f'flagged after: ' + ', '.join(f'{h} {n}' for h, n in still_after.items()) + '.', '']
+        return [lr_refine.description(cfg['wipperman']),
+                'Sessions still flagged after: ' + ', '.join(f'{h} {n}' for h, n in still_after.items()) + '.', '']
     return _lr_report.corrected_sections(cfg, out, dataset='wipperman', introduction=introduction)
 
 

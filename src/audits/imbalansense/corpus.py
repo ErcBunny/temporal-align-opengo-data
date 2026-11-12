@@ -143,24 +143,15 @@ def read_underpressure(data_dir, name, take):
     """The text export on its repaired axis (audits.underpressure.data.read_insole(): rows placed by their time
     stamps on the snapped frame rate, the missing rows back as empty frames). S3's export labels its CoP columns [%]
     for the same -0.5..+0.5 values (their range and spread as the other subjects')."""
-    from audits.underpressure.data import take_files
-    subj, t = name.split('/')
-    path = take_files(resolve(data_dir), subj, t)['txt']
-    with open(path, encoding='utf-8') as f:
-        header = next(line for line in f if line.startswith('# time'))[2:].rstrip('\r\n').split('\t')
-    header = [h.replace('[%]', '[-0.5...+0.5]') if 'center of pressure' in h else h for h in header]
-    df = pd.read_csv(path, sep='\t', comment='#', header=None, names=header + ['_trailing'], index_col=False)
-    time = df['time'].to_numpy(np.float64)
-    step = float(np.diff(time).mean())
-    fps = min((50.0, 100.0), key=lambda fr: abs(1 / step - fr))
-    row_of = np.round((time - time[0]) * fps).astype(int)
-    if not all(c in df.columns for f in FEET for c in txt_columns(TXT_SIDE[f])):
-        raise ValueError('no CoP columns in the export')
+    from audits.underpressure.data import take_files, read_insole
+    path = take_files(resolve(data_dir), *name.split('/'))['txt']
+    native, df = read_insole(path, with_frame=True)
+    df.columns = [h.replace('[%]', '[-0.5...+0.5]') if 'center of pressure' in h else h for h in df.columns]
     out = {}
     for foot in FEET:
-        x = np.full((row_of[-1] + 1, 6), np.nan)
-        x[row_of] = df[txt_columns(TXT_SIDE[foot])].to_numpy(np.float64)
-        out[foot] = (x, fps)
+        x = np.full((len(native['data']), 6), np.nan)
+        x[native['row_of']] = df[txt_columns(TXT_SIDE[foot])].to_numpy(np.float64)
+        out[foot] = (x, native['fps'])
     return out
 
 
@@ -227,6 +218,10 @@ def on_grid(x, times, seg, grid):
 
 def take_runs(cfg, dataset, name, take):
     """The take's runs on the common grid: [(L (m, 6), R (m, 6), t0 on the reference clock)]; and a note."""
+    from audit_core.evidence import positive_exclusion
+    excluded = positive_exclusion(take)
+    if excluded:
+        return [], excluded
     pairs, origin = take_pairs(dataset, take)
     if not good_pair(pairs, cfg['corpus']['min_ncc'], cfg['corpus']['ignore_flags']):
         return [], 'not both feet corrected cleanly'
@@ -294,10 +289,17 @@ def build(cfg, datasets=None):
     return pd.concat(tables, ignore_index=True)
 
 
-def load(cfg):
-    """{dataset: (L, R, table)} from the cache."""
+def load(cfg, *, frozen_model=None):
+    """Load current training files, or the model's saved training arrays for calibration."""
     out = {}
     root = resolve(cfg['paths']['corpus'])
+    if frozen_model is not None:
+        from audit_core.lr_snapshot import frozen_paths
+        paths = frozen_paths(frozen_model, cfg['corpus']['datasets'])
+        for dataset, files in paths.items():
+            with np.load(files['npz']) as z:
+                out[dataset] = (z['L'], z['R'], pd.read_csv(files['csv'], dtype={'subject': str, 'take': str}))
+        return out
     for dataset in cfg['corpus']['datasets']:
         z = np.load(root / f'{dataset}.npz')
         out[dataset] = (z['L'], z['R'], pd.read_csv(root / f'{dataset}.csv', dtype={'subject': str, 'take': str}))

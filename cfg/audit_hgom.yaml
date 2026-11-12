@@ -3,12 +3,9 @@
 #
 # The audit always processes the selected sessions (data.subject) and then serves output.dir if run.serve is
 # set. To only serve pages already in output.dir, without processing them again:
-#   python -m http.server 8000 --bind 127.0.0.1 --directory <output.dir>
-# (open http://127.0.0.1:8000/, Ctrl+C to stop). That server lets browsers cache the pages: after a rerun,
+#   python -m http.server <port> --bind 127.0.0.1 --directory <output.dir>
+# (open http://127.0.0.1:<port>/, Ctrl+C to stop). That server lets browsers cache the pages: after a rerun,
 # reload with Ctrl+Shift+R. The audit's own server (run.serve) tells browsers to check for new pages every time.
-# (opencode and other coding agents probe http://127.0.0.1:8000/health to discover a local vLLM
-# server: with the pages served on 8000 that request is a 404 in this server's log, harmless; any
-# free port works)
 
 audit: hgom   # the audit src/run_audit.py runs (its main(): src/audits/hgom/run.py)
 
@@ -31,10 +28,9 @@ run:
 constants:
   g: 9.81            # m/s^2; the insole and Physilog acc are in g
 
-smoothing:           # both sides of every comparison (methods.match_omc): the acc and gyro vectors low-passed,
-                     # then their magnitudes. The acc: central_differences times a zero-phase Butterworth of
-                     # lowpass_hz and the 3-point kernel [1, 4, 1] / 6; the gyro: once each (the smoothing of an
-                     # OMC acc, from positions, and angular velocity, from orientations)
+smoothing:           # measured insole/Physilog pairs: one vector low-pass before each norm, no kernel.
+                     # Physilog-to-OMC: central_differences acc passes / one gyro pass,
+                     # plus the shared empirical [1,4,1]/6 kernel at the native OMC step.
   lowpass_hz: 7
   lowpass_order: 4
   central_differences: 2
@@ -48,7 +44,7 @@ physilog:            # the .BIN samples are int16; the header's per-sensor calib
   gyro_lsb_per_dps: 16.4
 
 methods:
-  insole_acc_signal: vqf_world  # vqf_world (offlineVQF), mahony_world, body: rotate if selected, filter XYZ, then norm
+  insole_acc_signal: vqf_world  # shared raw IMU acc: vqf_world (offlineVQF), mahony_world, body; rotate, filter XYZ, norm
   match_omc: true            # the smoothing above (false: as recorded)
   foot_channels: [acc, angvel]  # what an insole is fitted on against its foot Physilog, any of acc (|acc|) and
                                 # angvel (|angular velocity|); several: each standardized, one multichannel NCC
@@ -58,6 +54,7 @@ plates:                      # the force plates of the trials, assigned to the f
                              # in its box (none where both or neither do)
 
 omc:                         # the OMC references of the QTM anchors (the smoothing section's low-pass and central
+  vector_hampel: rotation_invariant  # coordinate is an explicit alternative policy
                              # differences): the frame steps passed through a Hampel filter first (a step deviating
                              # from the median of the steps within glitch_window_s either side by more than
                              # glitch_sigmas times their spread is replaced by that median: labelling glitches drop
@@ -87,15 +84,15 @@ qtm:                         # the master clock on the QTM clock (the time base)
                              # stamps are a frame off at times), and each cluster's own peak is within this many
                              # frames of it
   skip_sessions: []          # sessions without a QTM line, as 'session: why' (shown on its page and the index). A
-                             # session whose anchors lie on one side (P09: its end rod impact is cropped and no trial
+                             # session whose anchors lie on one side (an end rod impact is cropped and no trial
                              # is uncropped) is not skipped: its rate is the median of the sessions with the same
                              # master, its offset from its anchors
 
 clock:                       # each insole's coarse lag against its foot Physilog, placed by the absolute times:
                              # the NCC maximum of the whole recordings within +/- (insole_search_s +
                              # physilog_search_s), the two wall clocks' errors added
-  insole_search_s: 25        # the insoles' wall clock is a few s off true time
-  physilog_search_s: 45      # the Physilog header's clock is tens of s off
+  insole_search_s: 25        # the insoles' wall clock can be offset from true time
+  physilog_search_s: 45      # the Physilog header's clock can be far off
   margin_exclude_s: 0.4      # the coarse peak's margin: its NCC over the best at least this far away
 
 # Each insole on the master Physilog's clock, against its foot Physilog (LF, RF; on the master clock by the sync
@@ -103,7 +100,7 @@ clock:                       # each insole's coarse lag against its foot Physilo
 # half a frame), the Physilog placed at the coarse lag, then the breakpoint search, the drift merge, the misfit
 # check and the correction (audit_core) around it
 reporting:                  # empirical reporting support only; never a search-radius crop
-  edge_guard_s: 0.1        # each source recording, on its native clock
+  edge_guard_s: 0.2        # each source recording, on its native clock
 
 breakpoints:                 # real-pair NCC proposals and common-sample SSE split checks, per foot
   max_shift_s: 0.5           # shift search range, +/- around each segment's center (the parent split's shift); the
@@ -112,7 +109,7 @@ breakpoints:                 # real-pair NCC proposals and common-sample SSE spl
   # Both candidates need min_common_s of common samples; otherwise retain the current model.
   # Reporting uses the independent reporting guards and common before/after samples.
   # Fine correction freezes support over its box; expanding it recomputes all cells.
-  edge_s: 0.1                # exclude filter edges independently on each estimation time axis
+  edge_s: 0.2                # exclude filter edges independently on each estimation time axis
   min_search_s: 2            # no breakpoint search when less than this is left
   min_shift_ms: 40           # a breakpoint needs the shift to jump by at least this much
   min_gain: 0.2              # common-sample SSE reduction vs the best feasible constant-lag null
@@ -132,16 +129,17 @@ correction:                  # per segment an offset and a clock rate, each segm
   # of it) over the smallest box around the coarse points within max(rate_plateau_tolerance, ellipse_fit_drop) of
   # the best, a coarse step beyond it; widen if the top reaches an interior box edge.
   # Reselect support and recompute the entire wider box; coarse proposals may miss narrow peaks.
-  rate_ppm: {min: -2000, max: 2000, coarse_step: 100, fine_step: 5}  # the insole clock against the master's
+  rate_ppm: {min: -10000, max: 10000, coarse_step: 100, fine_step: 5}  # the insole clock against the master's
   offset_ms: {min: -50, max: 50, coarse_step: 4, fine_step: 0.5}  # around each segment's breakpoint-search shift
   rate_plateau_tolerance: 0.0003   # NCC drop defining the selected peak's local rate/offset plateau spans
   # min_step_ppm bounds the next halving (including the first); enabled: false disables adaptation.
   rate_refinement: {enabled: true, min_points: 9, min_step_ppm: 0.5}  # halve sparse rate grids on frozen samples
   ellipse_fit_drop: 0.001    # quadratic fit/connectivity use max(this, rate_plateau_tolerance); no ellipse across basins
   peak_tie_tolerance: 1.0e-9 # grid points within this of the maximum NCC tie with it (the middle of a flat top)
-  min_excitation: 0.1        # m/s^2; a frame moves when the reference changes this much (RMS) over min_shift_ms
+  min_excitation: 0.1  # reference-only diagnostic for direct fitting callers; no fit veto
   activity_window_s: 0.5     # window of that RMS
-  min_active_s: 3            # minimum moving time, rechecked on fixed common samples; otherwise no rate fit
+  min_active_s: 3  # weak-motion duration diagnostic; finite candidates remain applied
+  motion_thresholds: {acc: 0.1, angvel: 0.1}  # m/s^2 and rad/s; uncertainty diagnostics only
   margin_range_s: 1.5        # NCC peak margin: lags searched, +/-
   margin_exclude_ms: 250     # NCC peak margin: the secondary peak is at least this far from the main one
 

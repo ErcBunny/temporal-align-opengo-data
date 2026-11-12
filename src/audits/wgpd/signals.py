@@ -3,7 +3,7 @@
 import numpy as np
 from scipy.fft import next_fast_len
 
-from audit_core import fitting, inertial, sigproc
+from audit_core import fitting, inertial, sigproc, pair, reporting, policy
 
 from . import settings as S
 from .settings import FEET, FPS
@@ -26,7 +26,7 @@ def fit_magnitude(v, ok):
     band."""
     y = np.where(ok[:, None], v, np.nan)
     if S.FIT_LP_HZ > 0:
-        y = sigproc.lowpass(sigproc.bridge_gaps(y), FPS, S.FIT_LP_HZ, S.FIT_LP_ORDER)
+        y = policy.filter_signal(sigproc.bridge_gaps(y), FPS, cutoff_hz=S.FIT_LP_HZ, order=S.FIT_LP_ORDER)
     return np.where(ok, np.linalg.norm(y, axis=1), np.nan)
 
 
@@ -43,21 +43,30 @@ def extract(data):
         has, ok = f['data'], f['xsens_ok']
         norm = lambda v, mask: np.where(mask, np.linalg.norm(displayed(np.where(mask[:, None], v, np.nan)), axis=1),
                                         np.nan)
-        acc = sigproc.bridge_gaps(np.where(has[:, None], f['acc'], np.nan))
-        gyr = sigproc.bridge_gaps(np.where(has[:, None], f['gyr'], np.nan))
-        smooth = ((lambda a: sigproc.lowpass(a, FPS, S.FIT_LP_HZ, S.FIT_LP_ORDER))
+        observed = f.get('insole_observed', reporting.imu_observations(f['acc'], f['gyr'], has))
+        acc_ok, gyr_ok = observed['acc'], observed['angvel']
+        original_x = f.get('xsens_observed', dict(acc=ok, angvel=ok))
+        xobserved = reporting.imu_observations(
+            np.where(original_x['acc'][:, None], f['xacc'], np.nan),
+            np.where(original_x['angvel'][:, None], f['xgyr'], np.nan))
+        smooth = ((lambda a: policy.filter_signal(a, FPS, cutoff_hz=S.FIT_LP_HZ, order=S.FIT_LP_ORDER))
                   if S.FIT_LP_HZ > 0 else (lambda a: a))
-        insole_acc = inertial.insole_acc_magnitude(acc, gyr, FPS, smooth)
+        insole_acc = inertial.measured_acc_magnitude(f['acc'], f['gyr'], FPS, smooth,
+            acc_mask=acc_ok, gyr_mask=gyr_ok)
+        reference_acc = inertial.measured_acc_magnitude(f['xacc'], f['xgyr'], FPS, smooth,
+            acc_mask=original_x['acc'], gyr_mask=original_x['angvel'])
         s = dict(data=has, xsens_ok=ok,
-                 acc=norm(f['acc'], has), angvel=norm(f['gyr'], has),
-                 acc_lp=np.where(has, insole_acc, np.nan), angvel_lp=fit_magnitude(f['gyr'], has),
-                 xacc=norm(f['xacc'], ok), xangvel=norm(f['xgyr'], ok),
-                 xacc_lp=fit_magnitude(f['xacc'], ok), xangvel_lp=fit_magnitude(f['xgyr'], ok))
-        channels = sigproc.foot_channels({c: s[c] for c in sigproc.FOOT_CHANNEL_NAMES},
-                                         {c: s[f'{c}_lp'] for c in sigproc.FOOT_CHANNEL_NAMES},
-                                         {c: s[f'x{c}_lp'] for c in sigproc.FOOT_CHANNEL_NAMES})
-        s['fit_display'] = channels[0]
-        s['fit'], s['fit_ref'] = sigproc.bridge_gaps(channels[1]), sigproc.bridge_gaps(channels[2])
+                 acc=norm(f['acc'], acc_ok), angvel=norm(f['gyr'], gyr_ok),
+                 acc_lp=np.where(acc_ok, insole_acc, np.nan), angvel_lp=fit_magnitude(f['gyr'], gyr_ok),
+                 xacc=norm(f['xacc'], xobserved['acc']), xangvel=norm(f['xgyr'], xobserved['angvel']),
+                 xacc_lp=reference_acc,
+                 xangvel_lp=fit_magnitude(f['xgyr'], xobserved['angvel']))
+        prepared = pair.prepare({c: s[c] for c in sigproc.FOOT_CHANNEL_NAMES},
+            {c: s[c+'_lp'] for c in sigproc.FOOT_CHANNEL_NAMES},
+            {c: s['x'+c+'_lp'] for c in sigproc.FOOT_CHANNEL_NAMES}, FPS, FPS,
+            sensor_observed=observed, reference_observed=xobserved)
+        s.update(prepared)
+        s['fit_display'], s['fit'] = prepared['shown'], prepared['fitted']
         sig[foot] = s
     return sig
 
@@ -140,7 +149,9 @@ def force_series(f):
     filtering/display only: audit() carries f['data'] separately through warping."""
     raw = f['force']
     inside = np.zeros(len(raw), bool)
-    inside[np.argmax(f['data']):len(raw) - np.argmax(f['data'][::-1])] = True
+    observed = f.get('force_data', np.isfinite(raw))
+    if observed.any():
+        inside[np.argmax(observed):len(raw)-np.argmax(observed[::-1])] = True
     return raw, np.where(inside, sigproc.lowpass(sigproc.bridge_gaps(raw), FPS), np.nan)
 
 

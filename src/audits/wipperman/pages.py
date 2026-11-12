@@ -13,7 +13,6 @@ from audit_core.lr_pages import apply_display, p_text, write_session_index
 from .report import ALIGNMENT_FILE, LABELS, OUTPUTS, label_of, timing_text
 from .settings import physical_cores, resolve
 
-# Compatibility export of the formatter previously defined here.
 num = _lr_pages.num
 
 roc = _lr_pages.roc
@@ -51,7 +50,7 @@ def training_page(out, model):
     fig, epochs, best = _lr_pages.training_figure(model)
     summary_page(
         fig, out / 'training.html',
-        f'Model training: the shared L/R encoder on six audited public datasets ({epochs} epochs; best.pt at epoch '
+        f'Model training: the shared L/R encoder on audited public datasets ({epochs} epochs; best.pt at epoch '
         f'{best}, dashed); no ImbalanSense or Wipperman data, no retraining here',
         note='The L/R encoder and the two P(desync) heads were trained once, by the ImbalanSense audit\'s pipeline, on '
              'hgom, humaps, kedl, prism, underpressure and wgpd (each foot moved onto its reference clock by its audit '
@@ -63,10 +62,10 @@ def calibration_page(out, model, cfg):
     fig, n = _lr_pages.calibration_figure(model, cfg, OUTPUTS, LABELS)
     summary_page(
         fig, out / 'calibration.html',
-        f'Model calibration: the six audited public datasets\' held-out test subjects ({n} sessions, the right foot '
+        f'Model calibration: the audited public datasets\' held-out test subjects ({n} sessions, the right foot '
         'shifted); no ImbalanSense or Wipperman data',
         note='These are sessions of the held-out test subjects of hgom, humaps, kedl, prism, underpressure and wgpd, '
-             'each with the right foot shifted; the heads were fitted on the validation subjects of those six '
+             'each with the right foot shifted; the heads were fitted on the validation subjects of those '
              'datasets. Neither ImbalanSense nor Wipperman has L/R ground truth, so neither is part of this '
              'calibration: both audits only score their sessions with it.')
 
@@ -100,7 +99,7 @@ def index_notes(out, cfg, table):
         section('Raw channels and sessions', 'HC repeats and OA visits are scored separately', [
             'HC_<id>/<repeat>_<f|n|s>: fast, normal, slow; OA_<id>/<D1|D85>: study visit. '
             'Subject ids include cohort to keep HC and OA distinct.',
-            'CoP headers say [%] but store fractions (-0.46..0.41); no scaling is applied.',
+            'CoP headers say [%] but store fractions; no scaling is applied.',
             'The model was calibrated on other datasets. Endpoint differences are hypotheses, not ground truth. '
             'After-correction probabilities are a consistency check using the same learned score.']),
         section('Adaptive refinement', 'bounded extension of still-rising candidate boundaries', [
@@ -131,14 +130,13 @@ def index_notes(out, cfg, table):
             'Negatives: the right foot shifted 30-200 ms (never near a whole or half stride).',
             'A session\'s curve: the score of L[i] against R[i + s] per shift s, averaged over its usable windows. '
             f'P(desync): a Platt head on the zero-lag score and a logistic head on the sweep within ±{s["span_ms"]} '
-            'ms (zero-lag and best score, |best shift|, peak sharpness), fitted on the six audited public datasets\' '
+            'ms (zero-lag and best score, |best shift|, peak sharpness), fitted on the audited public datasets\' '
             'validation subjects and applied here unchanged.']),
-        section('Training', f'the shared model\'s training on six audited public datasets (ImbalanSense and Wipperman '
+        section('Training', f'the shared model\'s training on audited public datasets (ImbalanSense and Wipperman '
                 f'are not in the corpus): {len(m)} epochs, best validation AUROC {m["val_auc"].max():.4f} per window '
                 '(Wipperman is not retrained): <a href="training.html">training</a>',
-                ['Details: <a href="report.md">report.md</a>; unchanged model hashes: '
-                 '<a href="model/provenance.json">provenance.json</a>.']),
-        section('Calibration', f'the six audited public datasets\' held-out test subjects (ImbalanSense and Wipperman '
+                ['Details: <a href="report.md">report.md</a>.']),
+        section('Calibration', f'the audited public datasets\' held-out test subjects (ImbalanSense and Wipperman '
                 f'are not part of it): synced: |shift| <= {s["synced_max_ms"]:g} ms, desynced: >= '
                 f'{s["desync_min_ms"]:g} ms: <a href="calibration.html">calibration</a>', held),
         section('Wipperman', f'{len(table)} sessions; the logistic head flags {n_flag} as desynced: '

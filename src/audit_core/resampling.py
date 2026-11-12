@@ -1,8 +1,8 @@
 """Segment-local interpolation with explicit existing missing-sample policies.
 
 No policy interpolates across a correction breakpoint. Later segments overwrite
-earlier segments where they overlap; a segment without the required samples is
-skipped. These policies describe values used for display/validation, not fitting
+earlier segments where they overlap, including missing values. A singleton is
+retained only at its timestamp. These policies describe values used for display/validation, not fitting
 or empirical reporting support.
 """
 
@@ -14,33 +14,42 @@ def on_grid(values, times, segments, grid, *, missing='propagate'):
 
     propagate: interpolate original values, including NaN neighbours.
     neighbors: interpolate finite values, but require both original neighbours;
-        fewer than two finite samples leave the previous output untouched.
+        singletons support their timestamp only; all-missing segments retain NaN.
     bridge: as neighbors, permitting interpolation through missing samples.
-    filled_neighbors: fill each segment first, then mask missing neighbours;
-        retains the KEDL filter-input policy, including all-missing errors.
+    filled_neighbors: retained KEDL policy name, equivalent to neighbors now
+        that no pre-fill step remains; all-missing segments stay NaN.
     """
     if missing not in ('propagate', 'neighbors', 'bridge', 'filled_neighbors'):
         raise ValueError(f'Unknown missing-sample policy: {missing}')
     values, times, grid = np.asarray(values), np.asarray(times), np.asarray(grid)
-    out = np.full((len(grid),) + values.shape[1:], np.nan)
+    out = np.full((len(grid),)+values.shape[1:], np.nan)
     for a, b in segments:
-        inside = (grid >= times[a]) & (grid <= times[b - 1])
-        y, t = values[a:b], times[a:b]
-        if missing == 'propagate':
-            out[inside] = interpolate(grid[inside], t, y)
+        if b <= a:
             continue
-        if y.ndim != 1:
-            raise ValueError('Missing-sample policies require a scalar series')
-        valid = np.isfinite(y)
-        if missing == 'filled_neighbors':
-            from .sigproc import bridge_gaps
-            v = np.interp(grid[inside], t, bridge_gaps(y))
-        else:
-            if valid.sum() < 2:
+        t = times[a:b]
+        eps = 32*np.finfo(float).eps*max(1., np.max(np.abs(t)))
+        inside = np.flatnonzero((grid >= t[0]-eps) & (grid <= t[-1]+eps))
+        query = np.clip(grid[inside], t[0], t[-1])
+        out[inside] = np.nan  # ownership includes a later segment's missing values
+        original_shape = values.shape[1:]
+        columns = values[a:b].reshape(b-a, -1)
+        placed = np.full((len(inside), columns.shape[1]), np.nan)
+        for c, y in enumerate(columns.T):
+            valid = np.isfinite(y)
+            if not valid.any():
                 continue
-            v = np.interp(grid[inside], t[valid], y[valid])
-        supported = True if missing == 'bridge' else np.interp(grid[inside], t, valid.astype(float)) > 1 - 1e-9
-        out[inside] = np.where(supported, v, np.nan)
+            if valid.sum() == 1:
+                j = np.flatnonzero(valid)[0]
+                exact = np.abs(query-t[j]) <= eps
+                placed[exact, c] = y[j]
+                continue
+            if missing == 'propagate':
+                placed[:, c] = np.interp(query, t, y)
+            else:
+                v = np.interp(query, t[valid], y[valid])
+                supported = True if missing == 'bridge' else np.interp(query, t, valid.astype(float)) > 1-1e-9
+                placed[:, c] = np.where(supported, v, np.nan)
+        out[inside] = placed.reshape((len(inside),)+original_shape)
     return out
 
 

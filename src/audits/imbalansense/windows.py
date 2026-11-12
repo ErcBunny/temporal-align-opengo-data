@@ -1,4 +1,4 @@
-"""Compatibility exports for the shared L/R windows implementation."""
+"""Shared L/R windows implementation."""
 
 from audit_core.lr_windows import (
     CAND_STEP,

@@ -23,7 +23,7 @@ def index_notes(n_takes, skipped, out_dir, alignment):
     refs = '; '.join(f'<i>{figures.NEWTON_LABELS[r]}</i>: {NEWTON_DESCRIPTIONS[r]}' for r in NEWTON_REFS)
     acc = f"insole IMU {m('|<i>a</i>|·<i>g</i>')} vs Xsens foot {m('|<i>a</i> + <i>g</i><i>ẑ</i>|')}"
     removed = m('1 − (1 − NCC<sub>with</sub>) / (1 − NCC<sub>without</sub>)')
-    sensor = 'low-passed like the Xsens position' if S.MATCH_REFERENCE else 'as read'
+    sensor = 'low-passed like the Xsens position, with the shared native-step empirical matching kernel' if S.MATCH_REFERENCE else 'as read'
     sections = [
         indexnotes.section('Column groups', f'{feet} · {newton} (validation)', [
             f'<b>{feet}</b>: {acc}, per foot.{indexpage.foot_channels_html("Xsens")} Before: the authors’ sync '
@@ -49,7 +49,7 @@ def index_notes(n_takes, skipped, out_dir, alignment):
             'Xsens', 'insole', 'an insole sample at <i>t</i> (its time as aligned by the authors)',
             'The rate is a correction of the clock rate the authors’ alignment implies. '
             'The index midpoint uses the insole file’s segment bounds, excluding virtual fitting padding.',
-            inactive='holds the nearest active segment’s line at its centre, or its integer-lag shift if no segment is active'),
+            inactive='retains its own entering integer-lag shift, composed with the official affine map'),
         indexnotes.ncc_section(
             indexnotes.reporting_window(), [f'The insole side {sensor}.'],
             before='as aligned by the authors'),
@@ -103,8 +103,9 @@ ALIGNMENT_MODEL = {
                 'used: each segment is fitted on its own; rate_plateau_width_ppm: the width of its plateau, its '
                 'uncertainty (a short segment\'s is wide); clock_rate_ppm: the insole clock against Xsens in the '
                 'segment, official_rate_ppm - rate_ppm; null: an inactive segment.',
-    'active': 'false: insufficient motion, samples or defined NCC (fit_status); no fitted rate. Holds the nearest '
-              'active segment\'s line at its centre, or the integer-lag shift if no segment is active.',
+    'active': 'false: uncomputable normalization, insufficient samples or undefined NCC (fit_status); no fitted '
+              'local rate. Retains its own entering coarse shift and the official affine mapping. Weak but finite '
+              'candidates stay active with uncertainty flags.',
     'metrics': 'ncc: zero-lag NCC of the fitted insole acc/angvel channels vs their Xsens references at the insole IMU, '
                'officially aligned / corrected, on the common support recorded in reporting;  ncc_officially_aligned_by_part: officially aligned, over the rows inside / '
                'outside the sync window; rms: the residual RMS (m/s^2), officially aligned / corrected; '
@@ -130,7 +131,7 @@ def sources():
         'S1-insoles/S1/sync.csv/<take>.csv, S1-mocap-mvnx/S1/xsens.mvnx/<take>.mvnx, ...: pass it as DATA_DIR.',
         'github.com/InterDigitalInc/UnderPressure (parsing.py, preprocess.py). Not needed, and do not read the '
         'insole files with its parser where timing matters: it takes the rows as the frames and closes up the rows '
-        'the file misses, which shifts everything after them (reconstruct.py places each row by its time stamp). '
+        'the file misses, which shifts everything after them (src/reconstruct.py places each row by its time stamp). '
         "Its sync.csv points are this file's starting point (model: official_map).")
 
 
@@ -175,8 +176,13 @@ def write_alignment(path, results, skipped, config):
         segments = []
         for (a, b), k, (intercept, slope) in zip(s['insole_segs'], s['seg_index'], s['maps']):
             segments.append(dict(start_frame=int(a), end_frame=int(b), centre_s=num(s['centres_x'][k]),
+                                 applied=True, entering_offset_ms=num(s.get('entering_offsets', s['offsets'])[k]),
+                                 fallback=None if s['active'][k] else (
+                                     'retain entering coarse shift and no fitted local rate; official affine map retained'),
                                  active=bool(s['active'][k]), fit_status=s['fit_status'][k],
                                  fine_samples=s['fine_samples'][k], rate_search=s['rate_search'][k], offset_ms=num(s['offsets'][k]),
+                                 motion_evidence=(s.get('motion_evidence', [])[k]
+                                                  if k < len(s.get('motion_evidence', [])) else {}),
                                  offset_plateau_ms=span(s['offset_spans'][k]), rate_ppm=num(s['rates'][k]),
                                  rate_plateau_ppm=span(s['rate_spans'][k]),
                                  rate_plateau_width_ppm=num(s['rate_widths'][k]),
@@ -184,9 +190,11 @@ def write_alignment(path, results, skipped, config):
                                  peak_ellipse=None if s['ellipses'][k] is None else dict(
                                      area_ms_ppm=num(s['ellipses'][k]['area']), tilt=num(s['ellipses'][k]['tilt'])),
                                  xsens_time_s=dict(intercept=num(intercept), per_frame=num(slope))))
-        breakpoints = [dict(frame=int(a), xsens_time_s=num(ts), step_ms=num(step))
-                       for (a, _), (ts, step) in zip(s['insole_segs'][1:], s['breakpoints'])]
+        breakpoints = [dict(frame=int(a), xsens_time_s=num(ts), step_ms=num(step),
+                           location=s.get('breakpoint_locations', [])[k] if k < len(s.get('breakpoint_locations', [])) else None)
+                       for k, ((a, _), (ts, step)) in enumerate(zip(s['insole_segs'][1:], s['breakpoints']))]
         return dict(segments=segments, official_rate_ppm=num(s['official_rate']),
+                    normalization=s.get('normalization'), motion_evidence=s.get('motion_evidence', []),
                     sync_frames=list(s['sync_frames']), breakpoints=breakpoints,
                     candidates=dict(xsens_time_s=[num(t) for t, _ in s['candidates']],
                                     step_ms=[num(d) for _, d in s['candidates']],

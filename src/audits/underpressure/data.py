@@ -72,7 +72,7 @@ def fill_missing(x):
     return np.interp(i, i[ok], x[ok])
 
 
-def read_insole(path):
+def read_insole(path, with_frame=False):
     """The Moticon text export on its repaired time axis: the frame rate the mean time step snapped to
     INSOLE_FRAMERATES, as the official parser; each row put on that grid by its time stamp, so the rows
     missing from the file (the time jumping by more than one step) come back as empty frames; the empty
@@ -81,7 +81,8 @@ def read_insole(path):
     had empty force cells (filled) and which held all six original IMU components (imu_data);
     the frame rate; the frame of each row of the file (row_of: to take the authors' sync rows to the
     frames); which frames are rows of the file (data: the others only keep the axis continuous); and the
-    gaps as (row of the file after it, its frame, frames put back)."""
+    gaps as (row of the file after it, its frame, frames put back). With ``with_frame`` also returns the
+    parsed export table, so callers needing its native columns do not read the file twice."""
     with open(path, encoding='utf-8') as f:
         header = next(line for line in f if line.startswith('# time'))[2:].rstrip('\r\n').split('\t')
     df = pd.read_csv(path, sep='\t', comment='#', header=None, names=header + ['_trailing'], index_col=False,
@@ -110,7 +111,7 @@ def read_insole(path):
         gyr, gyr_ok = column([f'{side} angular {c}[dps]' for c in 'XYZ'])
         out[side] = dict(acc=acc, gyr=gyr, imu_data=acc_ok & gyr_ok, acc_data=acc_ok, gyr_data=gyr_ok,
                          force=fill_missing(force), filled=~np.isfinite(force))
-    return out
+    return (out, df) if with_frame else out
 
 
 MVNX_FRAME = re.compile(r'<frame time="(\d+)" index="(\d*)" type="([^"]+)">\s*<orientation>([^<]*)</orientation>'

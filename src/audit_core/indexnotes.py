@@ -37,13 +37,29 @@ def coverage_sections(alignment):
         f'<b>{k.replace("_", " ").capitalize()}</b>: {html.escape(src[k])}' for k in ('get', 'data_dir', 'authors_code')
     ])] if src else []
     out += [section('Coverage', ', '.join(f'{n} {s}' for s, n in count.items() if n) + ' (streams of the dataset); '
-                   f'rebuild the corrected data with {alignment.parent.name}/reconstruct.py (standalone)',
+                   'rebuild the corrected data with the repository\'s src/reconstruct.py (standalone; it is not '
+                   'copied into this release)',
                    [f'<b>{html.escape(x["stream"])}</b> ({x["status"]}): {html.escape(x["note"])}' for x in streams])]
     if items:
         out.append(section('Caveats', ', '.join(f'{html.escape(c["what"])} ({c["n"]})' for c in items) +
                            '; the takes are listed in the alignment file',
                            [f'<b>{html.escape(c["what"])}</b> ({c["n"]}): {html.escape(c["meaning"])} '
                             f'<i>What to do</i>: {html.escape(c["advice"])}' for c in items]))
+    policy = doc.get('model', {}).get('preprocessing', {}).get('parameter_policy')
+    if policy and policy['reference_roles']:
+        effective = policy['effective_settings']
+        filters = {k: effective[k] for k in ('smoothing', 'omc', 'xsens', 'methods', 'signals') if k in effective}
+        out.append(section('Processing policy', policy['analysis_bandwidth'], [
+            html.escape(doc['model']['preprocessing']['filter_passes']),
+            'Stage roles: ' + html.escape(json.dumps(policy['reference_roles'])),
+            'Effective filter settings: ' + html.escape(json.dumps(filters)),
+            'Effective correction/search settings: ' + html.escape(json.dumps({k: effective[k]
+                for k in ('breakpoints', 'correction', 'reporting') if k in effective})),
+            *[html.escape(f'{x["parameter"]}: {x.get("value", "separate validation role")}. {x["reason"]}')
+              for x in policy['exceptions']],
+            'Optical/BVH poses use rotation-invariant Hampel processing; measured inertial and '
+            'inertial-derived references retain their source observations without optical outlier replacement.'
+        ]))
     return out
 
 
@@ -55,12 +71,12 @@ def notes_html(title, n_takes, out_dir, alignment, sections):
         file = f'<a href="{alignment.resolve().relative_to(out_dir.resolve()).as_posix()}">{alignment.name}</a>'
     except ValueError:
         file = str(alignment)
-    sections = coverage_sections(alignment) + [section('Insole acceleration', acceleration_description(), [
+    sections = coverage_sections(alignment) + [section('Measured IMU acceleration', acceleration_description(), [
         'Selected by methods.insole_acc_signal: vqf_world (default), mahony_world, or body. '
-        'World-frame methods rotate the raw insole acceleration before the dataset component filter and norm; '
+        'World-frame methods rotate raw measured acceleration before the dataset component filter and norm; '
         'body filters the recorded components before the norm. Gravity is retained. '
-        'This selection affects the insole acceleration used for alignment; reference IMUs and angular speed '
-        'keep their existing processing. The released-curves view keeps the original sensor magnitudes.'
+        'The same selection covers insoles, Physilog, Xsens DorsalFoot and Delsys raw acceleration. '
+        'Already-world and position-derived vectors retain their frames; angular speed uses body components. The released-curves view keeps the original sensor magnitudes.'
     ])] + list(sections)
     return (f'<h3>{title} ({n_takes} takes) <span class="sub">· settings: <a href="config.yaml">config.yaml</a> · '
             f'alignment file (all it takes to build the aligned data): {file} · search: a take’s correction '
@@ -160,10 +176,9 @@ def offset_rate_section(reference, sensor='sensor', sample=None, rate_note='', s
             'the same minimum sample count and use one fixed sensor '
             'sample set valid throughout the box; the entire query interval must remain in one reference '
             'valid run. Offset/rate search and peak margin directly evaluate native-grid cubic polynomials '
-            'without dense-grid linear interpolation. The supplied fitting reference mask defines the knots, '
-            'including any dataset-specific recording-edge exclusions; fitting-internal query guards do not '
-            'remove additional knots. Shared reporting uses the same coefficient representation on CPU, '
-            'while dataset-specific report inputs, masks and interpolation retain their own definitions. '
+            'without dense-grid linear interpolation. Original finite/quality masks define the native knots; '
+            'recording-edge and query guards leave coefficients unchanged. Pair reports query the same native '
+            'reference using frozen channel normalization and independent reporting support. '
             'Cubic interpolation never crosses gaps. Widening reselects samples and '
             'recomputes the whole box. Final parameters, plateaus and ellipse use this same support. '
             'Estimation excludes filter edges only. Display layers show deviations from their own maxima; '
@@ -180,6 +195,7 @@ def offset_rate_section(reference, sensor='sensor', sample=None, rate_note='', s
                if P.RATE_REFINEMENT['enabled'] else 'Adaptive rate refinement is disabled. ')
             + 'If new midpoint NCC is undefined, the last finite grid is retained on the same samples. '
             'If sub-grid evaluation is undefined, its best evaluated rate/offset grid point is used. '
+            'A partially undefined initial common grid keeps its best finite cell. '
             'rate refinement undefined and rate_search.failures record these fallbacks; their ellipse is '
             'withheld, while the valid correction remains active. '
             + 'Separate near-optimal basins are retained; '
@@ -190,11 +206,10 @@ def offset_rate_section(reference, sensor='sensor', sample=None, rate_note='', s
             f'the selected peak’s local plateau spans (rates and offsets within {P.RATE_PLATEAU_TOL:g} of the best, min and max). '
             'No ellipse is reported for disconnected regions, fewer than 10 near-top cells, or a quadratic without '
             'a valid peak. Inactive segments have no completed fine search and no ellipse.',
-            f'* after an offset: an inactive segment. Motion must last at least {P.MIN_ACTIVE_S:g} s, checked first '
-            'on available sensor samples and again on fine common samples (the reference changing by '
-            f'more than {P.MIN_EXCITATION:g} m/s² RMS over {P.CP_MIN_SHIFT_MS:g} ms); it has no rate and '
-            f'{inactive}. Insufficient common samples or undefined NCC also leave a segment inactive; '
-            'fit_status records the reason.'])
+            '* after an offset: an inactive segment with uncomputable normalization, insufficient common '
+            f'samples or undefined NCC; it has no fitted local rate and {inactive}. fit_status records the reason. '
+            f'Physical motion below correction.motion_thresholds for fewer than {P.MIN_ACTIVE_S:g} s is weak '
+            'evidence, recorded as weak motion; finite candidates remain applied.'])
 
 
 def reporting_window():

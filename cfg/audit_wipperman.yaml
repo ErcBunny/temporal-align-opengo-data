@@ -9,7 +9,7 @@ audit: wipperman   # the audit src/run_audit.py runs (its main(): src/audits/wip
 paths:
   out: audit_ws/wipperman                 # report, alignment file, tables and pages
   model: audit_ws/imbalansense           # the trained L/R encoder and heads (best.pt, norm.npz, heads.json, ...)
-  model_corpus: data/derived/imbalansense/corpus   # legacy fallback only; bound models supply their own corpus tables
+  model_corpus: data/derived/imbalansense/corpus   # fallback only; bound models supply their own corpus tables
   wipperman: data/public/wipperman_digital_wearable_insole_ML  # data/Moticon_timeseries/raw/*.txt
 
 data:
@@ -30,6 +30,7 @@ session:                     # how a session is scored
   desync_min_ms: 30          # ... by at least this desynced; between: the grey zone (reported, not fitted)
 
 wipperman:                    # the correction proposed per session (audit_core.lr_refine) and the sweep seen
+  short_sweep: {enabled: true, span_ms: 400}
   refine_ms: 50              # initial radius around 0/head/tail; grow only if its edge score is still rising
   max_refine_ms: 200         # maximum radius; also limited by stride_fraction of the estimated gait period
   min_score_gain: 0.02       # keep the initial correction unless the model score improves by at least this

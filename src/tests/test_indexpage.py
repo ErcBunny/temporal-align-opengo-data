@@ -49,6 +49,14 @@ def test_midpoint_excludes_fitting_padding():
     assert text(indexpage.offset_cells(corr)[0]) == '14.0'
 
 
+def test_underpressure_midpoints_share_the_fitting_clock():
+    """With f0 < 0 the fitting clock starts before the file: midpoints move with the fitted centres."""
+    from audits.underpressure.fit import segment_midpoints
+    # File frames 0..399 at 100 fps, the fit clock starting 100 frames earlier.
+    assert segment_midpoints([(0, 400)], 100., -100) == [(400 - 1 + 200) / 200.]
+    assert segment_midpoints([(0, 400)], 100., 0) == [(400 - 1) / 200.]
+
+
 def test_explicit_midpoints_without_frame_grid():
     corr = dict(offsets=[10.], rates=[1000.], centres=[8.], active=[True], midpoints=[12.])
     cell, = indexpage.offset_cells(corr)

@@ -13,7 +13,6 @@ import sys
 from pathlib import Path
 
 os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
-os.environ.setdefault("AUDIT_DEVICE", "cpu")
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))
 
@@ -172,7 +171,7 @@ def test_split_ties_and_zero_sse():
         assert np.isneginf(gpu.split(gr, 0, 2, 0, 100, cuts)[0]).all()
 
 
-def test_inactive_segment_keeps_ncc_lag():
+def test_weak_segment_keeps_finite_ncc_fit():
     settings()
     rng = np.random.default_rng(14)
     ref = 0.001 * rng.standard_normal((3000, 2))
@@ -180,7 +179,9 @@ def test_inactive_segment_keeps_ncc_lag():
     _, cuts, shifts = fitting.find_breakpoints(ins, ref, 100)
     assert cuts == [] and shifts == [70.0], (cuts, shifts)
     corr = fitting.correct(ins, ref, cuts, shifts, 100)
-    assert corr["active"] == [False] and corr["offsets"] == [70.0], corr["offsets"]
+    assert corr["active"] == [True]
+    np.testing.assert_allclose(corr["offsets"], [70.], atol=1e-5)
+    assert corr["motion_evidence"][0]["status"] == "weak motion"
 
 
 def test_gpu_scores_and_chunks():

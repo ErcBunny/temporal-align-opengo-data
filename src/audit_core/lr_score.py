@@ -5,28 +5,71 @@ feet move, no long gap) the model's alignment score (mean per-timestep cosine of
 shift of the right foot within +/- the span (around a centre, 0 by default), averaged over them: the session's curve
 c(s), s in frames, R[i + s] against L[i].
 
-The curve is computed once over a wide span (calibrate.wide_span(): session.span_ms plus the largest shift injected),
-so a session whose right foot is shifted by d (R'[i] = R[i + d]) has the curve c(s + d): features() reads it there."""
+The diagnostic curve uses the frozen wide-rectangle protocol; missing window/shift cells stay unavailable.
+Head features average one common set of rows over only their actual narrow read slice. The c(s+d) read-off identity
+applies to a fixed valid cohort, not a varying missing-data cohort. Coarse proposals use separate, per-shift windows;
+only specific competing final maps are rescored on pairwise common support.
+"""
 
 from pathlib import Path
+from dataclasses import dataclass
 
 import numpy as np
 import torch
 
 from .lr_windows import CAND_STEP, active_starts, stride_s
+from .lr_support import WindowSource, SelectionSupport
 
 FEATURES = ['s0', 'sbest', 'abs_best_ms', 'sharp']
+
+
+@dataclass
+class DiagnosticMatrix:
+    values: np.ndarray | None
+    starts: np.ndarray
+    window: int
+    center: int
+    half: int
+    protocol: str = 'wide_fixed_slice'
+
+    @property
+    def counts(self):
+        return (np.zeros(2*self.half+1, int) if self.values is None
+                else np.isfinite(self.values).sum(axis=0))
+
+    @property
+    def mean(self):
+        out = np.full(2*self.half+1, np.nan)
+        if self.values is not None:
+            np.divide(np.nansum(self.values, axis=0), self.counts, out=out, where=self.counts > 0)
+        return out
+
+    def feature(self, shift, inner, grid):
+        """Frozen-head features use common rows of THIS narrow read slice only."""
+        at = shift-self.center+self.half
+        lo, hi = at-inner, at+inner+1
+        rows = np.zeros(len(self.starts), bool)
+        if self.values is not None and lo >= 0 and hi <= self.values.shape[1]:
+            rows = np.isfinite(self.values[:, lo:hi]).all(axis=1)
+        result = dict(n_windows=int(rows.sum()), feature_window_samples=int(self.window),
+            feature_protocol=self.protocol, feature_starts=self.starts[rows].tolist(),
+            feature_shift=int(shift), feature_half_width=int(inner),
+            feature_status='ok' if rows.any() else 'unavailable', used_span_ms=self.half*grid)
+        result.update(features(self.values[rows, lo:hi].mean(axis=0), 0, inner, grid)
+                      if rows.any() else {k: float('nan') for k in FEATURES+['best_ms']})
+        return result
 
 
 class Scorer:
     """A trained encoder.MoCoV3 (``model_dir``: best.pt, norm.npz, config.yaml) on the GPU."""
 
-    def __init__(self, model_dir, device='cuda'):
+    def __init__(self, model_dir, device=None):
         from .lr_model import MoCoV3, NormStats, load_model_config
         model_dir = Path(model_dir)
         self.cfg = load_model_config(model_dir / 'config.yaml')
         self.norm = NormStats.load(model_dir / 'norm.npz')
-        self.device = device if torch.cuda.is_available() else 'cpu'
+        from .device import resolve
+        self.device = resolve(device)
         self.model = MoCoV3(self.cfg).to(self.device)
         state = torch.load(model_dir / 'best.pt', map_location=self.device)
         self.model.load_state_dict(state['model'])
@@ -37,26 +80,39 @@ class Scorer:
 
     @torch.no_grad()
     def usable(self, L, R, Tw, starts, center, cfg, bad):
-        """Which windows [s, s + Tw) are usable: both feet move (the right foot read at s + center) and no frame of
-        ``bad`` (a long gap) in either."""
+        """Diagnostic centre activity, with valid left observations.
+        Right-side missingness is checked independently for every scored cell.
+        """
         ok = active_starts(L, L, Tw, cfg, starts) & active_starts(R, R, Tw, cfg, starts + center)
         if bad is not None and bad.any():
-            cb = np.concatenate([[0], np.cumsum(bad)])
-            ok &= (cb[starts + Tw] - cb[starts] == 0) & (cb[starts + center + Tw] - cb[starts + center] == 0)
+            left_bad = bad[:, 0] if bad.ndim == 2 else bad
+            cb = np.concatenate([[0], np.cumsum(left_bad)])
+            # Right-side validity is per shift below. A bad centre must not
+            # veto this diagnostic window at another, valid shift.
+            ok &= cb[starts + Tw] - cb[starts] == 0
         return ok
 
     @torch.no_grad()
     def curves(self, L, R, span, cfg, bad=None, center=0, shrink=False):
-        """Per usable window the score at every shift in center - span..center + span frames ([K, 2 span + 1]) and the
-        window starts (where both feet have data at every one of those shifts); (None, starts) when no window is
-        usable. ``bad``: frames that may not be in a window (a long gap). ``shrink``: without a usable window, try
-        windows half as long (down to data.min_window), at most session.n_windows of them spread over the usable
-        positions (every windows.CAND_STEP frames): long gaps can leave no gap-free stretch as long as the window."""
+        """Diagnostic fixed rectangle, with unavailable cells NaN independently.
+
+        The returned tuple is the calibration interface; proposal search uses
+        SelectionSupport and never inherits this rectangle's edge crop.
+        """
+        matrix = self.diagnostic(L, R, span, cfg, bad=bad, center=center, shrink=shrink)
+        return matrix.values, matrix.starts
+
+    @torch.no_grad()
+    def diagnostic(self, L, R, span, cfg, bad=None, center=0, shrink=False, source=None):
+        """Plot/head protocol only; no diagnostic support constrains proposals.
+
+        ``source`` reuses one WindowSource per recording across diagnostic
+        centres; without it the source is built for this call."""
         n = len(L)
         lo, hi_off = max(0, span - center), max(0, center + span)
         Tw = min(self.T, n - lo - hi_off)
         if Tw < cfg['data']['min_window']:
-            return None, np.array([], int)
+            return DiagnosticMatrix(None, np.array([], int), 0, center, span)
         starts = np.unique(np.linspace(lo, n - Tw - hi_off, cfg['session']['n_windows']).astype(int))
         starts = starts[self.usable(L, R, Tw, starts, center, cfg, bad)]
         while shrink and not len(starts) and Tw // 2 >= cfg['data']['min_window']:
@@ -66,22 +122,48 @@ class Scorer:
             k = cfg['session']['n_windows']
             starts = cand[np.unique(np.linspace(0, len(cand) - 1, k).astype(int))] if len(cand) > k else cand
         if not len(starts):
-            return None, starts
+            return DiagnosticMatrix(None, starts, Tw, center, span)
         shifts = center + np.arange(-span, span + 1)
-        Lt = ((torch.from_numpy(np.ascontiguousarray(L, np.float32)).to(self.device) - self.mean) / self.std).T
-        Rt = ((torch.from_numpy(np.ascontiguousarray(R, np.float32)).to(self.device) - self.mean) / self.std).T
-        ar = torch.arange(Tw, device=self.device)
-        st = torch.as_tensor(starts, device=self.device)
-        sh = torch.as_tensor(shifts, device=self.device)
-        Lw = Lt[:, st[:, None] + ar[None, :]].permute(1, 0, 2).contiguous()                 # [K, C, Tw]
-        qL = self.model.query_seq(Lw)                                                        # [K, d, T']
-        out = []
-        for chunk in torch.split(sh, max(1, 2048 // len(starts))):
-            idx = st[None, :, None] + chunk[:, None, None] + ar[None, None, :]                # [s, K, Tw]
-            Rw = Rt[:, idx].permute(1, 2, 0, 3).reshape(-1, Lw.shape[1], Tw).contiguous()
-            kR = self.model.key_seq(Rw).view(len(chunk), len(starts), *qL.shape[1:])
-            out.append(torch.einsum('kdt,skdt->sk', qL, kR) / qL.shape[-1])
-        return torch.cat(out).T.cpu().numpy(), starts
+        source = WindowSource(L, R, bad, cfg, self.T) if source is None else source
+        valid = np.column_stack([source.eligible(starts, Tw, int(s), activity=False) for s in shifts])
+        return DiagnosticMatrix(self.score_windows(source, Tw, starts, shifts, valid), starts, Tw, center, span)
+
+    @torch.no_grad()
+    def score_windows(self, source, window, starts, shifts, valid):
+        """Batch independent cells; the model never reads an invalid window.
+
+        The normalized full-recording tensors are cached on the WindowSource,
+        one entry per scorer, and released with that recording's source, so
+        repeated proposal/comparison/confirm calls reuse them without retaining
+        GPU memory across recordings."""
+        starts, shifts = np.asarray(starts, np.intp), np.asarray(shifts, np.intp)
+        valid = np.asarray(valid, bool).copy()
+        for j, shift in enumerate(shifts):
+            valid[:, j] &= source.eligible(starts, window, int(shift), activity=False)
+        out = np.full(valid.shape, np.nan)
+        rows = np.flatnonzero(valid.any(axis=1))
+        if not len(rows):
+            return out
+        tensors = source.derived.get(self)
+        if tensors is None:
+            tensors = tuple(((torch.from_numpy(np.ascontiguousarray(values, np.float32)).to(self.device)
+                              - self.mean)/self.std).T for values in (source.left, source.right))
+            source.derived[self] = tensors
+        left, right = tensors
+        ar = torch.arange(window, device=self.device)
+        st = torch.as_tensor(starts[rows], device=self.device)
+        query = self.model.query_seq(left[:, st[:, None]+ar[None, :]].permute(1, 0, 2).contiguous())
+        chunk_size = max(1, 2048//max(1, int(valid.sum(axis=0).max())))
+        for first in range(0, len(shifts), chunk_size):
+            local = valid[rows, first:first+chunk_size]
+            ii, jj = np.nonzero(local)
+            if not len(ii):
+                continue
+            ids = (torch.as_tensor(starts[rows[ii]]+shifts[first+jj], device=self.device)[:, None]+ar[None, :])
+            key = self.model.key_seq(right[:, ids].permute(1, 0, 2).contiguous())
+            scores = torch.einsum('ndt,ndt->n', query[torch.as_tensor(ii, device=self.device)], key)/query.shape[-1]
+            out[rows[ii], first+jj] = scores.cpu().numpy()
+        return out
 
 
 def features(curve, d, span, grid_ms):
@@ -106,9 +188,10 @@ def stride_ms(L, R, bad, cfg):
     starts = starts[active_starts(L, R, win, cfg, starts)]
     periods = []
     for start in starts:
-        if bad[start:start + win].any():
-            continue
-        for x in (L, R):
+        for side, x in enumerate((L, R)):
+            own_bad = bad[:, side] if bad is not None and bad.ndim == 2 else bad
+            if own_bad is not None and own_bad[start:start+win].any():
+                continue
             period = stride_s(x[start:start + win, 0], 1000 / cfg['data']['grid_ms'])
             if period is not None:
                 periods.append(period)
@@ -118,40 +201,49 @@ def stride_ms(L, R, bad, cfg):
 def confirm_peak(scorer, L, R, bad, cfg, correction_rows, options):
     """Require support across the moving windows before accepting a jump from a weak local peak.
     Windows may overlap; agreement is a consistency check, not independent timing validation."""
-    grid = cfg['data']['grid_ms']
-    span = cfg['session']['span_ms'] // grid
-    curves, starts = scorer.curves(L, R, span, cfg, bad=bad, center=correction_rows, shrink=True)
-    if curves is None:
+    support = SelectionSupport(scorer, L, R, bad, cfg)
+    comparison = support.compare(0, correction_rows, stage='confirmation')
+    if comparison['status'] != 'ok':
         return dict(accepted=False, fraction=None, n_windows=0, reason='no_windows')
-    residual = (curves.argmax(axis=1) - span) * grid
-    vote = ((np.abs(residual) <= options['rescue_vote_tolerance_ms'])
-            & (curves[:, span] >= options['rescue_min_score']))
-    fraction = float(vote.mean())
-    enough = len(starts) >= options['rescue_min_windows']
-    accepted = enough and fraction >= options['rescue_vote_fraction']
-    return dict(accepted=bool(accepted), fraction=fraction, n_windows=int(len(starts)),
-                reason='accepted' if accepted else 'insufficient_windows' if not enough else 'window_disagreement')
+    return support.confirm(comparison, options)
 
 
-def refinement(scorers, L, R, bad, timing, cfg, options, mean, span):
-    """Shared adaptive selection and cached local sweeps for all three learned L/R audits."""
+def refinement(scorers, L, R, bad, timing, cfg, options, mean, span, *, diagnostics=None):
+    """Own-support nominations, followed by specific common-window decisions."""
     from audit_core.lr_refine import adaptive_correction
     grid = cfg['data']['grid_ms']
     inner = cfg['session']['span_ms'] // grid
-    half = max(options['max_refine_ms'] // grid + inner, options['rescue_max_ms'] // grid + 1)
-    cache = {}
-
-    def around(model, center):
-        if (model in mean and abs(center) + half <= span
-                and np.isfinite(mean[model][span + center - half:span + center + half + 1]).all()):
-            return mean[model], 0, span
-        key = (model, center)
-        if key not in cache:
-            curves, _ = scorers[model].curves(L, R, half, cfg, bad=bad, center=center, shrink=True)
-            cache[key] = None if curves is None else (curves.mean(axis=0), center, half)
-        return cache[key]
-
-    best = adaptive_correction(lambda center: around('ours', center), timing, grid, options,
+    support = {name: SelectionSupport(scorer, L, R, bad, cfg) for name, scorer in scorers.items()}
+    proposal_half = max(options['max_refine_ms'], options['rescue_max_ms'])//grid+1
+    best = adaptive_correction(lambda center: support['ours'].around(center, proposal_half), timing, grid, options,
                                stride_ms(L, R, bad, cfg),
-                               confirm=lambda rows: confirm_peak(scorers['ours'], L, R, bad, cfg, rows, options))
-    return best, around, half
+                               compare=support['ours'].compare,
+                               confirm=lambda rows, comparison: support['ours'].confirm(comparison, options))
+
+    class DiagnosticAccess:
+        """Diagnostic curves are not reused to choose any proposal or model."""
+        def __init__(self):
+            self.cache = {}
+            self.support = support
+            # One source per recording and model: every diagnostic centre reuses
+            # the same moments and derived device tensors.
+            self.sources = {name: value.source for name, value in support.items()}
+
+        def matrix(self, model, center):
+            wide = (diagnostics or {}).get(model)
+            if (wide is not None and wide.values is not None
+                    and abs(center-wide.center)+inner <= wide.half):
+                return wide
+            key = (model, center)
+            if key not in self.cache:
+                matrix = scorers[model].diagnostic(L, R, inner, cfg, bad=bad, center=center,
+                                                   shrink=True, source=self.sources[model])
+                matrix.protocol = 'local_fixed_slice'
+                self.cache[key] = matrix
+            return self.cache[key]
+
+        def __call__(self, model, center):
+            matrix = self.matrix(model, center)
+            return None if matrix.values is None else (matrix.mean, matrix.center, matrix.half)
+
+    return best, DiagnosticAccess(), inner

@@ -120,7 +120,7 @@ def test_requested_point_derivatives_gravity_and_missing_reference_support(tmp_p
     assert supported.all()
     j['LeftFoot'][100] = np.nan
     released, aligned, supported = signals.foot_reference(j, 'Left', 30)
-    assert not supported[94:107].any() and supported[93] and supported[107]
+    assert not supported[91:110].any() and supported[90] and supported[110]
     assert np.isnan(aligned['acc'][~supported]).all()
     assert np.isnan(released['angvel'][~supported]).all()
 
@@ -197,7 +197,7 @@ def test_pages_and_portable_release_share_columns_and_metadata(tmp_path):
     delta = next(p for p in panels if p['group'] == 'ncc delta')
     assert len(delta['lines']) == 10
     assert delta['lines'][-2]['label'] == 'force sum vs Hips joint'
-    assert (out / 'reconstruct.py').read_bytes() == (ROOT / 'src/reconstruct.py').read_bytes()
+    assert not (out / 'reconstruct.py').exists()
 
 
 def test_standalone_rebuild_preserves_raw_fields_gaps_and_separate_maps(tmp_path):
@@ -273,8 +273,8 @@ def test_hips_reference_uses_vertical_derivative_and_original_pose_support(tmp_p
     d['joints']['Hips'][100] = np.nan
     d['joints']['Hips'][200] = 0
     ref = signals.hips_reference(d['joints'], 30)
-    assert np.isnan(ref[94:107]).all() and np.isfinite(ref[[93, 107]]).all()
-    assert np.isnan(ref[194:207]).all() and np.isfinite(ref[[193, 207]]).all()
+    assert np.isnan(ref[91:110]).all() and np.isfinite(ref[[90, 110]]).all()
+    assert np.isnan(ref[191:210]).all() and np.isfinite(ref[[190, 210]]).all()
     d['joints']['Hips'][:] = np.nan
     assert np.isnan(signals.hips_reference(d['joints'], 30)).all()
 

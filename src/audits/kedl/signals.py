@@ -94,8 +94,8 @@ def omc_foot(markers, side):
         valid[:] = False
         acc = angvel = np.full(len(point), np.nan)
     else:
-        acc = np.linalg.norm(sigproc.omc_derivative(point, OMC_FPS, rotation_invariant=True) + [0, S.G, 0], axis=1)
-        angvel = sigproc.omc_angular_speed(rot, OMC_FPS, rotation_invariant=True)
+        acc = np.linalg.norm(sigproc.omc_derivative(point, OMC_FPS) + [0, S.G, 0], axis=1)
+        angvel = sigproc.omc_angular_speed(rot, OMC_FPS)
     return dict(acc=np.where(valid, acc, np.nan), angvel=np.where(valid, angvel, np.nan), valid=valid,
                 origin='M', offset_m=list(S.FOOT_OFFSET_M), plane_source=source)
 
@@ -132,7 +132,7 @@ def deleva_centre_of_mass(markers, sex, height_m, shoe_m):
     midpoint; SUPR CLAV; XYPH and OMPH on MIDH -> SUPR at de Leva's trunk proportions (deleva.DE_LEVA_TRUNK_MM). No
     head or arm markers: VERT on the trunk axis (MIDH -> SUPR) above CLAV, at the subject's height ``height_m`` in the
     upright frames (the median offset over the frames CLAV is at least at its 90th height percentile), MIDG one de Leva
-    head length below it (C7 is not used: Subj11 loses it for most of several takes); SJC 17% of the bi-acromial width
+    head length below it (C7 is not used: it can be missing for much of a take); SJC 17% of the bi-acromial width
     below each ACR (Rab et al. 2002), EJC, WJC, MET3 hanging from it along the trunk axis by de Leva's mean lengths
     (deleva.DE_LEVA_LENGTH_MM): the arms move with the trunk, without swing."""
     if not all(n in markers for n in DELEVA_MARKERS):
@@ -237,7 +237,7 @@ def xsens_signals(mv, markers, auth):
         out['segments'][label] = dict(
             fps=XSENS_FPS, delta=auth['motion_s'], released=np.arange(n) / XSENS_FPS - auth['motion_s'],
             angvel=np.where(data, np.linalg.norm(w, axis=1), np.nan),
-            angvel_m=np.where(data, np.linalg.norm(sigproc.matched(w, XSENS_FPS, 1), axis=1), np.nan), data=data,
+            angvel_m=np.where(data, np.linalg.norm(sigproc.matched(w, XSENS_FPS, 1, reference_fps=OMC_FPS), axis=1), np.nan), data=data,
             omc=sigproc.omc_angular_speed(rigid_rotation(pts), OMC_FPS), omc_valid=valid, observed=observed)
     return out
 
@@ -246,12 +246,14 @@ def imu_channels(acc, gyr, data):
     """|acc| (m/s^2) and |angular velocity| (rad/s) of an insole's frames as displayed (signals.imu_lowpass_hz, 0:
     as recorded) and as used for alignment ('_m': selected insole acc and matched gyro magnitudes);
     NaN where not ``data`` (bridged for the filters)."""
+    original_acc, original_gyr = acc, gyr
     acc, gyr = sigproc.bridge_gaps(acc), sigproc.bridge_gaps(gyr)
     shown = ((lambda x: sigproc.lowpass(x, INSOLE_FPS, S.IMU_LOWPASS_HZ, S.IMU_LOWPASS_ORDER)) if S.IMU_LOWPASS_HZ > 0
              else (lambda x: x))
     out = dict(acc=np.linalg.norm(shown(acc), axis=1), angvel=np.linalg.norm(shown(gyr), axis=1),
-               acc_m=inertial.insole_acc_magnitude(acc, gyr, INSOLE_FPS, lambda a: sigproc.matched(a, INSOLE_FPS)),
-               angvel_m=np.linalg.norm(sigproc.matched(gyr, INSOLE_FPS, 1), axis=1))
+               acc_m=inertial.insole_acc_magnitude(original_acc, original_gyr, INSOLE_FPS,
+                   lambda a: sigproc.matched(a, INSOLE_FPS, reference_fps=OMC_FPS), acc_mask=data, gyr_mask=data),
+               angvel_m=np.linalg.norm(sigproc.matched(gyr, INSOLE_FPS, 1, reference_fps=OMC_FPS), axis=1))
     return {k: np.where(data, v, np.nan) for k, v in out.items()}
 
 

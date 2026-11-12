@@ -6,7 +6,7 @@ treadmill check (each foot's force vs its belt)."""
 
 import numpy as np
 
-from audit_core import fitting, pipeline, sigproc
+from audit_core import fitting, pipeline, sigproc, pair, channels
 
 from . import settings as S
 from .settings import FEET, OMC_FPS
@@ -27,61 +27,45 @@ def fit_channels(fps, rel, delta, sensor, refs, stack, *, observed=None, before_
     the check (the breakpoint search once more as corrected) and the series to draw (ins: the stacked channels, ref0 /
     ref_at: the stacked reference at the released / corrected times); None with too little to fit."""
     n = len(rel)
-    names = list(sensor)
-    native_t = np.arange(len(refs[names[0]][0])) / OMC_FPS
-    native_valid = {c: refs[c][1] & np.isfinite(refs[c][0]) for c in names}
-    native_scored = {c: sigproc.decision_reference_support(refs[c][0], OMC_FPS, native_valid[c]) for c in names}
-    ref_full = {c: sigproc.at_times(refs[c][0], rel, OMC_FPS, ref_use=native_valid[c]) for c in names}
-    margin = S.EDGE_S
-    t_end = (len(refs[names[0]][0]) - 1) / OMC_FPS
-    use0 = np.zeros(n, bool)
-    use0[sigproc.scored(n, fps)] = True
-    use0 &= (rel >= margin) & (rel <= t_end - margin)
-    for c in names:
-        use0 &= sensor[c][2] & sigproc.valid_on_grid(native_scored[c], native_t, rel) & np.isfinite(ref_full[c]) \
-            & np.isfinite(sensor[c][1])
-    if use0.sum() < 2 * S.CP_MIN_SPLIT_S * fps:
-        return None
-    aligned = {c: sigproc.bridge_gaps(sensor[c][1]) for c in names}
-    on_frames = {c: sigproc.bridge_gaps(ref_full[c]) for c in names}
-    shown, ins, ref = stack({c: sigproc.bridge_gaps(sensor[c][0]) for c in names}, aligned, on_frames)
-    t = np.arange(n) / fps
-
-    def trusted_at(tau):
-        return np.logical_and.reduce([sigproc.valid_on_grid(native_scored[c], native_t, tau - delta) for c in names])
-
-    search_data = np.logical_and.reduce([sensor[c][2] & np.isfinite(sensor[c][1]) for c in names])
-    search_reference = (rel >= S.EDGE_S) & (rel <= t_end - S.EDGE_S)
-    for c in names:
-        search_reference &= sigproc.valid_on_grid(native_scored[c], native_t, rel) & np.isfinite(ref_full[c])
-    fit = pipeline.evaluator(ins, ref, fps, use0, use=search_data,
-                             ref_use=search_reference, decision_valid=trusted_at, sensor_motion=sensor_motion)
-    selected = pipeline.search(ins, ref, fps, fit, use=search_data, ref_use=search_reference)
-    tests = selected.tests
+    names = list(S.FOOT_CHANNELS) if stack is sigproc.foot_channels else list(sensor)
+    validity = {c: np.asarray(sensor[c][2], bool) &
+                (True if observed is None else observed[c]) for c in sensor}
+    prepared = pair.prepare({c: v[0] for c, v in sensor.items()},
+        {c: v[1] for c, v in sensor.items()}, {c: v[0] for c, v in refs.items()},
+        fps, OMC_FPS, sensor_observed=validity,
+        reference_observed={c: v[1] for c, v in refs.items()},
+        reference_origin_s=delta, names=names, unit_channel='acc' if 'acc' in names else names[0],
+        raw_single=names == ['acc'])
+    ins, ref, shown = (prepared[k] for k in ('fitted', 'fit_ref', 'shown'))
+    t = np.arange(n)/fps
+    search_data, search_reference = prepared['valid'], prepared['ref_valid']
+    scored = np.zeros(n, bool)
+    scored[sigproc.scored(n, fps)] = True
+    scored &= search_data
+    use0 = scored & search_reference
+    selected = pipeline.fit_pair(ins, ref, fps, scored, use=search_data, ref_use=search_reference,
+        prepared_reference=prepared['prepared_reference'], motion=prepared['motion'])
     corr, ncc, tau, ref_at, use = selected.best
-    to_q = lambda v: np.interp(v, t, tau) - delta
-    channels = {c: (sigproc.ncc0(aligned[c][use0], on_frames[c][use0]),
-                    sigproc.ncc0(aligned[c][use], sigproc.at_times(
-                        on_frames[c], tau, fps, ref_use=search_reference)[use])) for c in names}
-    out = dict(corr, tests=[[d, tk - delta, g, tb - delta, gb, ok] for d, tk, g, tb, gb, ok in tests],
-               tau=tau - delta, ncc=(sigproc.ncc0(ins[use0], ref[use0]), ncc),
-               rms=(sigproc.rms(ins[use0], ref[use0]), sigproc.rms(ins[use], ref_at[use])),
-               margin=fitting.peak_margin(ins, ref, corr, fps, use=use0, ref_use=search_reference),
-               check=fitting.residual_breakpoints(ins, ref_at, use, fps, to_q), ncc_channels=channels,
-               centres_q=[c - delta for c in corr['centres']], ins=ins, shown=shown, ref0=ref, ref_at=ref_at,
-               use0=use0, use=use, fps=fps)
-    out['breakpoints'] = [(float(to_q(c)), s) for c, s in zip(corr['cut_times'], fitting.breakpoint_steps(corr))]
-    # Plotting support before the fit's gap filling, without its scoring margins.
+    to_q = lambda v: np.interp(v, t, tau)-delta
+    aligned = {c: sensor[c][1] for c in sensor}
+    on_frames = {c: r.at(t) for c, r in prepared['raw_references'].items()}
+    channels = sigproc.channel_nccs(aligned, prepared['raw_references'], tau, fps, use0, use)
+    out = pipeline.pair_result(selected, ins, ref, fps, use0, margin_use=scored,
+        prepared_reference=prepared['prepared_reference'], normalization=prepared['normalization'], to_time=to_q)
+    out.update(tests=[[d, tk-delta, g, tb-delta, gb, ok]
+                      for d, tk, g, tb, gb, ok in selected.tests],
+        tau=tau-delta, ncc_channels=channels,
+        centres_q=[c-delta for c in corr['centres']], ins=ins, shown=shown, ref0=ref, ref_at=ref_at,
+        use0=use0, use=use, fps=fps, normalization=prepared['normalization'],
+        raw_references=prepared['raw_references'])
+    out['breakpoints'] = [(float(to_q(c)), step) for c, step in
+                         zip(corr['cut_times'], fitting.breakpoint_steps(corr))]
     out['ncc_sensor_valid'] = search_data.copy()
-    out['ncc_ref_valid0'] = np.logical_and.reduce([
-        sigproc.valid_on_grid(refs[c][1], np.arange(len(refs[c][0])) / OMC_FPS, rel)
-        & np.isfinite(ref_full[c]) for c in names])
-    out['ncc_ref_valid'] = np.logical_and.reduce([
-        sigproc.valid_on_grid(refs[c][1], np.arange(len(refs[c][0])) / OMC_FPS, tau - delta)
-        for c in names])
-    # Preserve selection/quality scores while adding the paired reporting view.
+    out['ncc_ref_valid0'] = search_reference.copy()
+    out['ncc_ref_valid'] = prepared['prepared_reference'].query_valid(tau)
     from .metrics import fit_report
-    return fit_report(out, fps, rel, delta, sensor, refs, aligned, on_frames, tau, search_reference, observed, before_kind=before_kind)
+    return fit_report(out, fps, rel, delta, sensor, refs, aligned, on_frames, tau,
+                      search_reference, observed, before_kind=before_kind, names=names)
 
 
 def fit_foot(pr, *, before_kind='author'):
@@ -92,27 +76,15 @@ def fit_foot(pr, *, before_kind='author'):
     omc = pr['omc']
     sensor = {c: (pr['ch'][c], pr['ch'][f'{c}_m'], pr['data']) for c in sigproc.FOOT_CHANNEL_NAMES}
     refs = {c: (omc[c], omc['valid']) for c in sigproc.FOOT_CHANNEL_NAMES}
-    motion = np.zeros(len(pr['released']), bool)
-    for channel, threshold in (('acc', S.MIN_ACC_MOTION), ('angvel', S.MIN_GYRO_MOTION)):
-        if channel in S.FOOT_CHANNELS:
-            values = pr['ch'][channel+'_m']
-            observed = pr['data'] & np.isfinite(values)
-            activity = fitting.reference_motion(values[:, None], pr['fps'], observed)[1]
-            motion |= activity > threshold
     return fit_channels(pr['fps'], pr['released'], pr['delta'], sensor, refs, sigproc.foot_channels,
-                        observed=pr['observed'], before_kind=before_kind, sensor_motion=motion)
+                        observed=pr['observed'], before_kind=before_kind)
 
 
 def standardized(shown, aligned, refs):
     """fit_channels()'s stack for channels of the same kind (the Xsens segments' |angular velocity|): each channel
     standardized on each side (the sensor's by its version used for alignment) and scaled to the first reference's
     standard deviation (rad/s)."""
-    names = list(aligned)
-    unit = np.nanstd(refs[names[0]])
-    z = lambda x, of: (x - np.nanmean(of)) * (unit / np.nanstd(of))
-    return (np.column_stack([z(shown[c], aligned[c]) for c in names]),
-            np.column_stack([z(aligned[c], aligned[c]) for c in names]),
-            np.column_stack([z(refs[c], refs[c]) for c in names]))
+    return channels.normalize(shown, aligned, refs, list(aligned), unit_channel=next(iter(aligned)))[:3]
 
 
 def coarse_shift(pr, sensor, refs):
@@ -128,18 +100,22 @@ def coarse_shift(pr, sensor, refs):
     fps, rel = pr['fps'], pr['released']
     n, m = len(rel), int(round(S.COARSE_SEARCH_S * fps))
     times = rel[0] + np.arange(-m, n + m) / fps
-    yv, xv = np.ones(len(times), bool), np.ones(n, bool)
-    ys, xs = [], []
-    for c, (x, data) in sensor.items():
-        valid = refs[c][1] & np.isfinite(refs[c][0])
-        y = sigproc.at_times(refs[c][0], times, OMC_FPS, ref_use=valid)
-        yv &= np.isfinite(y) & sigproc.valid_on_grid(valid, np.arange(len(valid)) / OMC_FPS, times)
-        ys.append(y)
-        ok = data & np.isfinite(x)
-        xv &= ok
-        xs.append(np.where(ok, (x - x[ok].mean()) / x[ok].std(), 0.0))
-    y = np.column_stack([np.where(yv, (v - v[yv].mean()) / v[yv].std(), 0.0) for v in ys])
-    r = sigproc.masked_ncc_curve(np.column_stack(xs), y, yv, x_valid=xv)
+    names = list(sensor)
+    observed = {c: np.asarray(v[1], bool) & np.isfinite(v[0]) for c, v in sensor.items()}
+    reference_valid = {c: np.asarray(v[1], bool) & np.isfinite(v[0]) for c, v in refs.items()}
+    values = {c: v[0] for c, v in sensor.items()}
+    _, x, native, transform = channels.normalize(values, values, {c: v[0] for c, v in refs.items()},
+        names, sensor_valid=observed, reference_valid=reference_valid,
+        unit_channel='acc' if 'acc' in names else names[0], raw_single=names == ['acc'])
+    if transform['status'] != 'ok':
+        return None
+    xv = np.logical_and.reduce([observed[c] for c in names])
+    yv = np.logical_and.reduce([reference_valid[c] for c in names])
+    reference = sigproc.CubicReference.from_samples(native, OMC_FPS, yv)
+    y = reference.at(times)
+    yv = reference.query_valid(times)
+    r = sigproc.masked_ncc_curve(np.where(xv[:, None], x, 0.),
+        np.where(yv[:, None], y, 0.), yv, x_valid=xv)
     if not np.isfinite(r).any():
         return None
     shifts = np.arange(-m, m + 1) / fps
@@ -156,7 +132,7 @@ def coarse_start(pr):
     foot's; None without an observed reference pose."""
     if pr['omc'] is None or not pr['omc']['valid'].any():
         return None
-    return coarse_shift(pr, {c: (pr['ch'][f'{c}_m'], pr['data']) for c in S.FOOT_CHANNELS},
+    return coarse_shift(pr, {c: (pr['ch'][f'{c}_m'], pr['data'] & pr['observed'][c]) for c in S.FOOT_CHANNELS},
                         {c: (pr['omc'][c], pr['omc']['valid']) for c in S.FOOT_CHANNELS})
 
 
@@ -197,7 +173,7 @@ def xsens_coarse_start(xs):
     """coarse_shift() of the Xsens suit: every segment's |angular velocity| (as used for alignment) against its OMC
     segment's, at once; the shift moves the suit and every sensor alike."""
     seg = xs['segments']
-    out = coarse_shift(xs, {k: (v['angvel_m'], v['data']) for k, v in seg.items()},
+    out = coarse_shift(xs, {k: (v['angvel_m'], v['data'] & v['observed']) for k, v in seg.items()},
                        {k: (v['omc'], v['omc_valid']) for k, v in seg.items()})
     for v in seg.values():
         v['delta'], v['released'] = xs['delta'], xs['released']

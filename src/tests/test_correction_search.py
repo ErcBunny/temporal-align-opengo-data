@@ -108,7 +108,7 @@ def test_empty_and_constant_are_explicitly_unfitted():
         c=fitting.correct(ref,ref,[],[23.],100,ref_use=mask)
         assert c['active']==[False] and np.isnan(c['rates'][0])
         assert c['offsets']==[23.] and c['search']['fine']==[None] and c['ellipses']==[None]
-        assert c['fit_status']==['undefined coarse NCC']
+        assert c['fit_status']==['undefined coarse NCC' if mask.any() else 'cannot_normalize']
 
 
 def _parity_case():
@@ -281,7 +281,8 @@ def _adaptive_mock_correction(failure=None, fail_call=2, floating_error=False, f
         calls.append(dict(times=ts.copy(), rates=r.copy(), grid=grid_call))
         count = sum(c['grid'] for c in calls)
         bad = (failure == 'midpoint' and grid_call and count == fail_call
-               or failure == 'subgrid' and not grid_call)
+               or failure == 'subgrid' and not grid_call
+               or failure == 'common' and grid_call and count == 1)
         if bad and floating_error:
             raise FloatingPointError('synthetic undefined score')
         scores = surface(r, o, len(ts))
@@ -316,6 +317,20 @@ def test_undefined_midpoints_keep_the_latest_valid_grid(fail_call, floating_erro
     assert fitting.quality_flags(c) == ['rate refinement undefined']
     for call in calls:
         np.testing.assert_array_equal(call['times'], calls[0]['times'])
+
+
+def test_undefined_common_cells_keep_the_best_finite_cell():
+    c, _, _ = _adaptive_mock_correction('common')
+    d, grid = c['rate_search'][0], c['search']['fine'][0]
+    i, j = np.unravel_index(np.argmax(np.where(np.isfinite(grid['grid']), grid['grid'], -np.inf)),
+                            grid['grid'].shape)
+    assert c['active'] == [True] and c['fit_status'] == ['fitted']
+    assert d['status'] == 'undefined common cells'
+    assert d['failures'] == [dict(stage='common', undefined_cells=1, attempted_step_ppm=None,
+                                  reason='nonfinite NCC')]
+    assert d['refinements'] == 0 and d['final_step_ppm'] is None
+    assert (c['rates'][0], c['offsets'][0]) == (grid['rates'][i], grid['offsets'][j])
+    assert c['ellipses'] == [None] and fitting.quality_flags(c) == ['rate refinement undefined']
 
 
 @pytest.mark.parametrize('floating_error', [False, True])

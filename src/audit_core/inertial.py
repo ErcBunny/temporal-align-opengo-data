@@ -1,10 +1,10 @@
-"""Selectable insole acceleration magnitudes, with gravity retained.
+"""Shared measured IMU acceleration magnitudes, with gravity retained.
 
 Inputs are acceleration in m/s² and angular velocity in rad/s on a uniform frame grid.
 The dataset supplies its existing component filter; orientation estimation always sees
 the unfiltered IMU. Missing samples are bridged for processing only; dataset readers
-restore their original validity masks. Reference IMUs and angular-speed channels do
-not use this selection.
+restore their original validity masks. Already-world and position-derived sources
+keep their native frames. Angular speed uses body-frame component filtering.
 """
 
 import numpy as np
@@ -21,18 +21,20 @@ def acceleration_description(method=None):
     descriptions = {
         'vqf_world': 'offlineVQF 6D world-frame acceleration, component filtering, then magnitude',
         'mahony_world': 'Mahony IMU world-frame acceleration, component filtering, then magnitude',
-        'body': 'insole body-frame acceleration, component filtering, then magnitude',
+        'body': 'sensor body-frame acceleration, component filtering, then magnitude',
     }
     try:
         return descriptions[method] + ' (gravity retained)'
     except KeyError:
-        raise ValueError(f'Unknown insole acceleration signal: {method!r}') from None
+        raise ValueError(f'Unknown measured acceleration signal: {method!r}') from None
 
 
 def acceleration_metadata(method):
     """The selected computation, including orientation parameters, for an alignment file."""
     out = dict(method=method, description=acceleration_description(method),
-               scope='insole acceleration used for alignment; reference IMUs and angular speed unchanged',
+               scope='all raw measured IMU acceleration used for alignment, including measured references; '
+                     'already-world and position-derived vectors retain their frames; angular speed uses body components',
+               config_key='methods.insole_acc_signal',
                units='m/s²', gravity_retained=True,
                gaps='linear interpolation for processing only; original validity masks restored',
                filter='the dataset component filter, applied after world rotation for world-frame methods')
@@ -100,14 +102,39 @@ def world_acceleration(acc, gyr, fps, method=None):
     return Rotation.from_quat(q[:, [1, 2, 3, 0]]).apply(acc)
 
 
-def insole_acc_magnitude(acc, gyr, fps, smooth, method=None):
-    """Selected insole |acc| after the dataset's vector filter ``smooth``.
+def measured_acc_magnitude(acc, gyr, fps, smooth, method=None, *, acc_mask=None, gyr_mask=None):
+    """Measured |acc| after world rotation and the supplied vector filter.
 
     ``body`` reproduces component filtering followed by the norm and needs no
-    orientation dependency. The world methods rotate before that same filter.
+    orientation dependency. World observations need both original acc and gyro.
+    Masked finite error spikes are removed before orientation/filtering; bridging
+    supports computation only and never creates an observed frame.
     """
     method = P.INSOLE_ACC_SIGNAL if method is None else method
     if method not in ACC_SIGNALS:
-        raise ValueError(f'Unknown insole acceleration signal: {method!r}')
-    vectors = acc if method == 'body' else world_acceleration(acc, gyr, fps, method)
-    return np.linalg.norm(smooth(vectors), axis=1)
+        raise ValueError(f'Unknown measured acceleration signal: {method!r}')
+    acc, gyr = np.asarray(acc, float), np.asarray(gyr, float)
+    if acc.ndim != 2 or acc.shape[1] != 3 or gyr.shape != acc.shape:
+        raise ValueError('acc and gyr must have matching (n, 3) shapes')
+    def valid(values, mask):
+        out = np.isfinite(values).all(axis=1)
+        if mask is not None:
+            mask = np.asarray(mask, bool)
+            if mask.shape != out.shape:
+                raise ValueError('IMU observation mask must match the frame grid')
+            out &= mask
+        return out
+    acc_ok, gyr_ok = valid(acc, acc_mask), valid(gyr, gyr_mask)
+    observed = acc_ok if method == 'body' else acc_ok & gyr_ok
+    if not observed.any():
+        return np.full(len(acc), np.nan)
+    acc = np.where(acc_ok[:, None], acc, np.nan)
+    gyr = np.where(gyr_ok[:, None], gyr, np.nan)
+    vectors = (sigproc.bridge_gaps(acc) if method == 'body'
+               else world_acceleration(acc, gyr, fps, method))
+    return np.where(observed, np.linalg.norm(smooth(vectors), axis=1), np.nan)
+
+
+def insole_acc_magnitude(acc, gyr, fps, smooth, method=None, **masks):
+    """Alias for measured_acc_magnitude()."""
+    return measured_acc_magnitude(acc, gyr, fps, smooth, method, **masks)

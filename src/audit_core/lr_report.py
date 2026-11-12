@@ -10,6 +10,7 @@ import numpy as np
 import pandas as pd
 
 from . import alignfile, lr_refine, lr_snapshot
+from .opengo import GRID_VERSION
 
 LABELS = {('ours', 'p_platt'): 'Platt (zero-lag score)', ('ours', 'p_logit'): 'logistic (the sweep)'}
 OUTPUTS = [('ours', 'p_platt'), ('ours', 'p_logit')]
@@ -66,9 +67,9 @@ def model_sections(cfg, model, *, label):
     rates = pd.read_csv(model / 'rates_by_shift.csv')
     rates['output'] = [label_of(mo, h) for mo, h in zip(rates['model'], rates['head'])]
     rt = rates.pivot_table(index='abs_shift_ms', columns='output', values='flagged')
-    return ['## Model', '',
+    return ['## Model', '', lr_snapshot.availability_description(model), '',
             'The shared L/R encoder and the two P(desync) heads were trained once, by the ImbalanSense audit\'s '
-            'pipeline, on six audited public datasets (hgom, humaps, kedl, prism, underpressure, wgpd; each foot moved '
+            'pipeline, on audited public datasets (hgom, humaps, kedl, prism, underpressure, wgpd; each foot moved '
             f'onto its reference clock by its audit correction). ImbalanSense and {label} are not part of that '
             'training corpus or of the calibration below (neither has left/right ground truth): both audits only apply '
             'the trained model. The tables below are that model\'s, copied with it from paths.model; nothing here is '
@@ -77,7 +78,7 @@ def model_sections(cfg, model, *, label):
             table(pd.DataFrame(rows), 1), '', 'Subjects: train / validation / test.', '',
             f'Training: {len(m)} epochs, best validation AUROC (in sync vs 30-200 ms shifts, per window) '
             f'{b["val_auc"]:.4f} at epoch {int(b["epoch"])}.', '',
-            f'Held-out public sessions (test subjects of the six audited datasets, {session_s:g} s sessions, right '
+            f'Held-out public sessions (test subjects of the audited datasets, {session_s:g} s sessions, right '
             f'foot shifted). Synced: |shift| <= {s["synced_max_ms"]} ms; desynced: >= {s["desync_min_ms"]} ms (up to '
             '2 s); the grey zone in between only in the rates by shift. Heads fitted on the validation subjects with '
             'both classes weighted equally; FPR / TPR: flagged at P(desync) >= 0.5.', '',
@@ -223,8 +224,8 @@ def heads_sections(model, *, dataset, label, alignment_file, export_kind):
           '```', '',
           'Interactive: [index](index.html) (the sessions), [training](training.html), '
           f'[calibration](calibration.html), [{label}]({dataset}.html).', '',
-          f'The corrected data: {alignment_file} (the correction per session, its convention, coverage and caveats) '
-          f'and reconstruct.py next to it (a standalone script that applies it to the {export_kind} exports).', '']
+          f'The corrected data: {alignment_file} (the correction per session, its convention, coverage and caveats); '
+          f'the repository\'s src/reconstruct.py (standalone) applies it to the {export_kind} exports.', '']
     return md
 
 
@@ -237,6 +238,7 @@ def recording_takes(corrected, files):
         r = before.iloc[0] if len(before) else g.iloc[0]
         p = {w: (g[g['when'] == w].iloc[0] if (g['when'] == w).any() else None) for w in ('before', 'after')}
         takes[take] = dict(
+            grid_version=GRID_VERSION,
             subject=r['subject'], condition=r['condition'], duration_s=num(r['duration_s']), timing=r['timing'],
             start_off_ms=num(r['start_off_ms']), span_diff_ms=num(r['span_diff_ms']), end_off_ms=num(r['end_off_ms']),
             gap_rows=dict(left=int(r['gap_rows_l']), right=int(r['gap_rows_r'])),

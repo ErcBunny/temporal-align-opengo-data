@@ -9,7 +9,7 @@ from audit_core import geometry
 from audit_core.geometry import rigid_rotation
 from scipy.interpolate import CubicSpline
 
-from audit_core import pipeline, resampling
+from audit_core import pipeline, resampling, pair
 from audit_core.sigproc import masked_ncc_curve
 
 from . import settings as S
@@ -160,7 +160,8 @@ def physilog_on_master(phy, sync):
     start), its |acc| and |angular velocity| low-passed (magnitudes()), its samples not compared bridged, and which
     are compared."""
     from audit_core import sigproc
-    m = magnitudes(phy['acc'], phy['gyr'], phy['fps'])
+    m = magnitudes(phy['acc'], phy['gyr'], phy['fps'], reference_fps=S.OMC_FPS, derived=True,
+                   acc_mask=phy['compared'], gyr_mask=phy['compared'])
     ok = phy['compared'] & np.isfinite(m['acc_m'])
     ch = np.column_stack([sigproc.bridge_gaps(np.where(ok, m[f'{c}_m'], np.nan)) for c in ('acc', 'angvel')])
     return sync[0] + sync[1] * np.arange(len(ch)) / phy['fps'], ch, ok
@@ -283,8 +284,8 @@ def qtm_line(session, recordings, physilogs, sync, master, on_master, prior=None
             middle = rec['start'] - master_start + lag + (len(x) - 1) / (2 * S.OMC_FPS)
             anchors.append(dict(kind=rec['kind'], recording=rec['name'], site=site, m=middle, d_ms=lag * 1000,
                                 ncc=ncc, margin=margin, used=clear or accepted, accepted=accepted, curve=curve))
-    # One curve per recording: its clusters share its start's error on the QTM clock (they agree to a few ms within
-    # a trial, the trials differ by ~10 ms), so they count once: the mean of its used anchors' curves.
+    # One curve per recording: its clusters share its start's error on the QTM clock (they agree within a trial,
+    # the trials differ), so they count once: the mean of its used anchors' curves.
     R = int(round(S.QTM_SEARCH_S * S.OMC_FPS))
     lags = np.arange(-R, R + 1) / S.OMC_FPS
     recordings_used, curves = [], []
@@ -574,35 +575,42 @@ def insole_master_fit(ins, phy, sync, master_start):
     T = T0 + np.arange(n) / INSOLE_FPS
     keep = held & ins['compared'][j]
     m = magnitudes(np.where(keep[:, None], ins['acc'][j], np.nan), np.where(keep[:, None], ins['gyr'][j], np.nan),
-                   INSOLE_FPS, insole=True)
+                   INSOLE_FPS, insole=True, reference_fps=phy['fps'])
     pt = master_start + a + b * np.arange(len(phy['acc'])) / phy['fps']
-    mp = magnitudes(phy['acc'], phy['gyr'], phy['fps'])
+    mp = magnitudes(phy['acc'], phy['gyr'], phy['fps'],
+                    acc_mask=phy['compared'], gyr_mask=phy['compared'])
     pok = phy['compared'] & np.isfinite(mp['acc_m'])
-    pch = np.column_stack([sigproc.bridge_gaps(np.where(pok, mp[f'{c}_m'], np.nan)) for c in ('acc', 'angvel')])
+    names = tuple(S.FOOT_CHANNELS)
+    prepared = pair.prepare({c: m[c] for c in ('acc', 'angvel')},
+        {c: m[c+'_m'] for c in ('acc', 'angvel')},
+        {c: mp[c+'_m'] for c in ('acc', 'angvel')}, INSOLE_FPS, phy['fps']/b,
+        sensor_observed=keep, reference_observed=pok, reference_origin_s=float(pt[0]-T0), names=names,
+        reference_native_fps=phy['fps'], reference_edge_s=b*S.EDGE_S)
     valid_at = lambda T: (T >= pt[0]) & (T <= pt[-1]) & (np.interp(T, pt, pok.astype(float)) > 1 - 1e-9)
     # the coarse lag: the insole's frames against the Physilog on the same grid, R frames beyond either end
     R = int(round((S.CLOCK_INSOLE_SEARCH_S + S.CLOCK_PHYSILOG_SEARCH_S) * INSOLE_FPS))
     Tw = T0 + np.arange(-R, n + R) / INSOLE_FPS
     yv = valid_at(Tw)
-    x = np.column_stack([sigproc.bridge_gaps(m[f'{c}_m']) for c in ('acc', 'angvel')])
-    x = np.where(keep[:, None], (x - x[keep].mean(axis=0)) / x[keep].std(axis=0), 0.0)
-    y = np.column_stack([np.interp(Tw, pt, c) for c in pch.T])
-    lc = masked_ncc_curve(x, (y - y[yv].mean(axis=0)) / y[yv].std(axis=0), yv, keep)
-    if not np.isfinite(lc).any():
-        return None
-    lc = np.nan_to_num(lc, nan=-1.0)
+    x = np.where(keep[:, None], prepared['fitted'], 0.)
+    y = prepared['prepared_reference'].at(Tw-T0)
+    yv &= np.isfinite(y).all(axis=1)
+    lc = masked_ncc_curve(x, np.where(yv[:, None], y, 0.), yv, keep)
     lags = np.arange(-R, R + 1) / INSOLE_FPS
-    coarse_ncc, coarse_margin = peak_ncc(lags, lc)
-    lag = float(lags[int(np.argmax(lc))])
+    if np.isfinite(lc).any():
+        coarse_ncc, coarse_margin = peak_ncc(lags, lc)
+        lag = float(lags[int(np.nanargmax(lc))])
+    else:
+        coarse_ncc = coarse_margin = float('nan')
+        lag = 0.  # retain the entering wall-clock placement when coarse NCC is undefined
     # the pair on the insole's frames: the Physilog at T + lag (a cubic spline through its low-passed samples)
     Tr = T + lag
-    inside = (Tr >= pt[0]) & (Tr <= pt[-1])
-    ref_raw = np.full((n, 2), np.nan)
-    ref_raw[inside] = CubicSpline(pt, pch, axis=0)(Tr[inside])
-    names = ('acc', 'angvel')
-    _, ins_ch, ref = sigproc.foot_channels({c: m[c] for c in names}, {c: m[f'{c}_m'] for c in names},
-                                           {c: ref_raw[:, k] for k, c in enumerate(names)})
-    ins_ch, ref = sigproc.bridge_gaps(ins_ch), sigproc.bridge_gaps(ref)
+    reference = prepared['prepared_reference'].retime(origin_s=-lag)
+    prepared['normalization']['source_grids']['reference_origin_s'] -= lag
+    prepared['motion'].reference_activity = prepared['motion'].reference_activity.retime(origin_s=-lag)
+    raw_references = {c: r.retime(origin_s=-lag) for c, r in prepared['raw_references'].items()}
+    ref_raw = np.column_stack([raw_references[c].at(np.arange(n)/INSOLE_FPS) for c in ('acc', 'angvel')])
+    ins_ch = prepared['fitted']
+    ref = reference.at(np.arange(n)/INSOLE_FPS)
     scored = np.zeros(n, bool)
     scored[sigproc.scored(n, INSOLE_FPS)] = True
     use0 = scored & keep & valid_at(Tr)
@@ -610,18 +618,15 @@ def insole_master_fit(ins, phy, sync, master_start):
     # slope to the master clock, rather than to the insole's numeric ends.
     ref_use = valid_at(Tr) & (Tr >= pt[0] + b * S.EDGE_S) & (Tr <= pt[-1] - b * S.EDGE_S)
     use0 &= ref_use
-    t = np.arange(n) / INSOLE_FPS
 
-    fit = pipeline.evaluator(ins_ch, ref, INSOLE_FPS, use0, use=keep, ref_use=ref_use,
-                             decision_valid=lambda tau: valid_at(T0 + tau + lag))
-    selected = pipeline.search(ins_ch, ref, INSOLE_FPS, fit, use=keep, ref_use=ref_use)
+    selected = pipeline.fit_pair(ins_ch, ref, INSOLE_FPS, scored & keep, use=keep, ref_use=ref_use,
+        prepared_reference=reference, motion=prepared['motion'])
     corr, ncc, tau, ref_at, use = selected.best
-    out = dict(corr, tests=selected.tests, breakpoints=selected.breakpoints, tau=tau,
-                ncc=(sigproc.ncc0(ins_ch[use0], ref[use0]), ncc),
-                rms=(sigproc.rms(ins_ch[use0], ref[use0]), sigproc.rms(ins_ch[use], ref_at[use])),
-                margin=fitting.peak_margin(ins_ch, ref, corr, INSOLE_FPS, use=use0, ref_use=ref_use),
-                check=fitting.residual_breakpoints(ins_ch, ref_at, use, INSOLE_FPS, lambda v: np.interp(v, t, tau)),
-                T0=float(T0), lag=lag, coarse_ncc=coarse_ncc, coarse_margin=coarse_margin, coarse_curve=(lags, lc),
+    out = pipeline.pair_result(selected, ins_ch, ref, INSOLE_FPS, use0,
+        margin_use=scored & keep, prepared_reference=reference,
+        normalization=prepared['normalization'])
+    out.update(T0=float(T0), lag=lag, coarse_ncc=coarse_ncc, coarse_margin=coarse_margin, coarse_curve=(lags, lc),
+                normalization=prepared['normalization'], raw_references=raw_references,
                 offsets_abs_ms=[d - 1000 * lag for d in corr['offsets']],
                 shown=dict(master_start=master_start, physilog_x=pt - master_start,
                            **{f'{side}_{c}{v}': src[c + k] for side, src in (('insole', m), ('physilog', mp))

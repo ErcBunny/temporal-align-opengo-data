@@ -11,7 +11,6 @@ import numpy as np
 
 from . import params as P, sigproc
 
-VERSION = 1
 DESCRIPTION = (
     'Paired NCC and applicable residual RMS use identical samples before and after. '
     'NCC demeans each channel and normalizes summed products by total channel energies; '
@@ -203,16 +202,52 @@ def cohort_text(values):
             f'{int((array[:, 1] < array[:, 0]).sum())}/{len(array)}')
 
 
+def summary_cohort(takes):
+    """Keep known-wrong controls visible but outside quality statistics."""
+    from .evidence import positive_exclusion
+    excluded = {name: reason for name, take in takes.items()
+                if (reason := positive_exclusion(take))}
+    return {name: take for name, take in takes.items() if name not in excluded}, excluded
+
+
+def foot_pair_summary(takes):
+    """Foot quality medians with explicit negative-control exclusion."""
+    included, excluded = summary_cohort(takes)
+    pairs = [metric for take in included.values()
+             for key, metric in collect(take.get('reporting', {})).items()
+             if key.endswith(('L_Foot.pair', 'R_Foot.pair')) and metric.get('kind') == 'paired'
+             and not is_withheld(key, take.get('withheld', {}))]
+    def median(field, state):
+        values = [m.get(field, {}).get(state) for m in pairs]
+        values = [v for v in values if v is not None and np.isfinite(v)]
+        return float(np.median(values)) if values else None
+    return dict(count=len(pairs), excluded_takes=excluded,
+                median_ncc={s: median('ncc', s) for s in ('released', 'corrected')},
+                median_rms={s: median('rms', s) for s in ('released', 'corrected')})
+
+
+def foot_summary_text(takes):
+    summary = foot_pair_summary(takes)
+    show = lambda v: 'undefined' if v is None else f'{v:.4f}'
+    return (f"Quality summary: {summary['count']} foot pairs; median NCC "
+            f"{show(summary['median_ncc']['released'])} → {show(summary['median_ncc']['corrected'])}; "
+            f"median RMS {show(summary['median_rms']['released'])} → {show(summary['median_rms']['corrected'])}. "
+            f"Excluded known-wrong controls: {len(summary['excluded_takes'])} takes.")
+
+
 def aggregate(takes):
     """One vote per take and metric; withheld comparisons never enter a median."""
+    from .evidence import positive_exclusion
     groups = {}
     for take in takes.values():
         for key, metric in collect(take.get('reporting', {})).items():
             if metric.get('kind') != 'paired':
                 continue
-            group = groups.setdefault(key, dict(values=[], present=0, withheld=0))
+            group = groups.setdefault(key, dict(values=[], present=0, withheld=0, excluded=0))
             group['present'] += 1
-            if is_withheld(key, take.get('withheld', {})):
+            if positive_exclusion(take):
+                group['excluded'] += 1
+            elif is_withheld(key, take.get('withheld', {})):
                 group['withheld'] += 1
             else:
                 group['values'].append([metric['ncc']['released'], metric['ncc']['corrected']])
@@ -221,7 +256,7 @@ def aggregate(takes):
         array, total = cohort(group['values'])
         med = np.median(array, axis=0) if len(array) else [None, None]
         out[key] = dict(paired_count=len(array), undefined_count=total - len(array),
-                        withheld_count=group['withheld'], missing_count=len(takes) - group['present'],
+                        excluded_count=group['excluded'], withheld_count=group['withheld'], missing_count=len(takes) - group['present'],
                         median_ncc=dict(released=finite(med[0]), corrected=finite(med[1])),
                         median_delta_ncc=finite(np.median(array[:, 1] - array[:, 0])) if len(array) else None)
     return out
@@ -296,7 +331,7 @@ def with_reporting(result, comparison, channels=None):
 
 
 def attach(result, comparison, channels=None):
-    """Compatibility adapter for callers expecting an in-place report view."""
+    """In-place report adapter."""
     result.update(with_reporting(result, comparison, channels))
     return result
 

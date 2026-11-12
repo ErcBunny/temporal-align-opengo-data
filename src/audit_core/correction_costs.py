@@ -1,7 +1,7 @@
 """Coarse offset/rate proposals on real pairs, with independent reference validity.
 
 Fine inference uses a frozen support and accel.cell_nccs(), not this varying objective.
-The unused xx argument is retained for call compatibility; each coarse cell's
+The unused xx argument is retained; each coarse cell's
 sensor energy must be recomputed on its own real pairs.
 """
 
@@ -13,7 +13,7 @@ _reduce_kernel = None
 
 def numpy_scores(ref, t_seg, x, xx, rates_ppm, offsets_ms, tc,
                  bounds=None, min_count=2, ref_use=None):
-    lower, upper = (0., (len(ref.valid) - 1) / ref.fps) if bounds is None else bounds
+    lower, upper = (ref.origin_s, ref.end_s) if bounds is None else bounds
     out = np.full(len(rates_ppm), -np.inf)
     if not len(ref.valid):
         return out
@@ -94,7 +94,7 @@ def cuda_scores(ref, t_seg, x, xx, rates_ppm, offsets_ms, tc,
     if m == 0 or not len(ref.valid) or not len(rates_ppm):
         return np.full(len(rates_ppm), -np.inf)
     L = len(ref.valid)
-    lower, upper = (0., (L - 1) / ref.fps) if bounds is None else bounds
+    lower, upper = (ref.origin_s, ref.end_s) if bounds is None else bounds
     valid = ref.valid if ref_use is None else ref.valid & accel._gpu(ref_use)
     nblk = -(-m // accel.CELL_BLOCK)
     # Bound temporary moments for long recordings and wide grids.
@@ -106,7 +106,7 @@ def cuda_scores(ref, t_seg, x, xx, rates_ppm, offsets_ms, tc,
     part = torch.empty((len(rates_ppm), nblk, 4 * c + 4), dtype=torch.float64, device='cuda')
     kernel()[(len(rates_ppm), nblk)](accel._gpu(t_seg), accel._gpu(x), ref.coefficients, valid, ref.knots,
         accel._gpu(np.asarray(rates_ppm, np.float64)), accel._gpu(np.asarray(offsets_ms, np.float64)), part,
-        m, L, nblk, float(tc), ref.fps, (L - 1) / ref.fps, float(lower), float(upper),
+        m, L, nblk, float(tc), ref.fps, ref.end_s, float(lower), float(upper),
         C=c, BLOCK=accel.CELL_BLOCK, enable_fp_fusion=False)
     import triton
     out = torch.empty(len(rates_ppm), dtype=torch.float64, device='cuda')

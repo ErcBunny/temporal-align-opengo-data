@@ -1,20 +1,14 @@
 """Three-point foot frames and the requested ToeBase-fixed acceleration references."""
 
 import numpy as np
-from scipy.ndimage import maximum_filter1d
-from audit_core import geometry, inertial, sigproc, reporting, newton
+from audit_core import geometry, inertial, sigproc, reporting, newton, pair, policy
 from audit_core.geometry import foot_frame
 from . import settings as S
 
 
 def pose_support(valid, fps):
     """Original poses and the existing dropout margin, with no endpoint extrapolation."""
-    if not valid.any():
-        return np.zeros(len(valid), bool)
-    margin = int(np.ceil(S.DROPOUT_MARGIN_S * fps))
-    supported = ~maximum_filter1d(~valid, size=2 * margin + 1, mode='constant', cval=0)
-    first, last = np.flatnonzero(valid)[[0, -1]]
-    return supported & (np.arange(len(valid)) >= first) & (np.arange(len(valid)) <= last)
+    return policy.pose_support(valid, fps, S.DROPOUT_MARGIN_S)
 
 
 def foot_reference(joints, side, fps):
@@ -59,9 +53,9 @@ def extract_signals(data):
         acc, gyr = ins['acc'] * S.G, np.deg2rad(ins['gyr'])
         valid = np.isfinite(acc).all(axis=1) & np.isfinite(gyr).all(axis=1)
         display, aligned = ({c: np.full(n, np.nan) for c in sigproc.FOOT_CHANNEL_NAMES} for _ in range(2))
-        if valid.sum() >= 2 and n > 3 * (S.OMC_LP_ORDER + 1):
+        if n > 3 * (S.OMC_LP_ORDER + 1):
             a, g = (sigproc.bridge_gaps(x) for x in (acc, gyr))
-            aligned = dict(acc=inertial.insole_acc_magnitude(a, g, fps, lambda x: sigproc.matched(x, fps)),
+            aligned = dict(acc=inertial.insole_acc_magnitude(acc, gyr, fps, lambda x: sigproc.matched(x, fps)),
                            angvel=np.linalg.norm(sigproc.matched(g, fps, 1), axis=1))
             report_aligned = {c: x.copy() for c, x in aligned.items()}
             for c, x in (('acc', acc), ('angvel', gyr)):
@@ -69,15 +63,19 @@ def extract_signals(data):
                 if S.IMU_LOWPASS_HZ > 0:
                     raw = sigproc.lowpass(raw, fps, S.IMU_LOWPASS_HZ, S.IMU_LOWPASS_ORDER)
                 display[c] = np.where(np.isfinite(x).all(axis=1), np.linalg.norm(raw, axis=1), np.nan)
-                aligned[c][~valid] = np.nan
-        if not (valid.sum() >= 2 and n > 3 * (S.OMC_LP_ORDER + 1)):
+        if n <= 3 * (S.OMC_LP_ORDER + 1):
             report_aligned = {c: x.copy() for c, x in aligned.items()}
-        shown, fitted, fit_ref = sigproc.foot_channels(display, aligned, reference)
-        sig[foot] = dict(display=display, aligned=aligned, reference=reference,
+        report_observed = reporting.imu_observations(acc, gyr)
+        prepared = pair.prepare(display, aligned, reference, fps, fps,
+            sensor_observed=report_observed, reference_observed=ref_valid)
+        shown, fitted, fit_ref = (prepared[k] for k in ('shown', 'fitted', 'fit_ref'))
+        sig[foot] = dict(display=display, aligned=aligned,
+                         reference={c: r.at(t) for c, r in prepared['raw_references'].items()},
                          native_reference=reference, native_reference_released=released,
-                         report_aligned=report_aligned, report_observed=reporting.imu_observations(acc, gyr),
+                         report_aligned=report_aligned, report_observed=report_observed,
                          shown=shown, fitted=fitted, fit_ref=fit_ref, valid=valid,
                          ref_valid=ref_valid & np.isfinite(fit_ref).all(axis=1), force=ins['force'])
+        sig[foot].update(prepared)
     sig['newton_reference'] = hips_reference(data['joints'], fps)
     sig['newton_reference_lp'], sig['newton_reference_lp_report'] = newton.finite_filter(
         sig['newton_reference'], fps, return_values=True)

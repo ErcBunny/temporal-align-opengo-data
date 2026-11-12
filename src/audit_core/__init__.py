@@ -5,6 +5,8 @@ Modules
 -------
 - params: configuration snapshots and scopes, with compatible P.NAME reads; configure() selects an audit
 - configspec: config types, the sections every audit has, load()
+- channels, pair: frozen native observation statistics and shared physical motion evidence
+- dependencies: deterministic context closure for cross-take decisions
 - reference: native-grid cubic coefficients and matching NumPy/Triton queries, with explicit gap support
 - sigproc: filters, OMC-style derivatives, the feet's channels, NCC and residual, NCC delta
 - inertial: selectable insole acc magnitude (offlineVQF world frame by default, Mahony world frame, or body frame)
@@ -18,14 +20,14 @@ Modules
 - lr_config: shared inference-only L/R configuration schema and validation
 - lr_pages: learned L/R recording, training and calibration figures and page workers
 - lr_report: learned L/R report statistics and per-recording alignment projections
-- lr_snapshot: training-corpus table and array identities bound to model, split and head hashes
+- lr_snapshot: saved training tables and arrays for model reports and calibration
 - fitting: the breakpoint search and the per-segment correction of a pair
 - pipeline: common reference-pair orchestration, retaining each dataset's decision support
 - results: lightweight pair projections; datasets project their own take summaries before rendering
 - reporting: paired empirical report metrics, separate from decision metrics
-- legacy_costs: compatibility residual/fixed-support objectives, outside current breakpoint estimation
+- legacy_costs: residual/fixed-support objectives used by tests and direct callers
 - breakpoint_costs: real-pair NCC lag proposals and common-sample SSE split gains
-- ncc_costs: fixed-support NCC statistics used by the legacy acceleration utilities
+- ncc_costs: fixed-support NCC statistics used by the auxiliary acceleration utilities
 - ncc_best_gpu: fused float64 sufficient statistics for those NCC refits on the GPU
 - accel: the inner loops of the breakpoint search and the correction on the GPU (PyTorch with CUDA, and Triton)
   where one is available, else NumPy; one process holds the GPU and serves the workers (AUDIT_DEVICE=cpu: NumPy)
@@ -38,20 +40,26 @@ Modules
 - alignfile: the alignment file (the per-pair JSON, the shared model texts, write())
 - runner: config argument, worker pool (and the GPU server around it: gpu_server()), page navigation, serving the
   pages
-- reporting: paired public scores and reproducible support, isolated from decisions.
+- correction_costs: frozen-support affine correction objectives
+- device: explicit argument/environment device selection
+- evidence: hard positive-corpus exclusions
+- lr_support: per-proposal windows and pairwise comparison cohorts
+- newton: held-out force/motion validation
+- policy: common defaults, effective settings and justified stage differences
 
 Pairs
 -----
-A pair is a sensor series against its reference, both on the sensor's frames, each (n, channels): per foot
+A pair is a sensor series against its reference, with original sensor observations and a native reference, each (frames, channels): per foot
 the insole IMU against the reference's foot (|acc| and |angular velocity|; methods.foot_channels picks the
 channels it is fitted on, sigproc.foot_channels()), and per site of an audit (P.XSENS_SITES) its IMU against
 the reference at the site. A reference derived from positions (OMC) is differentiated by a low-pass and a
 central difference per differentiation, its frame steps passed through a Hampel filter first
 (sigproc.hampel_steps(): a glitch of the fit drops out); with methods.match_omc the sensor side gets the same
 smoothing for breakpoints, correction, NCC and residual (sigproc.matched()).
-methods.insole_acc_signal selects the insole acceleration: vqf_world (default), mahony_world, or body.
+methods.insole_acc_signal selects all raw measured IMU acceleration: vqf_world (default), mahony_world, or body.
 The world methods estimate orientation from raw acc and gyro, rotate acc, apply the dataset component filter,
-then take its magnitude with gravity retained. Reference IMUs and angular-speed processing are unchanged.
+then take its magnitude with gravity retained. Already-world and position-derived vectors retain their frames;
+angular-speed magnitudes use body components. Delsys gyro is orientation-only, not an additional fit channel.
 
 Breakpoints
 -----------
@@ -93,8 +101,7 @@ samples. Refinement stays inside that box, so parameters, plateaus
 and ellipse use the same objective. Disconnected near-optimal basins have no single ellipse;
 true multiple peaks are retained, not smoothed away. Coarse/fine display layers have their own maxima and are labelled
 accordingly. Decision windows exclude edge_s only, independently of max_shift_s; original observation masks
-and actual reference-query validity determine support. UnderPressure intersects the two recordings’
-filter-edge-protected windows. Candidate comparisons use the intersection of their actual decision samples.
+and actual reference-query validity determine support. Candidate decision windows depend only on the sensor; reference support is queried at each candidate time. Candidate comparisons use the intersection of their actual decision samples.
 Per pair: an offset and a clock rate per segment between its breakpoints, each segment fitted on its own (a
 breakpoint can hide a small step or come with a change of the rate, so one rate for the take need not fit
 its segments), maximizing the segment's zero-lag NCC (multichannel) over the grids of the config's correction
@@ -106,9 +113,8 @@ reference have the same waveform. Derivatives are computed within valid referenc
 and isolated samples have zero weight. Offsets are searched around the segment's breakpoint-search shift. The
 reference is read at sub-frame times by direct evaluation of native-grid cubic polynomials. Offset/rate search
 and peak margin use the supplied fitting reference mask to define the not-a-knot spline runs and knots.
-Shared reporting uses the same coefficient representation on CPU; the coefficients match only when its
-reference inputs and masks match. Dataset-specific report paths retain their own definitions, including
-UnderPressure's native-clock linear after-reference for the main report. CPU uses compiled polynomial
+Pair reports and candidate decisions query the same native coefficients; construction masks retain
+original quality-admitted knots and independent query guards restrict recording edges. CPU uses compiled polynomial
 evaluation for repeated scoring queries; local CUDA and shared CUDA use Horner evaluation without a
 dense-grid linear approximation. Stored native timestamps resolve interval ownership when q*fps rounds
 across a knot; fixed-support NCC normalization is fused into one reduction kernel. Fitting-internal
@@ -122,8 +128,9 @@ step, stopping reason and support-defining box. Earlier levels remain available 
 The step floor limits the next halving and can prevent even the first; enabled=false explicitly disables
 adaptation. Resolved describes plateau sampling density, not containment within the global rate range.
 Undefined new midpoint NCC retains the last finite grid. Undefined sub-grid NCC uses its best evaluated
-joint rate/offset point. Both keep the finite correction active, record rate_search.failures and the
-rate refinement undefined flag, and withhold its ellipse. Undefined coarse NCC or an undefined initial
+joint rate/offset point. Partially undefined initial common cells retain their best finite cell. All these
+keep the finite correction active, record rate_search.failures and the
+rate refinement undefined flag, and withhold its ellipse. Undefined coarse NCC or an all-undefined initial
 common-support grid still leaves no valid fine fit to retain.
 Each selected peak is reported by its local connected plateau spans (rates and offsets
 within correction.rate_plateau_tolerance of its best NCC; a short segment's rate plateau is wide, its rate
@@ -135,10 +142,11 @@ offset are taken at the peak, refined to sub-grid
 precision by a parabola through the best grid point and its neighbours; where grid points tie with the
 maximum (correction.peak_tie_tolerance), each end of that top is refined so, and a top still flat after
 that is taken at its middle. Activity differences and RMS windows stay within valid reference runs;
-invalid frames and isolated samples contribute no activity. Activity (correction.min_excitation, min_active_s) is checked on available sensor
-samples before fine search and again on fine common samples. Insufficient motion or samples, or undefined NCC
-(fit_status), leaves no fitted rate and retains the integer-lag NCC shift (UnderPressure defines its own
-nearest-active fallback). The NCC peak margin (the peak over the best NCC at least
+invalid frames and isolated samples contribute no activity. Physical motion evidence uses selected
+channels in their original units and observation runs, with correction.motion_thresholds and min_active_s.
+Weak finite candidates remain applied with flags. Uncomputable normalization, insufficient samples or
+undefined NCC retains the local entering coarse shift, composed with the dataset's starting mapping.
+The NCC peak margin (the peak over the best NCC at least
 correction.margin_exclude_ms away) flags segments a lag a gait cycle off would fit almost as well. Each segment's
 margin uses common finite sensor samples whose entire lag-query interval stays in one valid reference run.
 No sensor
@@ -159,7 +167,7 @@ start), and holds plotly's own mode bar on its right. The correction-search page
 of each pair: each layer’s NCC minus that layer’s maximum over the rate x offset grid with contours (red: the plateau
 tolerance), the correction and its rate.
 
-Paired reports use audit_core.reporting, version 1: identical support in both states,
+Paired reports use audit_core.reporting: identical support in both states,
 empirical recording-edge guards, original missing observations excluded without
 extra internal-gap widening, no search-radius crop. Decision
 scores remain separate and govern flags and selection.

@@ -1,4 +1,4 @@
-"""Compatibility exports of the shared learned-score helpers in audit_core.lr_score."""
+"""Shared learned-score helpers."""
 
 from audit_core import lr_score as _lr_score
 

@@ -31,18 +31,24 @@ def test_shared_selection():
     shifts = 10 * np.arange(-span, span + 1)
     gaussian = lambda at, width, height: height * np.exp(-0.5 * ((shifts - at) / width) ** 2)
     arrays = np.zeros((1000, 6))
+    arrays[:, 0] = 200+150*np.sin(2*np.pi*np.arange(1000)/60)
     bad = np.zeros(1000, bool)
     timing = dict(start_off_ms=0, end_off_ms=0)
 
-    class Scorer:
+    from audit_core.lr_score import Scorer as ModelScorer
+    class Scorer(ModelScorer):
         def __init__(self, curve):
             self.curve = curve
             self.calls = []
+            self.T = 768
 
-        def curves(self, L, R, half, cfg, bad, center, shrink):
-            self.calls.append((center, half))
-            local = np.interp(10 * np.arange(center - half, center + half + 1), shifts, self.curve)
-            return np.tile(local, (9, 1)), np.arange(9)
+        def diagnostic(self, L, R, span, cfg, bad=None, center=0, shrink=False, source=None):
+            self.calls.append((center, span))
+            return super().diagnostic(L, R, span, cfg, bad=bad, center=center, shrink=shrink)
+
+        def score_windows(self, source, window, starts, rows, valid):
+            local = np.interp(10*rows, shifts, self.curve)
+            return np.where(valid, local[None, :], np.nan)
 
     configurations = configs()
     # Validate the complete required option set, rather than a coincidentally matching subset.
@@ -67,7 +73,7 @@ def test_shared_selection():
                                       cfg, cfg[name], {'ours': weak}, span)
             assert result['correction_ms'] == 180 and result['rescue_status'] == 'accepted'
             assert result['rescue_windows'] == 9 and result['rescue_vote_fraction'] == 1
-            assert scorer.calls == [(18, cfg['session']['span_ms'] // 10)]
+            assert scorer.calls == []  # Rescue uses its common comparison windows.
     empty = diagnostics(pd.Series({key: np.nan for key in REFINEMENT_COLUMNS}))
     assert all(v is None for v in empty.values())
     for change in [dict(max_refine_ms=45), dict(rescue_vote_fraction=0), dict(stride_fraction=.5)]:
@@ -93,7 +99,8 @@ def test_releases():
         after = pd.read_csv(out / f'{name}_corrected.csv').query("model == 'ours' and when == 'after'").set_index(key)
         assert set(after.index) == set(align['takes'])
         assert all(align['model'][key] == value for key, value in ALIGNMENT_MODEL.items())
-        assert all(key in align['settings'][name] for key in cfg[name])
+        keys = set(cfg[name])
+        assert keys <= set(align['settings'][name])
         heads_path = out / ('heads.json' if name == 'imbalansense' else 'model/heads.json')
         heads = json.loads(heads_path.read_text())['ours']
         for head, spec in heads.items():
@@ -103,9 +110,14 @@ def test_releases():
         for take, row in after.iterrows():
             released = align['takes'][take]
             assert released['correction_ms'] == 10 * released['correction_rows'] == row.correction_ms
-            assert diagnostics(row) == {key: released[key] for key in REFINEMENT_COLUMNS}
-            np.testing.assert_allclose([released['p_desync']['after'][h] for h in ('platt', 'logit')],
-                                       [row.p_platt, row.p_logit], atol=1e-12)
+            assert diagnostics(row) == {key: released.get(key) for key in REFINEMENT_COLUMNS}
+            for head in ('platt', 'logit'):
+                actual, expected = released['p_desync']['after'][head], row['p_'+head]
+                if pd.isna(expected):
+                    assert actual is None
+                    assert row.n_windows == 0
+                else:
+                    np.testing.assert_allclose(actual, expected, atol=1e-12)
             assert row.refinement_ms <= row.refinement_limit_ms
             if row.correction_ms != row.initial_correction_ms:
                 assert row.score_gain >= cfg[name]['min_score_gain']

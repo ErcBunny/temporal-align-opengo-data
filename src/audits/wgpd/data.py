@@ -167,7 +167,7 @@ def read_columns(path):
 
 def xsens_continuity(cols, n):
     """The Xsens recording's continuity, from the 13 sites' orientations: per site and frame the rotation between
-    consecutive Roll / Pitch / Yaw (ZYX) against the frame's own increment OriInc. The two agree to ~0.1 deg; where
+    consecutive Roll / Pitch / Yaw (ZYX) against the frame's own increment OriInc. The two agree closely; where
     samples are lost and the stream is joined up, the orientation jumps while the increment does not. A splice is a
     frame where at least SPLICE_MIN_SENSORS sites disagree by more than SPLICE_MIN_DEG (one site alone can be an
     Euler-angle artefact); not in the recording's first second (the orientation filter settles). Also the holes,
@@ -193,7 +193,7 @@ def range_errors(x, limit):
     return int(error.sum()), binary_dilation(error, iterations=margin) if margin and error.any() else error
 
 
-def load_take(path):
+def load_take(path, *, take=None):
     """One take: per foot the insole acc (m/s^2) and gyro (rad/s) vectors, total force (N) and which frames
     are its data, the Xsens DorsalFoot acc / gyro vectors and which frames are error-free, the walkway foot
     pressure, the shank's two Xsens gyros; the LowerBack FreeAcc_U (error frames NaN) with its error count;
@@ -205,7 +205,7 @@ def load_take(path):
                          if all(c in cols for c in names) else None)
     margin = int(round(S.XSENS_ERROR_MARGIN_S * FPS))
     spread = lambda error: binary_dilation(error, iterations=margin) if margin else error
-    data = dict(n=n, feet={}, native_units=[], reason=None)
+    data = dict(n=n, feet={}, native_units=[], reason=None, take=take)
     for foot in FEET:
         side = SIDE[foot]
         c = {k: num(cols) for k, cols in take_columns(side).items()}
@@ -216,7 +216,10 @@ def load_take(path):
             data['reason'] = data['reason'] or 'no DorsalFoot Xsens'
             continue
         acc, gyr, force = c['acc'], c['gyr'], c['force'][:, 0]
-        has = np.isfinite(acc).all(axis=1) & np.isfinite(gyr).all(axis=1) & np.isfinite(force)
+        from audit_core.reporting import imu_observations
+        observed = imu_observations(acc, gyr)
+        has = np.logical_and.reduce([observed[c] for c in S.FOOT_CHANNELS])
+        force_data = np.isfinite(force)
         if has.sum() < S.MIN_DATA_S * FPS:
             data['reason'] = data['reason'] or 'too little insole data'
             continue
@@ -226,13 +229,19 @@ def load_take(path):
         xacc, xgyr = c['xacc'], c['xgyr']
         xdata = np.isfinite(xacc).all(axis=1) & np.isfinite(xgyr).all(axis=1)
         error = xdata & ((np.linalg.norm(xacc, axis=1) > S.XSENS_MAX_ACC) | (np.linalg.norm(xgyr, axis=1) > S.XSENS_MAX_GYR))
-        ok = xdata & ~spread(error)
+        xobserved = {c: np.isfinite(v).all(axis=1) & ~spread(np.linalg.norm(v, axis=1) > ceiling)
+                     for c, v, ceiling in [('acc', xacc, S.XSENS_MAX_ACC), ('angvel', xgyr, S.XSENS_MAX_GYR)]}
+        if S.INSOLE_ACC_SIGNAL != 'body':
+            xobserved['acc'] &= xobserved['angvel']
+        ok = np.logical_and.reduce([xobserved[c] for c in S.FOOT_CHANNELS])
         if (ok & has).sum() < S.MIN_DATA_S * FPS:
             data['reason'] = data['reason'] or 'too little Xsens data'
             continue
         a, b = int(np.argmax(has)), int(n - np.argmax(has[::-1]))
-        data['feet'][foot] = dict(acc=acc, gyr=gyr, force=np.where(has, force, np.nan), data=has, xacc=xacc,
-                                  xgyr=xgyr, xsens_ok=ok, xsens_bad=xdata & ~ok, xsens_errors=int(error.sum()),
+        data['feet'][foot] = dict(acc=acc, gyr=gyr, force=force, force_data=force_data,
+                                  insole_observed=observed, data=has, xacc=xacc,
+                                  xgyr=xgyr, xsens_ok=ok, xsens_observed=xobserved,
+                                  xsens_bad=xdata & ~ok, xsens_errors=int(error.sum()),
                                   walkway=None if c['walkway'] is None else c['walkway'][:, 0],
                                   ankle=c['ankle'], shank=c['shank'],
                                   gaps=[(a + i, k) for i, k in sigproc.runs(~has[a:b])])

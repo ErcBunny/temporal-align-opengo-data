@@ -67,8 +67,8 @@ ALIGNMENT_MODEL = {
 ALIGNMENT_STREAMS = {
     'L_Foot': dict(applies_to=['imu/L_Foot', 'insole/L_Foot/force', 'insole/L_Foot/forces', 'insole/L_Foot/CoP',
                                'insole/L_Foot/contacts'],
-                   note='the insole IMU and the pressure insole of the left foot, one device and clock (the force '
-                        'improves with the IMU correction, see newton_ncc). Not insole/L_Foot/force_world, '
+                   note='the insole IMU and the pressure insole of the left foot, one device and clock (see '
+                        'newton_ncc for the force check). Not insole/L_Foot/force_world, '
                         'CoP_world or insole/combined: they combine the insole with the OMC foot pose (or both '
                         'feet), half on either clock.'),
     'R_Foot': dict(applies_to=['imu/R_Foot', 'insole/R_Foot/force', 'insole/R_Foot/forces', 'insole/R_Foot/CoP',
@@ -88,7 +88,7 @@ def sources():
         'Capture from Sparse IMUs and Insole Pressure Sensors, CVPR 2026 (supplementary section 7); '
         'https://github.com/RyosukeHori/PRISM.',
         'by request: the Google form linked from https://github.com/RyosukeHori/PRISM (no DOI). The download is the '
-        'per-take pickles (6 subjects, 150 takes).',
+        'per-take pickles, one per subject and take.',
         'the folder holding <subj>/<take>.pkl (e.g. subj001/take002.pkl): pass it as DATA_DIR.',
         "github.com/RyosukeHori/PRISM (data description, data_viewer.py) and github.com/RyosukeHori/GRIP (the "
         'downstream method, which uses the Xsens pelvis sensor only). Not needed to rebuild: the pickles load with '

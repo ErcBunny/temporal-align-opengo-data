@@ -23,18 +23,37 @@ def split_subjects(table, cfg):
     return out
 
 
-def onsets(force):
-    """Per frame whether a loading onset starts there: the force rising through the middle of its 5-95% range."""
-    lo, hi = np.percentile(force, [5, 95])
+def onsets(force, valid=None):
+    """Per frame whether a loading onset starts there: the force rising through the middle of its 5-95% range.
+
+    ``valid`` excludes bridged gap/quality fills from the range estimate, never
+    emits an onset at an invalid frame, and carries the last valid state across
+    an invalid run, so revalidation alone is not a rising edge.
+    """
+    force = np.asarray(force, dtype=float)
+    keep = np.isfinite(force) if valid is None else (np.asarray(valid, bool) & np.isfinite(force))
+    if not keep.any():
+        return np.zeros(len(force), bool)
+    lo, hi = np.percentile(force[keep], [5, 95])
     above = force > (lo + hi) / 2
+    # Carry the last valid state across invalid runs: revalidation alone is not
+    # a rising edge, and an onset is only reported on a valid frame.
+    last = np.maximum.accumulate(np.where(keep, np.arange(len(force)), -1))
+    state = np.zeros(len(force), bool)
+    seen = last >= 0
+    state[seen] = above[last[seen]]
     out = np.zeros(len(force), bool)
-    out[1:] = above[1:] & ~above[:-1]
-    return out
+    out[1:] = state[1:] & ~state[:-1]
+    return out & keep
 
 
 def active_starts(L, R, win, cfg, starts):
     """Which windows [s, s + win) of ``starts`` are usable: per foot the force's std >= activity.min_force_std_n and at
-    least activity.min_onsets loading onsets in it."""
+    least activity.min_onsets loading onsets in it.
+
+    Onsets are counted over the whole recording with no invalid-frame mask: the frozen diagnostic, stride and
+    training protocols keep this definition. Proposal/comparison support uses WindowSource.eligible(), whose
+    activity gate excludes bridged gap/quality fills and invalid read spans; the two are deliberately separate."""
     a = cfg['activity']
     ok = np.ones(len(starts), bool)
     for x in (L, R):

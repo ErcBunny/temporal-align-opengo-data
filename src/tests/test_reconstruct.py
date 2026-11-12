@@ -1,6 +1,6 @@
-"""The released reconstruct.py (src/; copied next to every alignment file) against the audits: python
-src/tests/test_reconstruct.py (each test also runs under pytest). It needs the audits' outputs (audit_ws/) and the
-datasets (data/public/); a dataset that is missing is skipped. Checks that the standalone script reads the original
+"""The repository's standalone src/reconstruct.py against the audits: python
+src/tests/test_reconstruct.py (each test also runs under pytest). It needs the audit releases (release root) and the
+datasets (data roots); a dataset that is missing is skipped. Checks that the standalone script reads the original
 files onto the same frames as the audits' own readers, puts them at the times the alignment files report and agrees
 with an independent rebuild (the ImbalanSense corpus); and that it rebuilds a take of every dataset. AUDIT_RECONSTRUCT_RELEASE_ROOT selects a separate release batch."""
 
@@ -39,6 +39,8 @@ def available(ds, required=True):
     release_root = Path(os.environ.get('AUDIT_RECONSTRUCT_RELEASE_ROOT', ROOT / 'audit_ws'))
     path, data = release_root / ds / f'{ds}_alignment.json', ROOT / DATA[ds]
     if not path.exists() or not data.exists():
+        if 'AUDIT_RECONSTRUCT_RELEASE_ROOT' in os.environ:
+            raise AssertionError(f'{ds}: explicitly selected release or its raw data is unavailable')
         MISSING_DATASETS.add(ds)
         if required:
             pytest.skip(f'{ds}: no alignment file or data')
@@ -55,7 +57,7 @@ def test_every_dataset_rebuilds():
         if not got:
             continue
         path, align, data = got
-        take = next(k for k, t in align['takes'].items() if ds != 'hgom' or t['pairs'])
+        take = next(iter(align['takes']))
         df = rc.rebuild(path, data, take)
         assert len(df) > 100 and df.shape[1] > 2, (ds, take, df.shape)
         assert np.isfinite(df.iloc[:, 1:].to_numpy(float)).mean() > 0.3, (ds, take)
@@ -196,7 +198,7 @@ def test_stream_ends():
             continue
         _, align, _ = got
         worst, checked = 0.0, 0
-        for name, t in list(align['takes'].items())[:200]:
+        for name, t in list(align['takes'].items())[:None if os.environ.get('AUDIT_RECONSTRUCT_ALL') == '1' else 200]:
             for pair, p in (t.get('pairs') or t.get('feet')).items():
                 if 'segments' not in p or 'stream_ends' not in p:
                     continue
@@ -287,7 +289,7 @@ def test_gaitvibe_reader():
         span = 10 * ((last['right'] - first['right']) - (last['left'] - first['left']))
         L, R, bad, info = read(f, 5)
         assert info['file'] == t['file'] and info['take'] == take
-        for key, value in (('trim_frame', a), ('t0_s', frame[a] * 0.01), ('duration_s', (b - a) * 0.01),
+        for key, value in (('trim_frame', a), ('t0_s', float(df['time'].iloc[0])+a * 0.01), ('duration_s', (b - a) * 0.01),
                            ('start_off_ms', start), ('span_diff_ms', span), ('end_off_ms', start + span),
                            ('rows', len(df)), ('omitted_rows', int(frame[-1]) + 1 - len(df)),
                            ('gap_rows_l', int((~has['left'][first['left']:last['left'] + 1]).sum())),
@@ -297,9 +299,9 @@ def test_gaitvibe_reader():
         long_gap = int((~(np.isfinite(bridged['left']).all(axis=1)
                           & np.isfinite(bridged['right']).all(axis=1))).sum())
         assert len(L) == len(R) == len(bad) == b - a and L.shape[1] == R.shape[1] == 6, (take, L.shape, R.shape)
-        assert info['long_gap_rows'] == long_gap and int(bad.sum()) == long_gap, (take, long_gap)
+        assert info['long_gap_rows'] == long_gap and int(bad.any(axis=1).sum()) == long_gap, (take, long_gap)
         for side, got_side in (('left', L), ('right', R)):
-            present = np.isfinite(x[side][a:b]).all(axis=1) & ~bad   # long gaps' frames are filled by the reader
+            present = np.isfinite(x[side][a:b]).all(axis=1) & ~bad[:, 0 if side == 'left' else 1]
             assert np.array_equal(got_side[present], x[side][a:b][present]), (take, side)
         # A frame shift must use the timestamp grid, including time rows omitted by the export.
         rebuilt = rc.rebuild(path, data, take)
@@ -380,6 +382,8 @@ def test_wipperman_reader_and_shifts():
               max(takes, key=lambda k: takes[k]['long_gap_rows']),
               min(takes, key=lambda k: takes[k]['duration_s']), 'HC_04/04_f', 'HC_05/01_f',
               'HC_05/06_f', 'HC_05/07_s', 'HC_05/08_s', 'HC_05/11_n'}
+    if os.environ.get('AUDIT_RECONSTRUCT_ALL') == '1':
+        chosen = takes
     for take in sorted(chosen):
         t = takes[take]
         source = rc.text_export(data / t['file'])
@@ -392,6 +396,8 @@ def test_wipperman_reader_and_shifts():
             source['time'] = origin + np.arange(len(source)) / 100
         actual = rc.rebuild(path, data, take)
         right = [c for c in source if c.startswith('right ') and not c.startswith('right steps')]
+        if t.get('column_kinds', {}).get('right steps[]') == 'event_code_tied_to_stream':
+            right.append('right steps[]')
         expected = source.copy()
         expected[right] = source[right].shift(-(t['correction_rows'] or 0))
         pd.testing.assert_frame_equal(actual, expected)
@@ -400,11 +406,154 @@ def test_wipperman_reader_and_shifts():
         a = info['trim_frame']
         for side, values in (('left', L), ('right', R)):
             raw = rc.on_frames(frame, raw_source[txt_columns(side)].to_numpy(float))[a:a + len(values)]
-            present = np.isfinite(raw).all(axis=1) & ~bad
+            present = np.isfinite(raw).all(axis=1) & ~bad[:, 0 if side == 'left' else 1]
             np.testing.assert_array_equal(values[present], raw[present])
         for key in ('duration_s', 'start_off_ms', 'end_off_ms', 'omitted_rows', 'long_gap_rows'):
             assert np.isclose(info[key], t[key]), (take, key)
     print(f'wipperman: {len(chosen)} reconstruction cases, all sampled right channels and sparse event preservation')
+
+
+def release_takes(align):
+    names = list(align['takes'])
+    return names if os.environ.get('AUDIT_RECONSTRUCT_ALL') == '1' else list(dict.fromkeys([names[0], names[-1]]))
+
+
+def saved_times(segments, n, fps, origin=0.):
+    """Evaluate the public affine equations independently of standalone segment_times."""
+    times = np.full(n, np.nan)
+    spans = []
+    for segment in segments:
+        a, b = segment['start_frame'], segment['end_frame']
+        frames = np.arange(a, b)
+        line = segment.get('xsens_time_s')
+        times[a:b] = (line['intercept'] + line['per_frame']*frames if line else
+            origin + frames/fps - segment['offset_ms']/1000 -
+            (segment['rate_ppm'] or 0.)*1e-6*(frames/fps-segment['centre_s']))
+        spans.append((a,b))
+    return times, spans
+
+
+def test_hgom_numeric_reconstruction():
+    from audits.hgom.settings import apply_settings, load_config
+    from audits.hgom.data import load_physilog, load_insoles
+    from audits.hgom.fit import insole_frames
+    from audit_core.resampling import on_grid
+    path, align, root = available('hgom')
+    apply_settings(load_config(ROOT/'cfg/audit_hgom.yaml')[1])
+    for name in release_takes(align):
+        take = align['takes'][name]
+        actual = rc.rebuild(path, root, name)
+        grid = actual.iloc[:,0].to_numpy()
+        line, start = take['qtm_line'], take['master']['start_s']
+        def clock(times):
+            return start+times-(line['offset_ms']+line['rate_ppm']*1e-3*(times-line['centre_s']))/1000 if line else times
+        folder = root/name.replace('/','_')/'RAW_DATA'
+        for site, info in take['physilogs'].items():
+            raw = load_physilog(folder/info['file'], align['settings']['data']['timezone'])
+            values = np.column_stack([raw['acc'],raw['gyr']])
+            times = clock(info['a']+info['b']*np.arange(len(values))/raw['fps'])
+            expected = on_grid(values,times,[(0,len(values))],grid,missing='neighbors')
+            cols = [f'{site} {kind}[{j}]' for kind in ('acc','gyr') for j in range(3)]
+            np.testing.assert_allclose(actual[cols],expected,atol=1e-8,equal_nan=True,err_msg=f'{name}/{site}')
+        for foot, info in take['pairs'].items():
+            raw = load_insoles(folder/info['file'])[foot]
+            _, j, held = insole_frames(raw)
+            values = np.column_stack([raw['acc'],raw['gyr'],raw['force']])[j]
+            values[~held] = np.nan
+            times, spans = saved_times(info['segments'],len(values),info['fps'],info['insole_origin_s'])
+            expected = on_grid(values,clock(times),spans,grid,missing='neighbors')
+            cols = [f'{foot} {kind}[{j}]' for kind in ('acceleration','angular') for j in range(3)]+[f'{foot} total_force']
+            np.testing.assert_allclose(actual[cols],expected,atol=1e-7,equal_nan=True,err_msg=f'{name}/{foot}')
+        assert len(grid)>100 and np.isfinite(actual.iloc[:,1:].to_numpy()).any()
+
+
+def test_kedl_numeric_reconstruction():
+    from audits.kedl.settings import apply_settings, load_config
+    from audits.kedl.data import read_insole, read_mvnx, take_files
+    from audit_core.resampling import on_grid
+    path, align, root = available('kedl')
+    apply_settings(load_config(ROOT/'cfg/audit_kedl.yaml')[1])
+    for name in release_takes(align):
+        take = align['takes'][name]
+        files = take_files(root,*name.split('/'))
+        actual = rc.rebuild(path,root,name)
+        grid = np.arange(take['n_qtm_frames'])/128.
+        np.testing.assert_array_equal(actual['time_s'],grid)
+        raw = read_insole(files['insole'])
+        for foot, info in take['feet'].items():
+            if not info: continue
+            values = np.column_stack([raw[foot[0]]['acc'],raw[foot[0]]['gyr'],raw[foot[0]]['force']])
+            values[~raw[foot[0]]['held']] = np.nan
+            times, spans = saved_times(info['segments'],len(values),info['fps'],-info['delta_s'])
+            expected = on_grid(values,times,spans,grid,missing='neighbors')
+            cols = [c for c in actual if c.startswith(foot+' ') and any(k in c.lower() for k in ('acc','ang','force'))]
+            # Original KEDL column labels preserve the raw header.
+            assert len(cols)==7,(name,cols)
+            np.testing.assert_allclose(actual[cols],expected,atol=1e-8,equal_nan=True,err_msg=name)
+        suit = take['xsens'] and take['xsens']['suit']
+        if suit and files['mvnx'].exists():
+            source = read_mvnx(files['mvnx'])
+            times, spans = saved_times(suit['segments'],len(source['q']),suit['fps'],-suit['delta_s'])
+            for k,sensor in enumerate(source['sensors']):
+                q=source['q'][:,k].copy()
+                sign=np.r_[False,np.cumsum(np.sum(q[1:]*q[:-1],axis=1)<0)%2==1]
+                q[sign]*=-1
+                expected=on_grid(q,times,spans,grid,missing='neighbors')
+                expected/=np.linalg.norm(expected,axis=1,keepdims=True)
+                cols=[f'Xsens {sensor} q{c}' for c in 'wxyz']
+                np.testing.assert_allclose(actual[cols],expected,atol=1e-8,equal_nan=True,err_msg=f'{name}/{sensor}')
+
+
+def test_underpressure_numeric_reconstruction():
+    import pandas as pd
+    from audits.underpressure.data import read_insole, take_files
+    from audit_core.resampling import on_grid
+    path,align,root=available('underpressure')
+    for name in release_takes(align):
+        take=align['takes'][name];file=take_files(root,*name.split('/'))['txt']
+        parsed=read_insole(file)
+        with file.open() as stream:
+            header=next(line[2:].rstrip('\n\r').split('\t') for line in stream if line.startswith('# time'))
+        raw=pd.read_csv(file,sep='\t',comment='#',header=None,index_col=False).iloc[:,:len(header)]
+        raw.columns=header
+        actual=rc.rebuild(path,root,name)
+        grid=np.arange(take['n_frames_xsens'])/take['fps_xsens']
+        np.testing.assert_array_equal(actual['time_s'],grid)
+        for foot,side in [('L_Foot','left '),('R_Foot','right ')]:
+            cols=[c for c in raw if c.startswith(side)]
+            values=np.full((take['n_frames_insole'],len(cols)),np.nan)
+            values[parsed['row_of']]=raw[cols].to_numpy(float)
+            times,spans=saved_times(take['feet'][foot]['segments'],len(values),take['fps_insole'])
+            expected=on_grid(values,times,spans,grid,missing='neighbors')
+            np.testing.assert_allclose(actual[cols],expected,atol=1e-8,equal_nan=True,err_msg=f'{name}/{foot}')
+
+
+def test_learned_all_raw_reconstruction():
+    """All release samples: independent full-grid reindex and exact stream-tied shifts."""
+    if os.environ.get('AUDIT_RECONSTRUCT_ALL') != '1':
+        pytest.skip('AUDIT_RECONSTRUCT_ALL not selected')
+    import pandas as pd
+    for dataset in ('imbalansense','gaitvibe','wipperman'):
+        path,align,root=available(dataset)
+        for name,take in align['takes'].items():
+            file=root/('raw_recordings/'+name+'.txt' if dataset=='imbalansense' else take['file'])
+            with file.open() as stream:
+                header=next(line[2:].rstrip('\n\r').split('\t') for line in stream if line.startswith('# time'))
+            raw=pd.read_csv(file,sep='\t',comment='#',header=None,index_col=False).iloc[:,:len(header)]
+            raw.columns=header
+            times=raw['time'].to_numpy(float);origin=times[0]
+            frames=np.rint((times-origin)*100).astype(int)
+            raw.index=frames
+            expected=raw.reindex(np.arange(frames[-1]+1)).reset_index(drop=True)
+            expected['time']=origin+np.arange(len(expected))*.01
+            kinds=take['column_kinds']
+            shift=take['correction_rows'] or 0
+            for column in expected:
+                if column.startswith('right ') and kinds[column]!='global_annotation':
+                    expected[column]=expected[column].shift(-shift)
+                    if kinds[column]=='event_timestamp_tied_to_stream': expected[column]-=shift*.01
+            actual=rc.rebuild(path,root,name)
+            pd.testing.assert_frame_equal(actual,expected,check_exact=False,atol=1e-12,rtol=0)
 
 
 if __name__ == '__main__':
@@ -412,7 +561,9 @@ if __name__ == '__main__':
     for test in (test_opengo_missing_frames, test_hgom_readers, test_kedl_and_underpressure_readers,
                  test_stream_ends, test_prism_against_corpus,
                  test_imbalansense_tail, test_gaitvibe_reader, test_gaitvibe_tail, test_wipperman_reader_and_shifts,
-                 test_step2motion_native_reconstruction, test_whip_published_reconstruction, test_every_dataset_rebuilds):
+                 test_step2motion_native_reconstruction, test_whip_published_reconstruction, test_every_dataset_rebuilds,
+                 test_hgom_numeric_reconstruction, test_kedl_numeric_reconstruction, test_underpressure_numeric_reconstruction,
+                 test_learned_all_raw_reconstruction):
         try:
             test()
         except pytest.skip.Exception as exc:

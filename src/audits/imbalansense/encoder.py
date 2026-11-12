@@ -1,4 +1,4 @@
-"""Compatibility exports for the shared L/R encoder implementation."""
+"""Shared L/R encoder implementation."""
 
 from audit_core.lr_model import (
     ConvNet,

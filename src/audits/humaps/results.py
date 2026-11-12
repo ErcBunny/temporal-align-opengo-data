@@ -47,3 +47,16 @@ def mark_foot_poses(results):
                     s_[foot]['flags'].append('foot pose off')
                     outliers.append((name, foot, pitch, med, s_))
     return outliers
+
+
+def dependency_job(job):
+    """Fit a group member for ownership/pose decisions without writing a page."""
+    from .settings import apply_settings
+    from .data import load_take
+    from .fit import audit
+    subj, take, files, settings = job
+    apply_settings(settings)
+    data = load_take(files)
+    sig, res = audit(data)
+    summary = summarize(data, sig, res)
+    return None, f'{subj}/{take}', summary

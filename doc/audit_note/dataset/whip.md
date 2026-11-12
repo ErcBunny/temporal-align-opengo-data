@@ -4,8 +4,8 @@
 公开数据入口：[Edmond，doi:10.17617/3.ZGVC7M](https://doi.org/10.17617/3.ZGVC7M)；
 [作者实现](https://github.com/abcamiletto/whip)也收录于 `src/public/WHIP`。
 `DATA_DIR` 是发布包的 `data/` 根目录，其下为 `<sequence>/actions/<action>.tar`。
-本审计覆盖全部 1,343 个 action TAR，每个只计一次，包括 held-out actors/actions，
-不按训练滑窗重复计数。左右脚分别拟合，共 2,686 个配对。
+本审计覆盖发布包中的全部 action TAR，每个只计一次，包括 held-out actors/actions，
+不按训练滑窗重复计数。左右脚分别拟合。
 
 ## 1. 发布字段与时间范围
 
@@ -44,12 +44,12 @@ P = ToeBase + R @ omc.foot_offset_m
 复用共享零相位低通、中心差分与去毛刺处理，默认 5 Hz。
 
 鞋垫加速度使用共享 `methods.insole_acc_signal`，默认 `vqf_world`；也支持 `mahony_world` 与 `body`，
-均保留重力，详见[鞋垫加速度信号](../insole_acc_signals.md)。角速度按相同的动捕平滑规则处理后取模。
+均保留重力，详见[实测 IMU 加速度信号选择](../insole_acc_signals.md)。角速度按相同的动捕平滑规则处理后取模。
 每脚两通道按共享 `foot_channels` 固定标准化，并缩放到参考加速度的标准差，联合最大化 NCC。
 因此联合残差 RMS 沿用 m/s² 尺度，但不是未标准化的物理加速度误差或角速度误差；单通道另报 NCC。
 
 非有限、全零、重合或共线的三点姿态不构造任意替代姿态。位置桥接与姿态 Slerp 仅服务于信号处理，
-原始无效参考及其周围 `omc.dropout_margin_s = 0.2` s 保持无效；记录外不外推观测。
+原始无效参考及其周围 `omc.dropout_margin_s = 0.3` s 保持无效；记录外不外推观测。
 鞋垫原始 acc/gyro 联合有效性用于拟合，各通道报告保留各自原始观测要求，处理补值不会变成观测。
 不添加重复首帧，也不将合成预热段纳入估计或评分。
 
@@ -89,7 +89,7 @@ force NCC delta 从原始总力和 Hips 信号开始，在各有效连续段内�
 lag 搜索默认 ±0.5 s，`breakpoints.edge_s = 0.2` s 独立保护估计与决策的滤波边缘；搜索半径不裁剪评分支持。
 精搜 rate 为 ±10,000 ppm，offset 在断点搜索位移附近 ±50 ms；共同支持冻结于精搜盒，扩盒后重新选样并重算。
 merge/misfit 在两个候选 decision 掩码交集上比较，不足 `min_common_s` 或 NCC 未定义则保留当前模型。
-活动不足的段记录不可识别原因，不补造 rate。平台、椭圆及网格边界是搜索诊断，不是统计置信区间。
+运动不足但数值可计算的段保留有限 offset/rate，并标注 weak motion；仅不可计算的段保留进入该段的映射。平台、椭圆及网格边界是搜索诊断，不是统计置信区间。
 
 报告的 before/after NCC 与 RMS 使用相同原始传感器帧，独立 `reporting.edge_guard_s = 0.2` s 保护记录首尾，
 排除实际缺失与既有参考质量掩码，不额外扩张内部缺口。原决策指标保存在 `decision_metrics`，质量标记继续依它判定。
@@ -100,7 +100,7 @@ t′ = t − offset_ms / 1000 − rate_ppm × 1e-6 × (t − centre_s)
 ```
 
 正 offset 表示鞋垫在发布放置中偏晚。逐段映射作用于本脚全部采样字段；断点之间独立插值，缺口留空，
-重叠以较晚段优先。独立 `reconstruct.py` 只需 NumPy、pandas、原始 TAR 和 `whip_alignment.json`，
+重叠以较晚段优先。仓库中的独立 `src/reconstruct.py` 只需 NumPy、pandas、原始 TAR 和 `whip_alignment.json`，
 在 30 Hz 发布动捕帧上输出 51 列：时间及两脚各 25 个采样分量；不重新估计姿态或时间参数。
 
 index 复用左右脚校正、NCC、margin、RMS 列及 Newton (Hips joint) 前后 NCC；take/search 页面复用共享面板、曲线切换、断点与精搜显示。
@@ -109,23 +109,9 @@ NCC delta 保持共享线型和缺口 shading：`ncc_delta.max_gap_s = 0.1` s �
 `newton_ncc`、`newton_support_frames` 和 `display_force_scale` 保存校核与显示结果；规范样本支撑位于
 take 的 `reporting.Newton.hips`，原有决策评分位于 `decision_metrics.Newton`。重建忽略这些描述字段。
 
-## 4. 本版结果
+## 4. 解释边界
 
-1,343 个 take 均可报告，2,686 个脚对的联合 NCC 中位数从发布放置的 0.829127 提升至 0.893486，
-联合残差 RMS 中位数从 0.772240 降至 0.637394（共享标准化后 m/s² 尺度）。
-左脚 NCC 0.845073 → 0.894134，右脚 0.816358 → 0.893120。
-仍有 570 个脚对带质量标记，8 个断点；活动不足的段仍保留不可识别状态。
+平台、椭圆、参数边界及断点敏感区间均属于诊断，不能作为独立同步真值。
+当前校正与评分见索引及 alignment；处理差异的解释见本文。
 
-相对前一版 WHIP 映射，本版采用现行共享原生三次插值、滤波边缘决策支持及共同样本候选比较。
-在相同信号、相同原始共同帧上重算两个映射，校正后 NCC 中位数为 0.893477 → 0.893486，
-RMS 为 0.637419 → 0.637394。逐脚映射在全记录上的最大变化，其中位数为 0.400 ms；
-30 个脚对超过 10 ms，3 个超过 100 ms，最大 253.373 ms。总断点数仍为 8，质量标记脚对数 575 → 570。
-这些参数变化并不代表精度保证，尤其短动作和宽峰的 offset/rate 可以互相补偿。
-`actor03_seq1/squat` 右脚共同帧 NCC 0.280803 → 0.256005，仍同时标记 low NCC 与 small margin，
-不可视为可信的整段时钟校准。完整重建核对覆盖每个 take 的全部两脚采样字段。
-
-Newton 的 1,343 个 take 均有可计算的成对 NCC，未定义、withheld 和缺失各为 0。
-NCC 中位数为 **0.345256 → 0.433090**；逐 take 的 NCC 差值中位数为 0.027116。
-965 个提高、377 个下降、1 个相同。共同支持中位数为 586 帧（19.533 s），最少 434 帧。
-这些结果反映 Hips 代理与鞋垫总力的波形一致性，不能将所有动作都视为满足完整受力测量的 Newton 检验。
-加入该校核后，全部 2,686 个 IMU 脚对的映射、NCC/RMS、质量标记和决策记录均保持完全一致。
+默认滤波、搜索网格与保留例外遵循[共同参数规则](../reference_interpolation.md#共同参数与有理由的处理差异)，生效配置和例外理由随 alignment 及索引发布。

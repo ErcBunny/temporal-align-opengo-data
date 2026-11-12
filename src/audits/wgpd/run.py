@@ -16,18 +16,14 @@ documents each key). Relative paths in the config are relative to the repository
 
     # pages to <output.dir>/<subject>/<task>.html (and <task>_search.html) plus <output.dir>/index.html,
     # a copy of the config and <output.alignment_dir>/wgpd_alignment.json (all it takes to build the
-    # aligned data); with run.serve set, they are then served at http://127.0.0.1:<port> (localhost only;
-    # on a remote machine, forward the port, e.g. ssh -L <port>:127.0.0.1:<port>)
+    # aligned data); with run.serve set, they are then served at http://127.0.0.1:<port>
     python src/run_audit.py cfg/audit_wgpd.yaml
 
     # one subject / one task: set data.subject / data.task (the index, config copy and alignment file of
     # the last full run are kept)
 
     # serve the existing pages without processing them again
-    python -m http.server 8000 --bind 127.0.0.1 --directory <output.dir>
-    # (opencode and other coding agents probe http://127.0.0.1:8000/health to discover a local vLLM
-    # server: with the pages served on 8000 that request is a 404 in this server's log, harmless;
-    # any free port works)
+    python -m http.server <port> --bind 127.0.0.1 --directory <output.dir>
 """
 
 import os

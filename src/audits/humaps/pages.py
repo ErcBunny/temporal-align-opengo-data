@@ -209,7 +209,7 @@ def foot_pose_note(foot, pitch, med, summary):
     acc, angvel = (s['ncc_channels'][c][1] for c in ('acc', 'angvel'))
     return (f"<b>{figures.PAIR_LABELS[foot]}: foot pose off.</b> Standing flat, the skeleton's ankle → ball axis "
             "points "
-            f"{pitch:.0f}° down; in this subject's other takes {med:.0f}° (they agree to about 1°). For "
+            f"{pitch:.0f}° down; in this subject's other takes {med:.0f}° (they agree closely). For "
             f'this whole take the skeleton fits this foot {abs(pitch - med):.0f}° more {tilt}, most likely a '
             'displaced or mislabelled foot marker (the raw markers are not released). The acc reference point '
             '(ToeBase + R · omc.foot_offset_m, fixed to the three-point foot frame) inherits '
@@ -223,7 +223,7 @@ def foot_pose_note(foot, pitch, med, summary):
 def flag_foot_poses(results):
     """Adds the flag 'foot pose off' to a foot whose standing pitch (standing_pitch()) is more than
     QUALITY_MAX_PITCH_DEV_DEG off the median of its subject's takes (a property of the subject's skeleton
-    model: it varies by ~1 deg between takes), i.e. the skeleton's foot is solved in another pose for much
+    model: it varies between takes), i.e. the skeleton's foot is solved in another pose for much
     of the take; its reference point and NCC are then off. Needs 3 or more of the subject's takes among
     those run. Returns {'subj/take': [text]} for the pages (mark_pages())."""
     notes = {}

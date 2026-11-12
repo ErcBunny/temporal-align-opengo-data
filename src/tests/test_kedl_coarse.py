@@ -35,7 +35,8 @@ def test_coarse_scores_match_explicit_joint_pairs(monkeypatch, limited_reference
     joint, yvalid = valid.all(axis=1), trusted.all(axis=1)
     x = np.column_stack([(sensor[:, c] - sensor[valid[:, c], c].mean()) /
                          sensor[valid[:, c], c].std() for c in range(2)])
-    y = (reference - reference[yvalid].mean(axis=0)) / reference[yvalid].std(axis=0)
+    y = np.column_stack([(reference[:, c]-reference[trusted[:, c], c].mean()) /
+                         reference[trusted[:, c], c].std() for c in range(2)])
     curve = []
     counts = []
     for j in range(2 * radius + 1):

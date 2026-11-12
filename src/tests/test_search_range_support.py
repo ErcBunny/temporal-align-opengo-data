@@ -67,7 +67,8 @@ def test_decisions_check_shifted_reference_edges_without_changing_interpolation(
             result=pipeline.evaluator(ref,ref,fps,mask)([],[300.])
         expected=np.zeros(len(t),bool);expected[5:98]=True
         np.testing.assert_array_equal(result.use,expected)
-        np.testing.assert_array_equal(result.reference,sigproc.at_times(ref,t-.3,fps))
+        prepared=sigproc.CubicReference.from_samples(ref,fps).guard(edge_s=.2)
+        np.testing.assert_array_equal(result.reference,prepared.at(t-.3))
         assert not sigproc.decision_reference_support(ref[:0],fps).any()
 
 
@@ -83,7 +84,7 @@ def test_kedl_search_is_not_skipped_when_lag_radius_exceeds_recording(monkeypatc
         masks.append(decision_use.copy());return object()
     monkeypatch.setattr(fit.pipeline,'evaluator',evaluator)
     class ReachedSearch(Exception):pass
-    monkeypatch.setattr(fit.pipeline,'search',lambda *a,**kw:(_ for _ in ()).throw(ReachedSearch()))
+    monkeypatch.setattr(fit.fitting,'find_breakpoints',lambda *a,**kw:(_ for _ in ()).throw(ReachedSearch()))
     stack=lambda shown,aligned,refs:tuple(x['acc'][:,None] for x in [shown,aligned,refs])
     for radius in [.1,100.]:
         monkeypatch.setattr(settings,'CP_MAX_SHIFT_S',radius)

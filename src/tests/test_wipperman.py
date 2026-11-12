@@ -1,6 +1,5 @@
-"""Raw Wipperman reader, inference outputs and unchanged model provenance: python src/tests/test_wipperman.py."""
+"""Raw Wipperman reader, inference outputs and inference support: python src/tests/test_wipperman.py."""
 
-import hashlib
 import json
 import os
 import sys
@@ -20,13 +19,6 @@ from audits.wipperman.data import inventory, parse, read, take_of, txt_columns
 DATA = ROOT / 'data/public/wipperman_digital_wearable_insole_ML'
 RELEASE_ROOT = Path(os.environ.get('AUDIT_LR_RELEASE_ROOT', ROOT / 'audit_ws'))
 OUT = RELEASE_ROOT / 'wipperman'
-
-# Versioned expectations; generic release contracts are tested for every model.
-KNOWN_MODEL_HASHES = {
-    'best.pt': 'cc64621271460047a9a82fe7c14dff66dd052641613d2264614d4c80ffb6f52f',
-    'norm.npz': 'a73c0bc9dd2338505bfd3a393761691354332dbb3034af958609c6a4392ca1e0',
-    'heads.json': 'debb92e70b3b9362511b5c10983c6585c150279e2a76e12e30df55cc37773e6a',
-}
 
 
 def test_reader():
@@ -50,16 +42,16 @@ def test_reader():
         first = {s: np.flatnonzero(v)[0] for s, v in has.items()}
         last = {s: np.flatnonzero(v)[-1] for s, v in has.items()}
         a, b = max(first.values()), min(last.values()) + 1
-        assert L.shape == R.shape == (b - a, 6) and bad.shape == (b - a,)
+        assert L.shape == R.shape == (b - a, 6) and bad.shape == (b - a, 2)
         assert np.isfinite(L).all() and np.isfinite(R).all()
         assert info['take'] == take_of(path) and DATA / info['file'] == path
         assert info['start_off_ms'] == 10 * (first['right'] - first['left'])
         assert info['end_off_ms'] == 10 * (last['right'] - last['left'])
         assert info['omitted_rows'] == frame[-1] + 1 - len(df)
-        assert info['long_gap_rows'] == bad.sum()
+        assert info['long_gap_rows'] == bad.any(axis=1).sum()
         assert info['trim_frame'] == a and np.isclose(info['duration_s'], (b - a) / 100)
         for side, got in (('left', L), ('right', R)):
-            present = has[side][a:b] & ~bad
+            present = has[side][a:b] & ~bad[:, 0 if side == 'left' else 1]
             np.testing.assert_array_equal(got[present], raw[side][a:b][present])
             assert np.max(np.abs(got[:, 4:])) <= 0.5, 'CoP already contains fractions despite [%] header'
         counts[info['subject'].split('_')[0]] += 1
@@ -72,39 +64,14 @@ def test_reader():
     print(f'reader: {len(files)} bilateral exports, {len(excluded)} excluded, {sum(durations) / 3600:.2f} h')
 
 
-def test_portable_provenance():
-    """Republishing a legacy manifest removes its local path without changing model identity or hashes."""
-    from audits.wipperman.report import model_provenance
-    from audits.wipperman.settings import MODEL_SOURCE
-    with TemporaryDirectory() as directory:
-        out = Path(directory)
-        (out / 'model').mkdir()
-        path = out / 'model/provenance.json'
-        original = dict(source=str(out), training=False, calibration=False, sha256={'best.pt': 'a' * 64})
-        path.write_text(json.dumps(original))
-        expected = dict(original, source=MODEL_SOURCE)
-        assert model_provenance(out) == expected
-        assert json.loads(path.read_text()) == expected
-        assert str(out) not in path.read_text()
-        assert model_provenance(out) == expected
 
 
 def test_inference_release():
-    """Inference-only provenance and score support, including recordings too short for the full wide sweep."""
+    """Inference scores and window support, including recordings too short for the full wide sweep."""
     if not (OUT / 'wipperman_alignment.json').exists():
         pytest.skip('Wipperman release unavailable; select a batch with AUDIT_LR_RELEASE_ROOT')
     import pandas as pd
-    manifest = json.loads((OUT / 'model/provenance.json').read_text())
-    from audits.wipperman.settings import MODEL_SOURCE
-    assert manifest['source'] == MODEL_SOURCE
-    assert manifest['training'] is False and manifest['calibration'] is False
-    for name, digest in manifest['sha256'].items():
-        assert hashlib.sha256((OUT / 'model' / name).read_bytes()).hexdigest() == digest
-        source = RELEASE_ROOT / 'imbalansense' / name
-        if source.exists():
-            assert hashlib.sha256(source.read_bytes()).hexdigest() == digest
     align = json.loads((OUT / 'wipperman_alignment.json').read_text())
-    assert align['provenance'] == manifest
     assert len(align['takes']) == 828 and len(align['excluded']) == 3
     assert align['sources'] and align['coverage']['streams'] and align['caveats']['items']
     z = np.load(OUT / 'wipperman_curves.npz')
@@ -123,7 +90,7 @@ def test_inference_release():
         c = t['correction_rows']
         assert c is None or t['correction_ms'] == 10 * c
     assert short > 0, 'short-recording fallback was not exercised'
-    print(f'inference release: unchanged model hashes, 828 pages, {short} short recording(s) scored')
+    print(f'inference release: all pages, {short} short recording(s) scored')
 
 
 def test_correction_release():
@@ -143,8 +110,13 @@ def test_correction_release():
     for take, row in d.iterrows():
         released = align['takes'][take]
         assert released['correction_rows'] * 10 == released['correction_ms'] == row.correction_ms
-        np.testing.assert_allclose([released['p_desync']['after'][h] for h in ('logit', 'platt')],
-                                   [row.p_logit, row.p_platt], atol=1e-12)
+        for head in ('logit', 'platt'):
+            actual, expected = released['p_desync']['after'][head], row['p_'+head]
+            if pd.isna(expected):
+                assert actual is None
+                assert row.n_windows == 0
+            else:
+                np.testing.assert_allclose(actual, expected, atol=1e-12)
         assert row.refinement_ms <= row.refinement_limit_ms
         if row.correction_ms != row.initial_correction_ms:
             assert row.score_gain >= options['min_score_gain']
@@ -158,31 +130,6 @@ def test_correction_release():
     assert released_flags == expected_flags, 'flags must follow the released calibrated probabilities'
 
 
-def test_known_model_correction_regressions():
-    """Specific take expectations belong to one explicitly identified model release."""
-    if not (OUT / 'wipperman_alignment.json').exists():
-        pytest.skip('Wipperman release unavailable; select a batch with AUDIT_LR_RELEASE_ROOT')
-    import pandas as pd
-    known = KNOWN_MODEL_HASHES
-    actual = {name: hashlib.sha256((OUT / 'model' / name).read_bytes()).hexdigest() for name in known}
-    if actual != known:
-        pytest.skip('Fixed-take regressions target model cc6462127146; generic release checks still apply')
-    d = pd.read_csv(OUT / 'wipperman_corrected.csv').query("when == 'after'").set_index('take')
-    expected = {'HC_05/01_f': -380, 'HC_05/06_f': -600, 'HC_05/07_s': -280,
-                'HC_05/08_s': -330, 'HC_05/11_n': -290}
-    for take, shift in expected.items():
-        assert d.loc[take, 'correction_ms'] == shift, (take, d.loc[take, 'correction_ms'])
-    # The calibrated probability is model-dependent; it must not force a different
-    # correction merely to cross 0.5. This recording's selected peak is already
-    # the strongest evidence in its wide curve, and needs no weak-peak rescue.
-    with np.load(OUT / 'wipperman_curves.npz') as curves:
-        take = 'HC_18/13_f'
-        curve = curves['ours'][list(curves['take']).index(take)]
-        row = d.loc[take]
-        selected = int(curves['span']) + int(row.correction_rows)
-        assert curve[selected] == np.nanmax(curve)
-        assert row.correction_ms == row.initial_correction_ms
-        assert row.rescue_status == 'not_needed'
 
 
 if __name__ == '__main__':

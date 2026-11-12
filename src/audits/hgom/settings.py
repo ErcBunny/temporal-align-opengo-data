@@ -61,7 +61,7 @@ SETTINGS = {
         'physilog_search_s': ('CLOCK_PHYSILOG_SEARCH_S', float),
         'margin_exclude_s': ('CLOCK_MARGIN_EXCLUDE_S', float),
     },
-    'omc': {
+    'omc': {**configspec.VECTOR_HAMPEL,
         **configspec.FOOT_GEOMETRY,
         'glitch_sigmas': ('GLITCH_SIGMAS', float),
         'glitch_window_s': ('GLITCH_WINDOW_S', float),

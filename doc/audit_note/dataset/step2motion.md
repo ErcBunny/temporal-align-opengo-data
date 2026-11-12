@@ -29,7 +29,7 @@
   继续使用 BVH Foot 世界姿态的相对旋转及原有求导、滤波。
 - **鞋垫 acc 处理**：复用 `methods.insole_acc_signal`，默认 `vqf_world`，可选 `mahony_world` 或 `body`。
   均保留重力；角速度处理不变。传感器的匹配滤波使用原生 BVH 帧步长。详见
-  [鞋垫加速度信号选择](../insole_acc_signals.md)。
+  [实测 IMU 加速度信号选择](../insole_acc_signals.md)。
 - **Newton validation**：每脚总力在原生鞋垫网格上低通，按各自 IMU 时间映射放到 BVH 原生帧，
   相加后与 Hips 的 `g + a_y` 比较。前后 NCC 使用相同有效帧，缺口与分段边界不跨越插值。
   力和 Hips 不参与 IMU 参数选择；Hips 只是骨盆质心代理，没有采用全身 CoM 模型或实测体重。
@@ -41,7 +41,7 @@
 
 压力、总力和 CoP 跟随本脚 IMU 的校正；BVH 与同步 JSON 保持为参考输入。
 
-执行配置用 `omc.foot_offset_m` 替代旧的 `omc.foot_fraction`；旧配置需删除后者并添加三维偏移。
+执行配置使用 `omc.foot_offset_m`。
 三个偏移分量必须有限且分别位于 `[-0.25, 0.25]` 米内，以防把毫米数值误填为米。
 已有 alignment 的帧网格和时间映射不变，可继续用独立重建脚本读取。
 
@@ -55,7 +55,7 @@
 断点提名、共同样本 SSE 接受检验、逐段 offset/rate 搜索、漂移合并、分段失配复核及质量标记均调用
 `audit_core.fitting`，沿用共享阈值。精搜盒冻结共同有效样本；扩盒重新选样，自适应速率细化复用已有格点。
 平台与椭圆描述局部峰形，不是统计置信区间；不可识别段记录原因并保留搜索位移，不补造速率。
-NCC、RMS 报告使用 before/after 共同有效样本，不再按搜索半径裁切；仅对录制首尾采用独立的经验滤波保护；排除原始缺失点，不额外扩大内部缺口，保留既有质量掩码。估计过程保留原有样本与目标；质量标记使用所选模型自己的 decision 评分；merge/misfit 在两个候选原有 decision 掩码的交集上比较，共同样本不足或 NCC 未定义时保留当前模型。详见[成对报告指标](../reporting_metrics.md)。参考插值与旧配置迁移见[参考信号的直接三次样条求值](../reference_interpolation.md)。
+NCC、RMS、共同样本、质量标记和 merge/misfit 的口径统一见[成对报告指标](../reporting_metrics.md)；参考插值与配置约束见[参考信号的直接三次样条求值](../reference_interpolation.md)。
 
 拟合使用鞋垫原生样本，保持测量值、改变所属时刻；参照在这些时刻查询。时间模型为
 `q = t − offset_ms/1000 − rate_ppm × 1e-6 × (t − centre_s) − delta_s`，
@@ -69,10 +69,12 @@ NCC delta 保持共享线型。`ncc_delta.max_gap_s` 默认 0.1 s：只插值两
 窗口留空并断线。灰色 shading 标出至少一组比较无法计算的窗口中心范围，因此宽度包含滑窗影响，
 不等于原始缺口的长度；其他仍有效的曲线继续显示。总力的该诊断使用原始总力和 Hips 信号，
 在有效连续段内统一低通。此规则仅用于 NCC delta，不改变 IMU 拟合、正式 NCC/RMS、Newton 校核或重建。
-`step2motion_alignment.json` 保存逐脚映射、原生帧率、精确原点、来源、覆盖范围及 caveats；旁边的
-独立 `reconstruct.py` 只需 NumPy、pandas、原始 TXT 和 alignment，在 BVH 原生网格上重建全部鞋垫采样列。
+`step2motion_alignment.json` 保存逐脚映射、原生帧率、精确原点、来源、覆盖范围及 caveats；仓库中的
+独立 `src/reconstruct.py` 只需 NumPy、pandas、原始 TXT 和 alignment，在 BVH 原生网格上重建全部鞋垫采样列（不复制到输出目录）。
 重建逐段进行，缺失数据继续留空，不复现作者按总时长重采样的训练处理。
 
-`newton_support_frames` 记录报告的 before/after 共同帧数；旧版本记录 legacy 评分窗内的帧数。原决策 NCC 保存在 `decision_metrics`，此字段变化不改变拟合或重建。
+`newton_support_frames` 记录报告的 before/after 共同帧数；原决策 NCC 保存在 `decision_metrics`，该字段不改变拟合或重建。
 
 决策评分仅排除 `breakpoints.edge_s` 和实际无效支持；`breakpoints.max_shift_s` 仅控制 lag 搜索范围，不裁剪模型选择、质量判定或 Newton 评分样本。
+
+默认滤波、搜索网格与保留例外遵循[共同参数规则](../reference_interpolation.md#共同参数与有理由的处理差异)，生效配置和例外理由随 alignment 及索引发布。

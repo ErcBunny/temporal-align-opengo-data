@@ -187,8 +187,8 @@ def test_newton_uses_individual_maps_and_identical_finite_frames():
     for a, b in metric['support_runs']:
         keep[a:b] = True
     assert out['support_frames'] == np.count_nonzero(keep)
-    # The report can now use measured samples next to an internal gap, even
-    # where the legacy display/decision series masks each filter-run edge.
+    # The report uses measured samples next to an internal gap, even where the
+    # display/decision series excludes each filter-run edge.
     report_before, report_after = np.zeros((2, len(rt)))
     nominal = dict(segs=[(0, n)], offsets=[0.], centres=[0.], rates=[0.])
     for f in sigproc.FEET:
@@ -260,7 +260,7 @@ def test_standalone_reconstruction_uses_exact_origin_and_raw_columns(tmp_path):
     segments = [dict(start_frame=0, end_frame=6, offset_ms=0., rate_ppm=0., centre_s=0.)]
     t = dict(file='01/take.txt', fps=100., reference_fps=100., n_frames_reference=6, delta_s=.013,
              pairs={f: dict(segments=segments) for f in sigproc.FEET})
-    result = rc.rebuild_step2motion(dict(reporting_contract_version=1,
+    result = rc.rebuild_step2motion(dict(
         reporting={'support_runs': [[1, 4]]}, decision_metrics={'ncc': [.5, .9]},
         takes={'01/take': t}), tmp_path, '01/take')
     assert list(result) == ['time_s'] + cols[1:]

@@ -3,6 +3,8 @@ the end."""
 
 import numpy as np
 
+from audit_core.evidence import positive_exclusion
+
 from audit_core import reporting, alignfile, figures, fitting, indexnotes, indexpage
 
 from . import settings as S
@@ -38,12 +40,13 @@ def index_notes(n_takes, skipped, out_dir, alignment):
         indexnotes.section('Quality flags', 'advisory; shown under Checks and in the take page banner; a flag never '
                            'withholds a correction', [
             'The reference clock is the Xsens recording’s: it covers every take, while the walkway sees only '
-            'the steps on the mat (the overground tasks about a third of the frames, FreeWalk 4%, Balance standing '
+            'the steps on the mat (the overground tasks, FreeWalk and Balance standing '
             'still).',
             f'Per-foot quality flags are {", ".join(QUALITY_FLAGS)} (see Checks): another lag, typically a stride '
-            'off, fits almost as well, the fit runs into its grid, or it does not fit. A flag is advisory: the '
-            'fitted correction is still shown, exported and applied, and every cell stays in the column histograms. '
-            'Check the page before timing-sensitive use.',
+            'off, fits almost as well, the fit runs into its grid, the motion is weak or brief, a breakpoint '
+            'location is uncertain, or it does not fit. A flag is advisory: the fitted correction is still shown, '
+            'exported and applied, and a quality-flagged foot stays in the column histograms. The manual negative '
+            'controls are the separate exception, below. Check the page before timing-sensitive use.',
             'Xsens moved (under Flags): the two insoles are independent clocks, so a step at the same time and of '
             f'the same size in both feet (within {S.COMMON_MAX_DT_S:g} s and {S.COMMON_MAX_STEP_DIFF_MS:g} ms), or the '
             f'same offset (their mean beyond ±{S.COMMON_OFFSET_MS:g} ms, the feet within {S.COMMON_MAX_LR_MS:g} ms), has a '
@@ -75,8 +78,8 @@ def index_notes(n_takes, skipped, out_dir, alignment):
             'the autocorrelation of the Xsens DorsalFoot |ω|, within '
             f'{S.STRIDE_RANGE_S[0]:g}-{S.STRIDE_RANGE_S[1]:g} s), or ±{S.WX_MAX_SHIFT_S:g} s without a periodic '
             'gait. NCC before: at the released time (offset 0). A small NCC margin: a stride alias fits '
-            'almost as well. It includes the force-vs-pressure waveform’s phase difference (a few ms). By the '
-            'TTL that starts the Xsens the two differ by 1-2 frames at most: this is a check, not a correction (the '
+            'almost as well. It includes the force-vs-pressure waveform’s phase difference. By the '
+            'TTL that starts the Xsens the two stay close: this is a check, not a correction (the '
             'alignment file gives the walkway none). On the take’s page and in the alignment file: the '
             'pass-by-pass offsets, the rate plateau, the time on the mat and each foot’s zero-lag walkway NCC '
             'as released / corrected.']),
@@ -92,8 +95,8 @@ def index_notes(n_takes, skipped, out_dir, alignment):
             f'{S.XSENS_MAX_GYR:g} rad/s: data errors) are left out with {S.XSENS_ERROR_MARGIN_S:g} s either side '
             '(shaded gray on the page; counted in the alignment file).']),
         indexnotes.breaks_section('insole'),
-        indexnotes.offset_rate_section('Xsens', 'insole', rate_note='The released data have a site constant removed '
-                                       '(Seattle 11, JHOC 13, Bayview 10 samples) and no rate.'),
+        indexnotes.offset_rate_section('Xsens', 'insole', rate_note='The released data have a per-site constant '
+                                       'removed and no rate.'),
         indexnotes.ncc_section(indexnotes.reporting_window()),
         indexnotes.ncc_delta_section(S.NCC_MAX_GAP_S),
         indexnotes.margin_section(),
@@ -106,16 +109,16 @@ def index_notes(n_takes, skipped, out_dir, alignment):
             f'(corrected NCC below {S.QUALITY_MIN_NCC:g}), <i>small margin</i> (NCC margin below '
             f'{S.QUALITY_MIN_MARGIN:g}), <i>rate at grid end</i> (a segment’s rate plateau reaches an end of its '
             'grid), <i>offset at grid end</i> (the offset plateau reaches the correction grid end; the fit may be '
-            'truncated); <i>shank IMUs out of sync</i>: the two Xsens IMUs on its shank '
+            'truncated), <i>rate grid unresolved</i>, <i>rate refinement undefined</i>, <i>weak motion</i> and '
+            '<i>breakpoint location uncertain</i> (see Quality flags); <i>shank IMUs out of sync</i>: the two Xsens IMUs on its shank '
             f'(LatShank, Ankle), one rigid segment, whose |ω| lag is more than {S.SYNC_MAX_DEV_MS:g} ms from its '
             f'dataset baseline ({S.SYNC_BASELINE_MS:g} ms) with an NCC of at least {S.SYNC_MIN_NCC:g}.',
             f'Per take: <i>walkway disagrees</i> (its NCC drops by more than {S.QUALITY_WALKWAY_DROP:g} after the '
             f'correction, from at least {S.QUALITY_WALKWAY_MIN_NCC:g}); <i>Xsens spliced</i> (at least '
             f'{S.SPLICE_MIN_SENSORS} of the 13 sites’ orientation jumps by more than {S.SPLICE_MIN_DEG:g}° '
             'against their own increment over the sample, OriInc, in one frame: samples lost and the stream joined up; '
-            'dotted lines on the page); <i>the Xsens moved</i> (see Quality flags); <i>Xsens possibly faulty</i> '
-            '(reviewed by hand: the insole force follows the walkway while the IMU fit needs a large offset or step; '
-            'the correction is still applied, but it aligns the IMU to a suspect Xsens reference).',
+            'dotted lines on the page); <i>the Xsens moved</i> (see Quality flags); <i>known wrong correction</i> '
+            '(manually identified negative controls; device attribution is undetermined).',
             'What was left out of the fits (insole gaps, Xsens range errors, Xsens holes) is in the alignment file '
             'and shaded on the take’s page.']),
     ]
@@ -137,8 +140,7 @@ def write_index(out_dir, results, skipped, alignment):
     first = np.cumsum([0] + [len(cols) for _, cols in columns])
 
     def cells_of(name, info, summary):
-        """The take's cells and a per-cell histogram mask. Quality flags are advisory, so no cell is hatched
-        or left out of the histograms because of a flag."""
+        """Known-wrong controls stay in the table but outside column histograms."""
         ncc = indexpage.ncc_cells
         cells = indexpage.index_cells(name, f'{info["site"]}, {info["group"]}', summary)
         cells = [c if isinstance(c, list) or c not in ('nan', 'nan%') else '' for c in cells]
@@ -154,11 +156,19 @@ def write_index(out_dir, results, skipped, alignment):
         else:
             cells += [''] * len(columns[3][1])
         cells += newton + [all_flags(summary)]
-        return cells, [False] * len(cells)
+        return cells, [bool(positive_exclusion(summary))] * len(cells)
 
+    excluded = [name for name, _, summary in results if positive_exclusion(summary)]
+    excluded_pairs = sum(1 for name, _, summary in results if positive_exclusion(summary)
+                         for key, metric in reporting.collect(summary.get('reporting', {})).items()
+                         if key.endswith(('L_Foot.pair', 'R_Foot.pair')) and metric.get('kind') == 'paired')
+    cohort_note = ('<p>Quality statistics and column histograms exclude the known-wrong controls: '
+                   + ', '.join(excluded) + f' ({len(excluded)} takes; {excluded_pairs} foot pairs). '
+                   'Their individual results remain in the table.</p>') if excluded else ''
+    cohort_note += '<p>' + reporting.foot_summary_text({name: s for name, _, s in results}) + '</p>'
     table = [cells_of(name, info, summary) for name, info, summary in sorted(results, key=lambda r: r[0])]
     indexpage.write_index(out_dir, 'WearGait-PD alignment audit',
-                          index_notes(len(results), skipped, out_dir, alignment), columns, table)
+                          index_notes(len(results), skipped, out_dir, alignment) + cohort_note, columns, table)
 
 
 ALIGNMENT_MODEL = {
@@ -201,13 +211,13 @@ ALIGNMENT_MODEL = {
                      'per pass over the mat (5 s windows) its centre, offset and NCC, with original observation '
                      'support and minimum paired coverage checked at the evaluated lag; stride_s: the take\'s stride '
                      'period (null: no periodic gait) and max_shift_s the shift search range from it '
-                     '(settings.walkway_xsens). It includes the force-vs-pressure waveform\'s phase difference (a few '
-                     'ms).',
+                     '(settings.walkway_xsens). It includes the force-vs-pressure waveform\'s phase difference.',
     'flags': alignfile.FLAGS + ' Per foot and take. '
-             "Xsens possibly faulty: reviewed by hand, the Xsens reference itself is suspect.",
+             "Known wrong correction: manually identified negative control; device attribution undetermined.",
     'status': 'per take, decided by the audit: every fitted correction is applied. Quality flags are advisory '
               '(low NCC, small margin, rate at grid end, offset at grid end, '
-              'rate grid unresolved, rate refinement undefined); they never withhold a correction. '
+              'rate grid unresolved, rate refinement undefined, weak motion, breakpoint location uncertain); '
+              'they never withhold a correction. '
               'common_mode: what both feet share (steps at the same time and of the same size, or the same large '
               'offset), with the verdict of the walkway on which side moved (attribution).',
 }
@@ -235,10 +245,10 @@ def coverage():
             *[s(f'{SIDE[f]}insole:Acc/Gyr_X/Y/Z, {SIDE[f]}Pressure1..16, {SIDE[f]}TotalForce, {SIDE[f]}CoP_X/Y',
                 'corrected', 'the Moticon insole and its built-in IMU, one device and one clock per foot: fitted on '
                 "the IMU against the Xsens DorsalFoot sensor of that foot (the authors' release already removed each "
-                'site\'s constant delay; a random part of about +/-30 ms and some large offsets remain).') for f in FEET],
+                'site\'s constant delay; a per-take variable residual and some large offsets remain).') for f in FEET],
             s('the walkway columns (Walkway_X/Y, WalkwayPressureLevel, WalkwayFoot, L/R Foot Contact, L/R Foot '
               'Pressure)', 'checked',
-              'the ProtoKinetics walkway starts the Xsens by a TTL pulse, within 1-2 frames by the paper; the audit '
+              'the ProtoKinetics walkway starts the Xsens by a TTL pulse, so the two are close; the audit '
               'fits its one offset and rate per take on the Xsens clock (checks.walkway_xsens), reporting grid '
               'boundary flags and support diagnostics, to check which side moved in a common-mode event, and '
               'does not correct it.'),
@@ -275,16 +285,14 @@ def caveats(takes, skipped):
                                                         if any(g['n_frames'] > 5 for side in t['insole_gaps'].values()
                                                                for g in side)],
                              'runs of more than 5 rows inside the insole recording without insole data (dropped '
-                             'samples; insole_gaps). Every take has a few single dropped rows (about 0.5% of its '
-                             'rows): those are not listed.',
+                             'samples; insole_gaps). Single dropped rows are not listed.',
                              'leave the gap rows empty or interpolate them; they were left out of every fit.'),
-            alignfile.caveat('Xsens possibly faulty',
+            alignfile.caveat('known wrong correction',
                              [name for name, t in takes.items()
-                              if any('Xsens possibly faulty' in f for f in t['flags'])],
-                             'reviewed by hand: the insole force follows the walkway while the IMU fit needs a '
-                             'large offset or step, so the Xsens reference itself is suspect (not an automatic '
-                             'check).', 'check the take page; the correction is still published but aligns the IMU '
-                             'to a suspect Xsens reference.'),
+                              if any('known wrong correction' in f for f in t['flags'])],
+                             'manually identified wrong correction, retained as a negative control; '
+                             'which device caused the discrepancy is undetermined.',
+                             'inspect the data and independent checks; do not use this correction as timing truth.'),
             ] + alignfile.flag_caveats([(label, v['flags']) for label, v in used]) + alignfile.segment_caveats(used)
 
 
@@ -326,6 +334,7 @@ def write_alignment(path, results, skipped, config):
                            xsens_continuity=dict(holes=[dict(frame=int(a), n_frames=int(k)) for a, k in cont['holes']],
                                                  splices=[int(i) for i in cont['splices']], last_frame=cont['end_frame']),
                            flags=s['take_flags'],
+                           **({'review_verdict': s['review_verdict']} if 'review_verdict' in s else {}),
                            status=dict(label=st['label'],
                                        common_mode=dict(offset_ms=num(st['common']['offset']),
                                                         steps=[dict(time_s=num(ts), step_ms=num(d))
@@ -362,8 +371,10 @@ def print_summary(results, skipped):
     for *_, s in results:
         labels[s['status']['label']] = labels.get(s['status']['label'], 0) + 1
     print('Status: ' + ', '.join(f'{k} {v}' for k, v in sorted(labels.items())))
-    for f in FEET if results else ():
-        used = [s for *_, s in results]
+    quality = [row for row in results if not positive_exclusion(row[-1])]
+    print(f'Quality statistics: {len(quality)} takes; excluded {len(results)-len(quality)} known-wrong controls')
+    for f in FEET if quality else ():
+        used = [s for *_, s in quality]
         if not used:
             continue
         main = [s[f]['offsets'][int(np.argmax([b - a for a, b in s[f]['segs']]))] for s in used]
@@ -375,9 +386,9 @@ def print_summary(results, skipped):
               f'{sum(bool(s[f]["breakpoints"]) for s in used)} takes')
     for label, get in [('Newton (L4/L5 IMU)', lambda s: s['Newton']['lowerback'])] + [
             (WALKWAY_LABELS[k], lambda s, k=k: s['walkway'][k]) for k in WALKWAY_LABELS]:
-        v = np.array([get(s) for *_, s in results], float).reshape(-1, 2)
+        v = np.array([get(s) for *_, s in quality], float).reshape(-1, 2)
         print(label + ': ' + reporting.cohort_text(v))
-    fits = [s['walkway_xsens']['xsens'] for *_, s in results
+    fits = [s['walkway_xsens']['xsens'] for *_, s in quality
             if s['status']['label'] == 'corrected' and s['walkway_xsens'] and s['walkway_xsens']['xsens']]
     if fits:
         print(f'Walkway on the Xsens clock ({len(fits)} corrected takes): offset 5/50/95% '

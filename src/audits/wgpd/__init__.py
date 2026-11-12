@@ -4,10 +4,11 @@ walkway on the Xsens clock, quality flags per take and foot, validated by
 the ProtoKinetics walkway and the Newton check; one interactive plotly page per take, an index of the per-take
 results and an alignment file (the audit note: doc/audit_note/dataset/wgpd.md).
 
-Insole acceleration for alignment is selected by methods.insole_acc_signal: vqf_world (default,
+Raw measured IMU acceleration for alignment is selected by methods.insole_acc_signal: vqf_world (default,
 offlineVQF 6D), mahony_world (Mahony IMU, k_P=1, k_I=0.3), or body (component filtering then norm).
 World methods rotate raw acceleration before the existing component filter and norm; gravity is
-retained. Reference IMUs, other sensor sites and angular-speed processing keep their existing paths.
+retained. The selection includes measured reference IMUs and Delsys sites. Already-world and
+position-derived vectors retain their frames; angular-speed magnitudes use body components.
 
 On a page (see src/audit_core for the controls): the bar's curves toggle switches the IMU curves of both sides
 (their differences too) between as released (off) and low-passed as used for alignment (on), the checks'
@@ -26,9 +27,7 @@ metric. A few takes keep the insole acc / gyro in Moticon's g / deg/s instead of
 subject without one: the force sum scaled by its median over g instead).
 
 The reference clock is the Xsens recording's: it covers every take, while the walkway sees only the steps on
-the mat (overground tasks about a third of the frames, FreeWalk 4%, Balance standing still).
-
-This audit only finds the takes that are plainly wrong; it does no further analysis.
+the mat (overground tasks, FreeWalk, Balance standing still).
 
 Xsens checks (the Xsens alone)
 ------------------------------
@@ -58,21 +57,22 @@ corrected times by a cubic spline.
 - The walkway on the Xsens clock (walkway_fit()): one device, so one offset and rate per take, both feet's
   walkway pressures on their passes against the corrected forces (the shift searched within a fraction of the
   take's stride period, stride_period(): under half a stride), its NCC peak margin and its offset pass by pass; also against
-  the forces as released. A check, not a correction: the TTL that starts the Xsens keeps the two within 1-2 frames.
+  the forces as released. A check, not a correction: the TTL that starts the Xsens keeps the two close.
 - Newton check, validation only: (F_L + F_R) / body weight (N/kg) against g + the LowerBack (L4/L5) Xsens
   FreeAcc_U (earth frame, gravity removed by the Xsens filter), a centre-of-mass proxy, low-passed.
 
 Status and flags (decide_status())
 ---------------------------------
 Every fitted correction is applied. A foot with a quality flag (low NCC, small margin, rate at grid end, offset
-at grid end, rate grid unresolved or rate refinement undefined) is flagged: another lag, typically a stride off,
-fits almost as well, the fit runs into its grid, or rate refinement lacks sufficient or defined support.
+at grid end, rate grid unresolved, rate refinement undefined, weak motion or uncertain breakpoint location) is
+flagged: another lag, typically a stride off, fits almost as well, the fit runs into its grid, the motion is weak
+or brief, or the rate refinement lacks sufficient or defined support.
 The two insoles are independent clocks, so a step or a large offset both feet share (common_mode()) has a shared
 cause, both insoles or the Xsens / walkway clock; the walkway tells which (attribute()), and only an Xsens
 that moved is flagged. The other flags: a walkway check whose NCC drops markedly after the correction, an Xsens
 splice, a shank pair out of sync. Two takes reviewed by hand (WPD015/FreeWalk, WPD017s2/SelfPace) carry
-'Xsens possibly faulty': the insole force follows the walkway while the IMU fit needs a large offset or step, so
-the Xsens reference itself is suspect; the fitted correction is still applied.
+a known wrong correction flag: they are manual negative controls, with device attribution undetermined.
+The fitted maps remain recorded and applied; they are not positive timing-validation baselines.
 
 Breakpoints and correction
 --------------------------
@@ -108,35 +108,7 @@ alignment file (wgpd_alignment.json) has all it takes to build the corrected dat
 status and per foot the correction with its plateaus and the metrics, and the checks. A take page with quality
 flags has a banner explaining that the correction is still applied.
 
-Breakpoint search omits filter edges only. Sensor and reference masks are independent;
-NCC nominates whole and side lags on real pairs. Each cut freezes its whole/split common
-sensor samples, then compares split SSE with the best constant-lag SSE covering that
-entire set. Both sides need breakpoints.min_common_s of real pairs and common samples.
-Reference queries may cross the numeric sensor-side boundary. Fine correction freezes one real sample set per box, recomputing the whole box when
-widened and rejecting query intervals crossing reference gaps. Candidate fits and quality scores retain their own decision support. Post-fit merge/misfit compares
-candidates on common decision samples; see audit_core's method docstring.
-
-Adaptive rate refinement uses audit_core.fitting on the original frozen fine samples: sparse
-selected plateaus halve their local rate spacing, retaining all near-top basins and reusing
-existing rows. correction.rate_refinement controls the point target and step floor; rate_search
-records the actual step and stopping reason; unresolved plateaus are flagged and have no ellipse.
-Undefined midpoint/sub-grid evaluations retain a finite grid correction on the same samples,
-record rate_search.failures and the rate refinement undefined flag, and withhold the ellipse.
-Resolved describes sampling density; global range boundaries are checked separately.
-The step floor may prevent the first halving; enabled=false explicitly disables adaptation.
-
-NCC delta uses the shared bounded-gap diagnostic: ncc_delta.max_gap_s (default 0.1 s)
-permits internal short-gap interpolation only. Original sensor/reference masks survive
-processing fills; larger gaps and missing ends remain unsupported. Low-pass filtering
-runs within supported spans. Undefined window values break the existing lines; gray
-bands mark the union of unavailable window-centre intervals. Force diagnostics start
-from raw sums. This diagnostic does not alter fitting, public reporting, validation or reconstruction.
-
-Reporting: audit_core.reporting, contract version 1. Paired scores use identical
-samples, empirical reporting.edge_guard_s at recording ends, no extra internal-gap widening or search-radius crop.
-Each channel records support, retaining input-reader joint observation constraints. Quality flags keep their
-original per-candidate decision metrics. Merge/misfit compares candidates on intersected decision support
-with at least min_common_s of samples; insufficient or undefined comparisons retain the current model.
-selection_comparisons within decision_metrics records the samples, scores and decision. Reporting guards
-do not enter model selection; signal preprocessing is unchanged.
+Breakpoint search, correction, rate refinement, NCC delta and candidate selection follow audit_core's
+module docstring and audit_core.pipeline. Reporting and quality contracts follow
+audit_core.reporting (doc/audit_note/reporting_metrics.md).
 """

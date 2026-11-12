@@ -126,6 +126,7 @@ def test_coarse_start_with_too_little_reference_overlap(cfg,monkeypatch):
     pr=dict(fps=100.,released=t.copy(),delta=0.,data=np.ones(n,bool),
             ch=dict(acc_m=np.sin(t*8),angvel_m=np.cos(t*7)),
             omc=dict(valid=valid,acc=np.sin(np.arange(1280)/128*8),angvel=np.cos(np.arange(1280)/128*7)))
+    pr['observed'] = {c: np.ones(n,bool) for c in ('acc','angvel')}
     # OMC validity follows its own native 128 Hz grid.
     pr['omc']['valid']=np.pad(valid,(0,280))
     with P.scope(cfg): assert fit.coarse_start(pr) is None
@@ -205,15 +206,17 @@ def test_robust_angular_speed_invariant_to_fixed_body_frame(cfg):
     np.testing.assert_allclose(a,b,atol=1e-10)
 
 
-def test_motion_gate_prevents_reference_only_rate_fit(cfg):
+def test_weak_physical_motion_flags_without_discarding_finite_fit(cfg):
     n=1000;fps=100.;t=np.arange(n)/fps
     curve=np.column_stack((2*np.sin(12*t),2*np.cos(9*t)))
     with P.scope(cfg):
         normal=fitting.correct(curve,curve,[],[0.],fps,sensor_motion=np.ones(n,bool))
         still=fitting.correct(curve,curve,[],[0.],fps,sensor_motion=np.zeros(n,bool))
     assert normal['active']==[True]
-    assert still['active']==[False] and still['fit_status']==['too little motion']
-    assert np.isnan(still['rates'][0]) and still['offsets']==[0.]
+    assert still['active']==[True] and still['fit_status']==['fitted']
+    assert still['motion_evidence'][0]['status'] == 'weak motion'
+    np.testing.assert_equal(still['offsets'], normal['offsets'])
+    np.testing.assert_equal(still['rates'], normal['rates'])
 
 
 @pytest.mark.parametrize('dataset',['kedl','hgom'])
@@ -225,12 +228,12 @@ def test_geometry_config_rejects_invalid_limits(dataset,key,value,tmp_path):
     settings=importlib.import_module(f'audits.{dataset}.settings')
     config=yaml.safe_load((ROOT/f'cfg/audit_{dataset}.yaml').read_text());config['omc'][key]=value
     path=tmp_path/'config.yaml';path.write_text(yaml.safe_dump(config))
-    with pytest.raises(ValueError): settings.load_config(path)
+    with pytest.raises((ValueError, SystemExit)): settings.load_config(path)
 
 
-@pytest.mark.parametrize('key',['min_acc_motion_m_s2','min_gyro_motion_rad_s'])
+@pytest.mark.parametrize('key',['acc','angvel'])
 @pytest.mark.parametrize('value',[0.,-1.,float('nan'),float('inf')])
 def test_motion_config_rejects_invalid_thresholds(key,value,tmp_path):
-    config=yaml.safe_load((ROOT/'cfg/audit_kedl.yaml').read_text());config['methods'][key]=value
+    config=yaml.safe_load((ROOT/'cfg/audit_kedl.yaml').read_text());config['correction']['motion_thresholds'][key]=value
     path=tmp_path/'config.yaml';path.write_text(yaml.safe_dump(config))
-    with pytest.raises(ValueError): K.load_config(path)
+    with pytest.raises(SystemExit): K.load_config(path)

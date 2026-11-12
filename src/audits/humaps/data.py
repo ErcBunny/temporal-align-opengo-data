@@ -81,19 +81,21 @@ def load_skeleton(path):
 
 def load_imu(path, sites):
     """The Delsys IMU export: the ACC_GYRO TIME column (s; TIME[0] + frame * 6.75 ms) and per site the
-    acc (g, includes gravity) of the configured sites."""
-    wanted = {'ACC_GYRO TIME'} | {f'{s} ACC {ax} (G)' for s in sites for ax in 'XYZ'}
+    acc (g, includes gravity) and orientation-only gyro (deg/s) of configured sites."""
+    wanted = {'ACC_GYRO TIME'} | {f'{s} ACC {ax} (G)' for s in sites for ax in 'XYZ'} | {
+        f'{s} GYRO {ax} (deg/s)' for s in sites for ax in 'XYZ'}
     df = pd.read_csv(path, sep=';', usecols=lambda c: c.strip() in wanted)
     df.columns = [c.strip() for c in df.columns]
     time = df['ACC_GYRO TIME'].to_numpy(np.float64)
     fps = grid_fps(time, path, 'ACC_GYRO TIME')
     acc = {s: df[[f'{s} ACC {ax} (G)' for ax in 'XYZ']].to_numpy(np.float64) for s in sites}
-    return dict(time=time, fps=fps, acc=acc)
+    gyr = {s: df[[f'{s} GYRO {ax} (deg/s)' for ax in 'XYZ']].to_numpy(np.float64) for s in sites}
+    return dict(time=time, fps=fps, acc=acc, gyr=gyr)
 
 
 def load_insoles(path):
     """The Moticon insole export: its Time column (s) on a uniform 10 ms grid except that some takes
-    drop a sample (the step jumps by 10-80 ms), and per foot the acc (g, includes gravity), the gyro
+    drop a sample (the step jumps by more than one grid step), and per foot the acc (g, includes gravity), the gyro
     (deg/s) and the total force (N). The rows are placed on the grid (frame = round((Time - Time[0]) * fps)); the
     frames no row lands on have NaN and ``data`` False, so every fit and metric leaves them out (they
     are interpolated for the filters' and the drawing's sake, never counted)."""

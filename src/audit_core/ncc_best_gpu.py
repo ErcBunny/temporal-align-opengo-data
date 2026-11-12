@@ -1,6 +1,6 @@
-"""Legacy fixed-support float64 NCC utilities on the shared GPU.
+"""Fixed-support float64 NCC utilities on the shared GPU.
 
-Current real-pair breakpoint estimation uses breakpoint_costs.BreakpointCosts.
+Real-pair breakpoint estimation uses breakpoint_costs.BreakpointCosts.
 """
 
 import numpy as np
@@ -66,7 +66,7 @@ def kernels():
 
 
 class FusedGpuNccCosts:
-    """Legacy fixed-support integer-lag NCC from interval moments."""
+    """Fixed-support integer-lag NCC from interval moments."""
 
     def __init__(self, ins_ch, omc_ch, lo, data):
         import torch

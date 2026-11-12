@@ -97,7 +97,7 @@ def test_pair_pipeline_matches_explicit_common_support_selection(gapped):
         def legacy_fit(cuts, shifts):
             corr = fitting.correct(ins, ref, cuts, shifts, fps, use=sensor, ref_use=reference)
             tau = fitting.corrected_times(len(ins), fps, corr)
-            at = pipeline.sigproc.at_times(ref, tau, fps, ref_use=reference)
+            at = pipeline.sigproc.CubicReference.from_samples(ref, fps, reference).guard(edge_s=P.EDGE_S).at(tau)
             use = decision & np.isfinite(at).all(axis=1)
             return corr, pipeline.sigproc.ncc0(ins[use], at[use]), tau, at, use
 
@@ -110,14 +110,37 @@ def test_pair_pipeline_matches_explicit_common_support_selection(gapped):
         tests, cuts, shifts = fitting.find_breakpoints(ins, ref, fps, use=sensor, ref_use=reference)
         cuts, shifts, best = fitting.merge_drift(tests, cuts, shifts, legacy_fit, compare=compare)
         cuts, shifts, best, check = fitting.misfit_check(tests, cuts, shifts, best, legacy_fit, compare=compare)
-        fit = pipeline.evaluator(ins, ref, fps, decision, use=sensor, ref_use=reference)
-        selected = pipeline.search(ins, ref, fps, fit, use=sensor, ref_use=reference)
+        selected = pipeline.fit_pair(ins, ref, fps, decision, use=sensor, ref_use=reference)
         assert selected.breakpoints == cuts and selected.shifts == shifts and selected.check == check
         for key in ('offsets', 'rates', 'centres', 'fit_status', 'fine_samples'):
             np.testing.assert_equal(selected.best[0][key], best[0][key])
         for got, expected in zip(selected.best[1:], best[1:]):
             np.testing.assert_equal(got, expected)
         assert not selected.best.use[~decision].any()
+
+
+def test_pair_fit_profiles_breakpoint_locations_once(monkeypatch):
+    """Candidate refits skip the cut profile; only the selected map pays for it."""
+    _, settings = load_config(ROOT / 'cfg/audit_prism.yaml')
+    settings.update(CORR_RATES_PPM=Grid(np.arange(-200., 201., 100.), 200.),
+                    CORR_OFFSETS_MS=Grid(np.arange(-20., 21., 2.), 10.),
+                    CP_MAX_SHIFT_S=.15, CP_MIN_SPLIT_S=2., CP_MIN_COMMON_S=.5,
+                    MIN_ACTIVE_S=.1, MIN_SEARCH_S=1., EDGE_S=.1)
+    with P.scope(settings):
+        fps = 50.
+        t = np.arange(800) / fps
+        wave = lambda x: np.column_stack([np.sin(x * 4.3) + .3 * np.cos(x * 8.1), np.cos(x * 2.7)])
+        ref = wave(t)
+        ins = wave(t - np.where(t < 8., .04, -.04))
+        calls = []
+        original = fitting.breakpoint_locations
+        def counted(*args, **kwargs):
+            calls.append(1)
+            return original(*args, **kwargs)
+        monkeypatch.setattr(fitting, 'breakpoint_locations', counted)
+        selected = pipeline.fit_pair(ins, ref, fps, np.ones(len(t), bool))
+        assert len(calls) == 1
+        assert 'breakpoint_locations' in selected.best.correction
 
 
 def test_segment_resampling_overlap_gaps_and_standalone_agree():
@@ -145,9 +168,10 @@ def test_missing_sample_policies_remain_distinct():
     for policy in ('propagate', 'neighbors', 'filled_neighbors'):
         np.testing.assert_equal(resampling.on_grid(values, times, [(0, 5)], grid, missing=policy), expected)
     np.testing.assert_equal(resampling.on_grid(values, times, [(0, 5)], grid, missing='bridge'), grid)
-    # A lone finite point is intentionally treated differently by the old policies.
+    # Exact observations survive under every policy; no policy extrapolates a singleton.
     single = np.array([np.nan, 2., np.nan])
-    assert np.isnan(resampling.on_grid(single, times[:3], [(0, 3)], grid[:5], missing='neighbors')).all()
+    np.testing.assert_equal(resampling.on_grid(single, times[:3], [(0, 3)], grid[:5], missing='neighbors'),
+                            [np.nan, np.nan, 2., np.nan, np.nan])
     assert resampling.on_grid(single, times[:3], [(0, 3)], grid[:5], missing='filled_neighbors')[2] == 2.
 
 

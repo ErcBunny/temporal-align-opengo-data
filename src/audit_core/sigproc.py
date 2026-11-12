@@ -6,9 +6,9 @@ from scipy.fft import next_fast_len
 from scipy.ndimage import median_filter
 from scipy.signal import butter, fftconvolve, filtfilt
 
-from . import params as P
+from . import params as P, policy
 from .resampling import interpolate as interp
-from .reference import CubicReference
+from .reference import CubicReference, box_support
 
 FEET = ['L_Foot', 'R_Foot']
 # The channels a foot pair can be fitted on (methods.foot_channels): the |acc| and the |angular velocity|.
@@ -23,22 +23,12 @@ def lowpass(x, fps, cutoff_hz=None, order=None):
 
 
 def match_omc(x, fps, diffs=None, reference_fps=None):
-    """Smooth a sensor signal the way the OMC acc is (one OMC_LP_HZ filtfilt and one central difference
-    per differentiation): the filtfilt ``diffs`` times (default OMC_CENTRAL_DIFFS; 1 for an angular
-    velocity), then each central difference's smoothing (response sin(wT)/(wT), ~ the kernel [1, 4, 1] / 6)
-    as often. ``reference_fps`` uses the native reference frame step when it differs
-    from the sensor grid; interpolation of that smoothing kernel adds no observations."""
-    y = x
-    for _ in range(diffs or P.OMC_CENTRAL_DIFFS):
-        y = lowpass(y, fps, P.OMC_LP_HZ, P.OMC_LP_ORDER)
-    for _ in range(diffs or P.OMC_CENTRAL_DIFFS):
-        if reference_fps is None or reference_fps == fps:
-            y = np.concatenate([y[:1], (y[:-2] + 4 * y[1:-1] + y[2:]) / 6, y[-1:]])
-        else:
-            t = np.arange(len(y)) / fps
-            y = (interp(t - 1 / reference_fps, t, y) + 4 * y
-                 + interp(t + 1 / reference_fps, t, y)) / 6
-    return y
+    """Match a position-derived reference: low-pass per derivative and empirical
+    [1,4,1]/6 smoothing per derivative, using the native reference frame step.
+    This kernel approximates derivative smoothing; it is not its exact transfer.
+    Processing interpolation adds no observations."""
+    return policy.filter_signal(x, fps, cutoff_hz=P.OMC_LP_HZ, order=P.OMC_LP_ORDER,
+        passes=P.OMC_CENTRAL_DIFFS if diffs is None else diffs, reference_fps=reference_fps, kernel=True)
 
 
 def matched(x, fps, diffs=None, reference_fps=None):
@@ -68,16 +58,18 @@ def geometric_median_windows(v, half):
     return centre
 
 
-def hampel_steps(s, fps, *, rotation_invariant=False):
+def hampel_steps(s, fps, *, rotation_invariant=None):
     """The frame steps ``s`` (n or (n, channels); rates) with each step deviating from the median of the
     steps within +/- GLITCH_WINDOW_S by more than GLITCH_SIGMAS times their spread replaced by that median (a
     Hampel filter): a glitch of the OMC fit (a marker lost or swapped: the fit jumps within a frame or two) is
     an outlier there, real motion changes over several frames. The spread: 1.4826 x the median absolute
     deviation from the median within the window, at least its median over the take (standing still, the
     spread would vanish)."""
-    # Foot adapters can opt into a geometric-median centre. The default retains
-    # the established coordinate-median processing of the other references.
+    # Vector references default to rotation-invariant geometric medians;
+    # coordinate medians are an explicit option.
     h = max(2, int(round(P.GLITCH_WINDOW_S * fps)))
+    if rotation_invariant is None:
+        rotation_invariant = getattr(P, 'VECTOR_HAMPEL_MODE', 'rotation_invariant') == 'rotation_invariant'
     if not len(s):
         return s.copy()
     v = s.reshape(len(s), -1)
@@ -89,7 +81,7 @@ def hampel_steps(s, fps, *, rotation_invariant=False):
     return np.where(glitch[:, None], med, v).reshape(s.shape)
 
 
-def deglitched(x, fps, *, rotation_invariant=False):
+def deglitched(x, fps, *, rotation_invariant=None):
     """A position path ``x`` (n or (n, 3)) with its frame steps passed through hampel_steps() and integrated
     again from x[0]: a jump of the fit leaves no step (the path after it is shifted, which no derivative
     sees)."""
@@ -98,7 +90,7 @@ def deglitched(x, fps, *, rotation_invariant=False):
     return np.concatenate([x[:1], x[0] + np.cumsum(d, axis=0)])
 
 
-def body_angular_velocity(rot, fps, robust=True, *, rotation_invariant=False):
+def body_angular_velocity(rot, fps, robust=True, *, rotation_invariant=None):
     """The body-frame angular velocity (n, 3; rad/s) of the orientations ``rot`` (scipy Rotation, n, body to
     world): the rotation's frame steps log(R[k]^T R[k+1]) / dt, passed through hampel_steps() unless not
     ``robust``, averaged onto the frames (the central difference; the end frames take their one step). A gyro
@@ -108,25 +100,39 @@ def body_angular_velocity(rot, fps, robust=True, *, rotation_invariant=False):
     return np.vstack([s[:1], (s[:-1] + s[1:]) / 2, s[-1:]])
 
 
-def omc_angular_speed(rot, fps, robust=True, *, rotation_invariant=False):
+def omc_angular_speed(rot, fps, robust=True, *, rotation_invariant=None):
     """The OMC foot's |angular velocity| (rad/s): body_angular_velocity() (glitches of the fit filtered out
     unless not ``robust``), its components low-passed like one differentiation of the OMC acc (one OMC_LP_HZ
     filtfilt)."""
-    return np.linalg.norm(lowpass(body_angular_velocity(rot, fps, robust, rotation_invariant=rotation_invariant),
-                                  fps, P.OMC_LP_HZ, P.OMC_LP_ORDER), axis=1)
+    return angular_speed(rot, fps, cutoff_hz=P.OMC_LP_HZ, order=P.OMC_LP_ORDER,
+                         robust=robust, rotation_invariant=rotation_invariant)
 
 
-def omc_derivative(pos, fps, robust=True, *, rotation_invariant=False):
+def angular_speed(rot, fps, *, cutoff_hz, order, robust=True, rotation_invariant=None):
+    """Shared rotation derivative, component low-pass and vector magnitude."""
+    return np.linalg.norm(lowpass(body_angular_velocity(rot, fps, robust,
+        rotation_invariant=rotation_invariant), fps, cutoff_hz, order), axis=1)
+
+
+def position_derivative(values, fps, *, cutoff_hz, order, derivatives=2):
+    """Shared per-derivative component low-pass followed by native central difference."""
+    x = values
+    for _ in range(derivatives):
+        x = np.gradient(lowpass(x, fps, cutoff_hz, order), axis=0)*fps
+    return x
+
+
+def omc_derivative(pos, fps, robust=True, *, rotation_invariant=None):
     """The acc of a position series (n, 3) the way PRISM derived the OMC acc: per differentiation an OMC_LP_HZ
     zero-phase low-pass, then a central difference (one-sided at the ends); the path deglitched() first unless
     not ``robust`` (PRISM's released acc: as without)."""
     x = deglitched(pos, fps, rotation_invariant=rotation_invariant) if robust else pos.astype(np.float64)
-    for _ in range(P.OMC_CENTRAL_DIFFS):
-        x = np.gradient(lowpass(x, fps, P.OMC_LP_HZ, P.OMC_LP_ORDER), axis=0) * fps
-    return x
+    return position_derivative(x, fps, cutoff_hz=P.OMC_LP_HZ, order=P.OMC_LP_ORDER,
+                               derivatives=P.OMC_CENTRAL_DIFFS)
 
 
-def foot_channels(display, aligned, ref):
+def foot_channels(display, aligned, ref, *, sensor_valid=None, reference_valid=None,
+                  return_normalization=False):
     """A foot pair's channels FOOT_CHANNELS stacked (n, channels): the sensor as displayed and as used for
     alignment, and the reference; each argument maps the names in FOOT_CHANNEL_NAMES to 1-D series. The
     acc alone stays as it is. Otherwise each channel is standardized on each side (the sensor's by the mean
@@ -134,24 +140,31 @@ def foot_channels(display, aligned, ref):
     reference acc: the channels then weigh alike in the NCC and the residual, the residual and
     correction.min_excitation keep the acc's units, and no constant (gravity in the acc, a gain or an
     offset) is left in the residual, where no shift could take it up."""
-    if P.FOOT_CHANNELS == ['acc']:
-        return tuple(x['acc'][:, None] for x in (display, aligned, ref))
-    unit = np.nanstd(ref['acc'])
-    z = lambda x, of: (x - np.nanmean(of)) * (unit / np.nanstd(of))
-    return (np.column_stack([z(display[c], aligned[c]) for c in P.FOOT_CHANNELS]),
-            np.column_stack([z(aligned[c], aligned[c]) for c in P.FOOT_CHANNELS]),
-            np.column_stack([z(ref[c], ref[c]) for c in P.FOOT_CHANNELS]))
+    from .channels import normalize
+    result = normalize(display, aligned, ref, P.FOOT_CHANNELS, sensor_valid=sensor_valid,
+                       reference_valid=reference_valid, raw_single=P.FOOT_CHANNELS == ['acc'])
+    return result if return_normalization else result[:3]
 
 
 def channel_nccs(aligned, ref, tau, fps, use0, use, ref_use=None):
-    """Per foot channel in FOOT_CHANNEL_NAMES (fitted or not) its own NCC as released / corrected:
-    ``aligned`` (the sensor as used for alignment) and ``ref`` (the reference on the sensor's frames)
-    map the names to 1-D series; gaps stay unsupported. ``tau`` the corrected times,
+    """Per channel of ``aligned`` its own NCC as released / corrected: ``aligned`` (the sensor as used
+    for alignment) and ``ref`` map the names to 1-D series on the frame grid, or to CubicReference
+    objects already on that grid; gaps stay unsupported. ``tau`` the corrected times,
     ``use0`` / ``use`` the frames counted as released / corrected; ``ref_use``
-    independently marks valid reference frames before interpolation."""
-    return {c: (ncc0(aligned[c][use0], ref[c][use0]),
-                ncc0(aligned[c][use], at_times(ref[c], tau, fps, ref_use=ref_use)[use]))
-            for c in FOOT_CHANNEL_NAMES}
+    independently marks valid reference frames before interpolation (series only)."""
+    names = list(aligned)
+    if not names:
+        return {}
+    t = np.arange(len(aligned[names[0]]))/fps
+
+    def released(series):
+        return series.at(t) if isinstance(series, CubicReference) else series
+
+    def corrected(series):
+        return series.at(tau) if isinstance(series, CubicReference) else at_times(series, tau, fps, ref_use=ref_use)
+
+    return {c: (ncc0(aligned[c][use0], released(ref[c])[use0]),
+                ncc0(aligned[c][use], corrected(ref[c])[use])) for c in names}
 
 
 def breakpoint_scored(n, fps):
@@ -188,12 +201,17 @@ def ncc0(a, b):
     if a.ndim == 1:
         a, b = a[:, None], b[:, None]
     ok = np.isfinite(a).all(axis=1) & np.isfinite(b).all(axis=1)
+    if ok.sum() < 2:
+        return float('nan')
     a, b = a[ok] - a[ok].mean(axis=0), b[ok] - b[ok].mean(axis=0)
-    return float((a * b).sum() / np.sqrt((a * a).sum() * (b * b).sum()))
+    denominator = np.sqrt((a*a).sum()*(b*b).sum())
+    return float((a*b).sum()/denominator) if denominator > 0 else float('nan')
 
 
 def rms(a, b):
     """RMS of the difference (its norm over the channels) over the frames where both are defined."""
+    if not len(a):
+        return float('nan')
     d = (a - b).reshape(len(a), -1)
     d = d[np.isfinite(d).all(axis=1)]
     return float(np.sqrt((d ** 2).sum(axis=1).mean()))
@@ -212,23 +230,13 @@ def at_times(x, tau, fps, ref_use=None):
 def common_reference_support(times, tc, rates, offsets, valid, fps):
     """Sensor samples valid throughout a rectangular offset/rate box.
 
-    The affine query's extrema are at the four corners. Its ENTIRE interval
-    must lie in a single valid reference run: valid corners alone miss holes.
-    Times and offsets are seconds and milliseconds, rates ppm, as in warp().
+    Thin native-grid wrapper over reference.box_support(), shared with
+    CubicReference.common_support() so both paths keep identical semantics.
     """
-    corners = np.array([times - off / 1000 - rate * 1e-6 * (times - tc)
-                        for rate in (rates[0], rates[-1])
-                        for off in (offsets[0], offsets[-1])])
-    lo, hi = corners.min(axis=0), corners.max(axis=0)
+    valid = np.asarray(valid, bool)
     starts = np.flatnonzero(valid & ~np.r_[False, valid[:-1]]) / fps
     ends = np.flatnonzero(valid & ~np.r_[valid[1:], False]) / fps
-    if not len(starts):
-        return np.zeros(len(times), bool)
-    run = np.searchsorted(starts, lo, side='right') - 1
-    # Conservative float64 roundoff guard: no gap placeholder can enter at a
-    # boundary because of a different evaluation order in an accelerator.
-    guard = 32 * np.finfo(float).eps * (np.maximum(abs(times), abs(tc)) + np.maximum(abs(lo), abs(hi)) + 1)
-    return (run >= 0) & (lo > starts[np.maximum(run, 0)] + guard) & (hi < ends[np.maximum(run, 0)] - guard)
+    return box_support(times, tc, rates, offsets, starts, ends)
 
 
 def bridge_gaps(x):
@@ -240,7 +248,8 @@ def bridge_gaps(x):
     i = np.arange(len(y))
     for k in range(y.shape[1]):
         ok = np.isfinite(y[:, k])
-        y[:, k] = np.interp(i, i[ok], y[ok, k])
+        if ok.any():
+            y[:, k] = np.interp(i, i[ok], y[ok, k])
     return y.reshape(x.shape)
 
 

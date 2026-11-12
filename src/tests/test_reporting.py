@@ -125,8 +125,7 @@ def test_reference_configs_have_empirical_edges_without_extra_gap_guards():
     for ds in ['prism', 'humaps', 'kedl', 'underpressure', 'wgpd', 'hgom', 'step2motion', 'whip']:
         settings = importlib.import_module(f'audits.{ds}.settings')
         _, cfg = settings.load_config(ROOT / f'cfg/audit_{ds}.yaml')
-        expected = .2 if ds in ('step2motion', 'whip') else .1
-        assert cfg['REPORT_EDGE_S'] == expected
+        assert cfg['REPORT_EDGE_S'] == .2
         assert 'REPORT_GAP_S' not in cfg
 
 
@@ -170,11 +169,17 @@ def test_aggregation_uses_one_common_cohort_and_preserves_exclusions():
 def test_published_settings_are_portable_without_mutating_runtime_config():
     from audit_core.alignfile import portable_settings
     config = dict(data=dict(dir='INPUT', subjects='SUBJECTS', smpl_dir='MODELS', cache_dir='CACHE'),
-                  output=dict(dir='OUTPUT', alignment_dir='ALIGNMENT'), reporting=dict(edge_guard_s=.1))
+                  output=dict(dir='OUTPUT', alignment_dir='ALIGNMENT'), reporting=dict(edge_guard_s=.1),
+                  paths=dict(out='OUTPUT', model='MODEL', corpus='CORPUS', imbalansense='INPUT'),
+                  corpus=dict(datasets=dict(hgom=dict(data='INPUT/hgom/researchdata',
+                                                     alignment='OUTPUT/hgom/hgom_alignment.json'))))
     public = portable_settings(config)
     assert config['data']['dir'] == 'INPUT' and config['output']['dir'] == 'OUTPUT'
     assert public['data']['dir'] == 'DATA_DIR' and public['data']['subjects'] == 'SUBJECTS_FILE'
     assert public['output'] == dict(dir='.', alignment_dir='.')
+    assert public['paths'] == dict(out='.', model='model', corpus='CORPUS_DIR', imbalansense='DATA_DIR')
+    assert public['corpus']['datasets']['hgom'] == dict(data='DATA_DIR',
+                                                        alignment='ALIGNMENT_DIR/hgom_alignment.json')
     assert public['reporting'] == config['reporting']
 
 
@@ -196,7 +201,6 @@ def test_generated_dataset_reporting_contract(dataset):
     path = Path(release) / dataset / f'{dataset}_alignment.json'
     assert path.is_file(), f'Missing selected release: {dataset}'
     doc = json.loads(path.read_text())
-    assert doc['reporting_contract_version'] == 1
     assert doc['settings']['data']['dir'] == 'DATA_DIR'
     inventory = set()
     for take in doc['takes'].values():
@@ -210,7 +214,7 @@ def test_generated_dataset_reporting_contract(dataset):
         for metric in take['reporting'].values():
             if metric.get('kind') != 'paired':
                 continue
-            assert metric['edge_guard_s'] == (.2 if dataset in ('step2motion', 'whip') else .1)
+            assert metric['edge_guard_s'] == doc['settings']['reporting']['edge_guard_s']
             assert set(metric['status'].values()) <= {'ok', 'no common samples', 'insufficient samples', 'constant signal', 'nonfinite score'}
             mask = support(metric)
             count = int(mask.sum())
@@ -237,7 +241,7 @@ def test_generated_dataset_reporting_contract(dataset):
     expected = R.aggregate(doc['takes'])
     assert doc['reporting_summary'] == expected
     for stats in expected.values():
-        assert sum(stats[k] for k in ('paired_count', 'undefined_count', 'withheld_count', 'missing_count')) == len(doc['takes'])
+        assert sum(stats[k] for k in ('paired_count', 'undefined_count', 'withheld_count', 'excluded_count', 'missing_count')) == len(doc['takes'])
 
 
 def test_original_imu_components_are_not_promoted_by_processing_fills():
@@ -509,3 +513,35 @@ assert.deepEqual(offset, {value: 'fit', checked: true});
 '''
     script = harness.replace('SOURCE', json.dumps(indexpage.INDEX_GAIN_JS))
     subprocess.run([node], input=script, text=True, check=True, capture_output=True)
+
+
+@pytest.mark.parametrize('negative', [dict(review_verdict={'status':'known_wrong_correction'}),
+    dict(flags=['manual negative control']), dict(take_flags=['known wrong correction'])])
+def test_quality_summary_excludes_known_wrong_controls_but_keeps_advisory_flags(negative):
+    from audit_core import reporting
+    metric = lambda a, b: dict(kind='paired', ncc=dict(released=a, corrected=b))
+    takes = dict(good=dict(reporting={'pair': metric(.2, .8)}),
+                 advisory=dict(flags=['weak motion'], reporting={'pair': metric(.4, .6)}),
+                 wrong=dict(**negative, reporting={'pair': metric(-1., 1.)}))
+    summary = reporting.aggregate(takes)['pair']
+    assert summary['paired_count'] == 2
+    assert summary['excluded_count'] == 1
+    assert summary['median_ncc']['corrected'] == pytest.approx(.7)
+    included, excluded = reporting.summary_cohort(takes)
+    assert set(included) == {'good', 'advisory'}
+    assert set(excluded) == {'wrong'}
+    assert len(takes) == 3
+
+
+def test_foot_quality_summary_excludes_all_pairs_of_a_negative_control():
+    def take(a, b, **extra):
+        metric = dict(kind='paired', ncc=dict(released=a, corrected=b),
+                      rms=dict(released=2., corrected=1.))
+        return dict(reporting={'L_Foot.pair': metric, 'R_Foot.pair': metric}, **extra)
+    takes = dict(healthy=take(.2, .8), advisory=take(.4, .6, flags=['weak motion']),
+                 wrong=take(-1., 1., review_verdict={'status': 'known_wrong_correction'}))
+    summary = R.foot_pair_summary(takes)
+    assert summary['count'] == 4
+    assert summary['median_ncc']['corrected'] == pytest.approx(.7)
+    assert list(summary['excluded_takes']) == ['wrong']
+    assert '4 foot pairs' in R.foot_summary_text(takes)

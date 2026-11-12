@@ -20,7 +20,7 @@ SVG_MAX_POINTS = 5000
 
 def aligned_how():
     """How the insole curves the breakpoint search, the correction, the NCC and the residual use are smoothed."""
-    smoothing = (f'low-passed like the Xsens position ({S.XSENS_LP_HZ:g} Hz filtfilt x2)' if S.MATCH_REFERENCE
+    smoothing = (f'low-passed like the Xsens position ({S.XSENS_LP_HZ:g} Hz filtfilt x2 + native-reference 3-point matching kernel)' if S.MATCH_REFERENCE
                  else 'unfiltered')
     return smoothing + '; insole acc: ' + acceleration_description()
 

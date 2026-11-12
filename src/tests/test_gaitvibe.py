@@ -1,11 +1,11 @@
 """The GaitVibe Stage 2 insole text exports as audits.gaitvibe.data reads them: python src/tests/test_gaitvibe.py.
 
-The reader's contract on the shipped dataset (it needs no alignment file): the 74 sessions of the 19 participants as
+The reader's contract on the shipped dataset (it needs no alignment file): the shipped Stage 2 sessions and participants as
 insole_files() lists them; each read's two feet on the export's one 10 ms grid, trimmed to the span both feet have
 data; every info field self-consistent with an independent row-by-row parse of the export (frame positions, start/end
 offsets, gaps, omitted rows, the shipped timing class); the arrays filled (no NaN) and bad exactly the frames a long
-gap leaves without data; and the dataset's known facts (condition counts, 196 omitted rows in 16 files, 1029 long-gap
-frames in 24 files, the P13/toe walk and P1/walk spot checks)."""
+gap leaves without data; and the dataset's known facts (condition and timing counts, omitted rows, long gaps, and
+the P13/toe walk and P1/walk spot checks)."""
 
 import os
 import sys
@@ -61,7 +61,7 @@ def expected(df, frame):
     a, b = max(first.values()), min(last.values()) + 1
     start = 10 * (first['right'] - first['left'])
     span = 10 * ((last['right'] - first['right']) - (last['left'] - first['left']))
-    out = dict(trim_frame=a, t0_s=frame[a] * 0.01, duration_s=(b - a) * 0.01,
+    out = dict(trim_frame=a, t0_s=float(df['time'].iloc[0])+a * 0.01, duration_s=(b - a) * 0.01,
                start_off_ms=start, span_diff_ms=span, end_off_ms=start + span, rows=len(df),
                omitted_rows=int(frame[-1]) + 1 - len(df),
                gap_rows_l=int((~has['left'][first['left']:last['left'] + 1]).sum()),
@@ -91,21 +91,21 @@ def test_reader_invariants():
     for f in files:
         take = take_of(f)
         L, R, bad, info = read(f, MAX_GAP)
-        assert set(info) == INFO_KEYS, (take, set(info) ^ INFO_KEYS)
+        assert set(info) == INFO_KEYS | {'grid_version'}, (take, set(info) ^ INFO_KEYS)
         assert (info['take'], info['subject'], info['condition']) == (take, *take.split('/')), take
         assert Path(info['file']).as_posix() == info['file'] and (DATA / info['file']).resolve() == f.resolve()
         assert L.dtype == np.float64 and R.dtype == np.float64
         assert L.ndim == 2 and L.shape == R.shape and L.shape[1] == 6, (take, L.shape, R.shape)
-        assert bad.shape == (len(L),) and bad.dtype == np.bool_, take
+        assert bad.shape == (len(L), 2) and bad.dtype == np.bool_, take
         assert np.isfinite(L).all() and np.isfinite(R).all(), f'{take}: the reader left NaN in an array'
         df, lines, frame = parse(f)
         want, want_l, want_r = expected(df, frame)
         assert L.shape == R.shape == want_l.shape, (take, L.shape, R.shape, want_l.shape)
         for key, value in want.items():
             assert abs(float(info[key]) - float(value)) < 1e-9, (take, key, info[key], value)
-        assert int(bad.sum()) == info['long_gap_rows'], (take, int(bad.sum()), info['long_gap_rows'])
+        assert int(bad.any(axis=1).sum()) == info['long_gap_rows'], (take, info['long_gap_rows'])
         for side, got, mine in (('left', L, want_l), ('right', R, want_r)):
-            present = np.isfinite(mine).all(axis=1) & ~bad   # the reader bridges/overwrites the long gaps' frames
+            present = np.isfinite(mine).all(axis=1) & ~bad[:, 0 if side == 'left' else 1]
             assert np.array_equal(got[present], mine[present]), (take, side)
         assert '# ' + info['measurement'] == lines[0] and '# ' + info['comment'] == lines[1], take
         assert info['timing'] == timing_class(info['start_off_ms'], info['span_diff_ms'], 40)
@@ -132,14 +132,14 @@ def test_reader_invariants():
 
 
 def test_spot_facts():
-    """Two shipped facts the audit's report names: P13/toe walk's feet are 1.4 s apart at the start, P1/walk lasts
-    259.32 s."""
+    """Shipped dataset facts for the reader spot checks: P13/toe walk's start and end offsets and
+    P1/walk's duration."""
     by_take = {take_of(f): f for f in insole_files(DATA)}
     _, _, _, info = read(by_take['P13/toe_walk'], MAX_GAP)
     assert info['start_off_ms'] == -1400 and info['end_off_ms'] == -1060, info
     _, _, _, info = read(by_take['P1/walk'], MAX_GAP)
     assert abs(info['duration_s'] - 259.32) < 1e-6, info['duration_s']
-    print('gaitvibe: P13/toe walk starts -1400 ms (ends -1060); P1/walk lasts 259.32 s')
+    print('gaitvibe: reader spot facts match')
 
 
 if __name__ == '__main__':

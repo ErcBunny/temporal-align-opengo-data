@@ -70,7 +70,8 @@ def recording_page(args, *, read, max_gap_frames, exported_clock='absolute time 
     t = info['t0_s'] + np.arange(len(L)) * g
     c = row['correction_ms']
     c = None if c is None or not np.isfinite(c) else c
-    fL, fR = np.where(bad, np.nan, L[:, 0]), np.where(bad, np.nan, R[:, 0])
+    left_bad, right_bad = (bad[:, 0], bad[:, 1]) if bad.ndim == 2 else (bad, bad)
+    fL, fR = np.where(left_bad, np.nan, L[:, 0]), np.where(right_bad, np.nan, R[:, 0])
     panels = takefigure.Panels()
     p = panels.add('before', 1.3, (f"Before: both feet's total force as exported (OpenGo's {exported_clock})",
                                    f'{row["timing"]}: the right foot starts {info["start_off_ms"]:.0f} ms and ends '
@@ -85,7 +86,7 @@ def recording_page(args, *, read, max_gap_frames, exported_clock='absolute time 
         title = (f'After: the right foot moved {how} (our correction: {row["candidate"]})',
                  f'initial correction {row["initial_correction_ms"]:.0f} ms; candidate radius '
                  f'{row["refinement_ms"]:.0f} ms (limit {row["refinement_limit_ms"]:.0f} ms); '
-                 f'{row["refinement_status"]}; raw score gain {row["score_gain"]:.3f}')
+                 f'{row["refinement_status"]}; raw score gain {num(row["score_gain"], "{:.3f}")}')
         shift = c / 1000
         note = f'P(desync) after: logistic {p_text(row["logit_after"])}, Platt {p_text(row["platt_after"])}'
     p = panels.add('after', 1.3, title, 'N', xlabel='time (s, the export\'s)')
@@ -96,10 +97,13 @@ def recording_page(args, *, read, max_gap_frames, exported_clock='absolute time 
     span, grid = curves['span'], cfg['data']['grid_ms']
     shifts = np.arange(-span, span + 1) * grid
     sw = cfg['session']['span_ms']
-    w = panels.add('search', 1.5, ('Shift search: the alignment score against the right foot\'s shift',
+    w = panels.add('search', 1.5, ('Diagnostic shift sweep: the alignment score against the right foot\'s shift',
                                    f"the mean over the {unit}'s usable windows of the score of L[i] against "
                                    f'R[i + s]; P(desync) reads the sweep within ±{sw} ms (dotted)'),
                    'alignment score', col='wide', xlabel='right foot shift s (ms)')
+    w['note'] = ('This plot averages the available windows independently at each shift; counts may vary. '
+                 'Classifier features use fixed valid rows of their actual narrow read range. '
+                 'Coarse proposals retain their own windows; specific final maps are compared separately on common windows.')
     xlim = (-shifts[-1], shifts[-1])
     local = np.isfinite(curves['local_ours']).any()
     if local:
@@ -107,7 +111,7 @@ def recording_page(args, *, read, max_gap_frames, exported_clock='absolute time 
         xlim = (min(xlim[0], lc - h * grid), max(xlim[1], lc + h * grid))
         w['xlim'] = xlim
     if np.isfinite(curves['ours']).any():
-        w['lines'].append(figures.line(shifts, curves['ours'], 'score', MODEL_COLORS['ours'], width=1.5))
+        w['lines'].append(figures.line(shifts, curves['ours'], 'diagnostic mean', MODEL_COLORS['ours'], width=1.5))
     if local:
         h = curves['local_half']
         x = (curves['local_centre'] + np.arange(-h, h + 1)) * grid

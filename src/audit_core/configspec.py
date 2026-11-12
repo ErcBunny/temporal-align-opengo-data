@@ -144,7 +144,7 @@ def check_type(where, value, typ):
         if not isinstance(value, dict) or set(value) != set(keys):
             raise SystemExit(f'config: {where} must be a mapping of {", ".join(keys)}, got {value!r}')
         lo, hi, coarse, fine = (check_type(f'{where}.{k}', value[k], float) for k in keys)
-        if fine <= 0 or hi - lo < fine:
+        if fine <= 0 or hi - lo < fine or abs((hi-lo)/fine-round((hi-lo)/fine)) > 1e-9:
             raise SystemExit(f'config: {where} needs fine_step > 0 and max at least a fine step above min')
         if coarse < fine or abs(coarse / fine - round(coarse / fine)) > 1e-9:
             raise SystemExit(f'config: {where}.coarse_step must be a whole multiple of fine_step')
@@ -155,6 +155,8 @@ def check_type(where, value, typ):
         not isinstance(value, bool) and isinstance(value, (int, float) if typ is float else typ)
     if not ok:
         raise SystemExit(f'config: {where} must be {typ.__name__}, got {value!r}')
+    if typ in (int, float) and not np.isfinite(value):
+        raise SystemExit(f'config: {where} must be finite')
     return float(value) if typ is float else value
 
 
@@ -180,6 +182,7 @@ CONSTANTS = {
 INSOLE_ACC = {
     'insole_acc_signal': ('INSOLE_ACC_SIGNAL', one_of('vqf_world', 'mahony_world', 'body')),
 }
+VECTOR_HAMPEL = {'vector_hampel': ('VECTOR_HAMPEL_MODE', one_of('rotation_invariant', 'coordinate'))}
 FOOT_GEOMETRY = {
     'foot_min_triangle_sine': ('FOOT_MIN_TRIANGLE_SINE', float),
     'foot_max_angular_speed_rad_s': ('FOOT_MAX_ANGULAR_SPEED', float),
@@ -224,6 +227,7 @@ CORRECTION = {
     'min_excitation': ('MIN_EXCITATION', float),
     'activity_window_s': ('ACTIVITY_WINDOW_S', float),
     'min_active_s': ('MIN_ACTIVE_S', float),
+    'motion_thresholds': ('MOTION_THRESHOLDS', mapping(acc=float, angvel=float)),
     'margin_range_s': ('MARGIN_RANGE_S', float),
     'margin_exclude_ms': ('MARGIN_EXCLUDE_MS', float),
 }
@@ -308,4 +312,20 @@ def load(path, settings_spec, run_spec):
         refine = settings['RATE_REFINEMENT']
         if refine['min_points'] < 3 or not np.isfinite(refine['min_step_ppm']) or refine['min_step_ppm'] <= 0:
             raise SystemExit('config: correction.rate_refinement needs min_points >= 3 and finite min_step_ppm > 0')
+    positive = ('MIN_SEARCH_S', 'MIN_EXCITATION', 'ACTIVITY_WINDOW_S', 'CP_MIN_SPLIT_S',
+                'CP_MIN_SHIFT_MS', 'MARGIN_RANGE_S', 'MARGIN_EXCLUDE_MS', 'OMC_LP_HZ', 'OMC_LP_ORDER',
+                'NCC_LP_HZ', 'NCC_LP_ORDER', 'IMU_LOWPASS_ORDER', 'G', 'NCC_WIN_S', 'NCC_STEP_S',
+                'RATE_PLATEAU_TOL', 'ELLIPSE_FIT_DROP')
+    nonnegative = ('EDGE_S', 'MIN_ACTIVE_S', 'GLITCH_WINDOW_S', 'GLITCH_SIGMAS', 'IMU_LOWPASS_HZ',
+                   'PEAK_TIE_TOL', 'MERGE_MAX_STEP_MS', 'MERGE_MAX_NCC_LOSS', 'NCC_MAXLAG_S', 'DROPOUT_MARGIN_S')
+    for key in positive + nonnegative:
+        if key in settings and (not np.isfinite(settings[key]) or
+                (settings[key] <= 0 if key in positive else settings[key] < 0)):
+            raise SystemExit(f'config: {key} must be finite and {"positive" if key in positive else "nonnegative"}')
+    for key in ('CP_MIN_GAIN', 'CP_MIN_SIDE_NCC', 'MIN_MISFIT_REMOVED', 'QUALITY_MIN_NCC', 'QUALITY_MIN_MARGIN'):
+        if key in settings and (not np.isfinite(settings[key]) or not 0 <= settings[key] <= 1):
+            raise SystemExit(f'config: {key} must be within [0, 1]')
+    for value in settings.get('MOTION_THRESHOLDS', {}).values():
+        if not np.isfinite(value) or value <= 0:
+            raise SystemExit('config: correction.motion_thresholds must be finite and positive')
     return run, settings

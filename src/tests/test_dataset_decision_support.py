@@ -66,22 +66,22 @@ def test_prism_audit_saves_selection_support_in_decision_metrics(monkeypatch, of
         sig[f'{foot}_force'] = 5+np.sin(t)
         data['imu'][foot] = dict(acc_local_raw=np.ones((n,3)),gyr_local_raw=np.ones((n,3)))
     evaluations = []
-    def search(sensor, reference, fps, evaluate, **kwargs):
+    def select(tests, breaks, shifts, evaluate, *, sensor, fps, **kwargs):
         ev = evaluate([], [offset]); evaluations.append(ev)
         return pipeline.Selection([], [], [offset], ev, None, [])
     with configure(monkeypatch, 'prism', XSENS_SITES=[]):
         monkeypatch.setattr(fit, 'extract_signals', lambda _: sig)
         monkeypatch.setattr(fit, 'check_fps', lambda _: {})
-        monkeypatch.setattr(pipeline, 'search', search)
+        monkeypatch.setattr(pipeline, 'select_candidates', select)
+        monkeypatch.setattr(fitting, 'find_breakpoints', lambda *a, **kw: ([], [], [offset]))
         # A fixed mapping isolates the final audit caller's sample contract.
         monkeypatch.setattr(fitting, 'correct', lambda *a,**kw: correction(n,offset))
         monkeypatch.setattr(fitting, 'peak_margin', lambda *a,**kw: .5)
         monkeypatch.setattr(fitting, 'residual_breakpoints', lambda *a,**kw: None)
         _, res = fit.audit(data)  # includes the real reporting/decision-metric separation
-        expected = (t >= .1) & (t < t[-1]-.09)
+        expected = (t >= .2) & (t < t[-1]-.19)
         tau = t-offset/1000
-        ref_valid = np.zeros(n,bool);ref_valid[10:n-10]=True
-        expected &= sigproc.valid_on_grid(ref_valid,t,tau)
+        expected &= sigproc.CubicReference.from_samples(np.ones(n),fps).guard(edge_s=.2).query_valid(tau)
         for foot, ev in zip(sigproc.FEET,evaluations):
             np.testing.assert_array_equal(ev.use, expected)
             assert res[foot]['decision_metrics']['ncc'][1] == pytest.approx(ev.ncc,abs=1e-14)
@@ -227,7 +227,7 @@ def test_wgpd_audit_transfers_raw_masks_to_auxiliary_fit(monkeypatch):
         seen.append(kwargs);return None
     with configure(monkeypatch,'wgpd'):
         monkeypatch.setattr(fit,'extract',lambda _:sig)
-        monkeypatch.setattr(pipeline,'search',search)
+        monkeypatch.setattr(pipeline,'fit_pair',search)
         monkeypatch.setattr(fitting,'peak_margin',lambda *a,**kw:.5)
         monkeypatch.setattr(fitting,'residual_breakpoints',lambda *a,**kw:None)
         monkeypatch.setattr(fit,'walkway_fit',auxiliary)

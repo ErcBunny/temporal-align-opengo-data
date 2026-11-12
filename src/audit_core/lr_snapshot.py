@@ -1,108 +1,60 @@
-"""Portable training-corpus tables bound to a learned L/R model's content hashes.
+"""Save the training tables and arrays needed for later model calibration.
 
-Array files remain in the configured corpus workspace; their hashes identify the
-training input without copying signal arrays into an audit release.
+Inference only needs the checkpoint, normalization and calibrated heads. A model
+bundle may lack saved training arrays; current corpus files cannot replace them.
 """
 
-import hashlib
-import json
 from pathlib import Path
 import re
 import shutil
-import warnings
-
-MANIFEST = 'training_snapshot.json'
-TRAINING_FILES = ('best.pt', 'norm.npz', 'split.csv')
-MODEL_FILES = TRAINING_FILES + ('heads.json',)
-
-
-def sha256(path):
-    with open(path, 'rb') as stream:
-        return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
 def capture(model, corpus, datasets):
-    """Freeze the loaded training corpus's tables and identify its array inputs."""
+    """Copy actual training inputs alongside a newly trained model."""
     model, corpus = Path(model), Path(corpus)
     target = model / 'corpus'
     target.mkdir(parents=True, exist_ok=True)
-    tables = {}
-    for name in datasets:
-        if not re.fullmatch(r'[a-zA-Z0-9_-]+', name):
-            raise ValueError('Invalid training snapshot dataset name')
-        source = corpus / f'{name}.csv'
-        if source.resolve() != (target / source.name).resolve():
-            shutil.copyfile(source, target / source.name)
-        tables[name] = dict(csv_sha256=sha256(target / source.name),
-                            npz_sha256=sha256(corpus / f'{name}.npz'))
-    snapshot = dict(version=1, corpus=tables, model_sha256={})
-    (model / MANIFEST).write_text(json.dumps(snapshot, indent=2) + '\n')
-    return snapshot
-
-
-def _read(model):
-    model = Path(model)
-    snapshot = json.loads((model / MANIFEST).read_text())
-    if snapshot.get('version') != 1 or not snapshot.get('corpus'):
-        raise ValueError('Unsupported or empty training snapshot')
-    for name, item in snapshot['corpus'].items():
-        if not re.fullmatch(r'[a-zA-Z0-9_-]+', name):
-            raise ValueError('Invalid training snapshot dataset name')
-        if sha256(model / 'corpus' / f'{name}.csv') != item['csv_sha256']:
-            raise ValueError(f'Training snapshot table mismatch: {name}.csv')
-    return snapshot
-
-
-def bind(model, *, heads=True):
-    """Bind a completed training or calibration stage without changing its artifacts."""
-    model = Path(model)
-    snapshot = _read(model)
-    names = MODEL_FILES if heads else TRAINING_FILES
-    snapshot['model_sha256'] = {name: sha256(model / name) for name in names}
-    (model / MANIFEST).write_text(json.dumps(snapshot, indent=2) + '\n')
-    return snapshot
-
-
-def validate(model, *, heads=True):
-    """Reject mixed model/table snapshots; a training-only snapshot awaits calibration."""
-    model = Path(model)
-    snapshot = _read(model)
-    names = MODEL_FILES if heads else TRAINING_FILES
-    hashes = snapshot.get('model_sha256', {})
+    names = list(datasets)
+    if any(not re.fullmatch(r'[a-zA-Z0-9_-]+', name) for name in names):
+        raise ValueError('Invalid training dataset name')
     for name in names:
-        if name not in hashes:
-            raise ValueError(f'Training snapshot is incomplete: {name} is not bound')
-        if sha256(model / name) != hashes[name]:
-            raise ValueError(f'Training snapshot model mismatch: {name}')
-    return snapshot
+        for suffix in ('csv', 'npz'):
+            source, dest = corpus/f'{name}.{suffix}', target/f'{name}.{suffix}'
+            if source.resolve() != dest.resolve():
+                shutil.copyfile(source, dest)
+    for path in target.iterdir():
+        if path.suffix in ('.csv', '.npz') and path.stem not in names:
+            path.unlink()
 
 
 def tables(model, *, fallback=None):
-    """Use the model's frozen tables, or an explicit unverified legacy fallback."""
-    model = Path(model)
-    if (model / MANIFEST).exists():
-        snapshot = validate(model)
-        return {name: model / 'corpus' / f'{name}.csv' for name in snapshot['corpus']}
-    warnings.warn('Legacy L/R model has no bound training snapshot; configured corpus tables '
-                  'are unverified training provenance.', UserWarning, stacklevel=2)
-    root = Path(fallback) if fallback is not None else model / 'corpus'
-    paths = {p.stem: p for p in sorted(root.glob('*.csv'))}
+    """Prefer saved model tables; allow an explicit source for reports."""
+    paths = {p.stem: p for p in sorted((Path(model)/'corpus').glob('*.csv'))}
+    if not paths and fallback is not None:
+        paths = {p.stem: p for p in sorted(Path(fallback).glob('*.csv'))}
     if not paths:
-        raise ValueError('No training corpus tables; provide the legacy model corpus or a bound snapshot')
+        raise ValueError('No training corpus tables available for the model report')
     return paths
 
 
-def verify_inputs(model, corpus, datasets):
-    """Calibration/evaluation must use the bound training corpus, when available."""
-    model, corpus = Path(model), Path(corpus)
-    if not (model / MANIFEST).exists():
-        warnings.warn('Legacy L/R model has no bound training snapshot; calibration corpus '
-                      'provenance cannot be verified.', UserWarning, stacklevel=2)
-        return
-    snapshot = validate(model, heads=False)
-    if set(datasets) != set(snapshot['corpus']):
-        raise ValueError('Configured datasets do not match the model training snapshot')
-    for name, item in snapshot['corpus'].items():
-        for suffix in ('csv', 'npz'):
-            if sha256(corpus / f'{name}.{suffix}') != item[f'{suffix}_sha256']:
-                raise ValueError(f'Configured corpus differs from the model training snapshot: {name}.{suffix}')
+def frozen_paths(model, datasets):
+    """Read saved model inputs; never substitute the current training workspace."""
+    root = Path(model)/'corpus'
+    paths = {name: {suffix: root/f'{name}.{suffix}' for suffix in ('csv', 'npz')}
+             for name in datasets}
+    missing = [p.name for files in paths.values() for p in files.values() if not p.is_file()]
+    if missing:
+        raise ValueError('Saved training inputs unavailable: ' + ', '.join(missing) +
+                         '. Calibration requires the original model training arrays; '
+                         'keep the existing heads or train a new model with saved inputs.')
+    return paths
+
+
+def availability_description(model):
+    root = Path(model)/'corpus'
+    saved = sorted(root.glob('*.csv'))
+    if not saved or any(not p.with_suffix('.npz').is_file() for p in saved):
+        return ('Training arrays are not included in this model bundle. Calibration and held-out evaluation '
+                'cannot be reproduced from a newly built corpus. The checkpoint, '
+                'normalization and calibrated heads are used unchanged for inference.')
+    return 'Training tables and arrays are saved with the model and used for calibration.'

@@ -17,7 +17,7 @@ from . import accel, configspec
 
 @contextlib.contextmanager
 def staging_directory(task, *, output_dirs=()):
-    """Temporary work in scratch, optionally relocated with AUDIT_SCRATCH_DIR.
+    """Temporary work outside the release outputs, optionally relocated with AUDIT_SCRATCH_DIR.
 
     Relative overrides follow the audit configuration's repository-relative path
     convention. Releases and their output directories are never fallback roots.
@@ -72,7 +72,8 @@ def gpu_server():
     PyTorch or Triton, or with AUDIT_DEVICE=cpu: the workers use NumPy. Without a GPU, or when the server does not
     start within GPU_SERVER_START_S, AUDIT_DEVICE=cpu for the pool (restored after it): a worker never opens a
     CUDA context of its own (one per worker could exhaust the GPU's memory)."""
-    if os.environ.get('AUDIT_DEVICE', '').lower() == 'cpu' or None in (
+    from .device import requested
+    if requested() == 'cpu' or None in (
             importlib.util.find_spec('torch'), importlib.util.find_spec('triton')):
         yield
         return
@@ -139,7 +140,7 @@ def neighbors(order):
 
 
 def copy_config(source, destination):
-    """Copy portable release provenance while preserving YAML comments.
+    """Copy portable audit configuration while preserving YAML comments.
 
     Refuse to overwrite the execution config itself. Only scalar path values
     classified by portable_settings are replaced; all other text stays intact.
@@ -165,6 +166,8 @@ def copy_config(source, destination):
     visit(yaml.compose(text), original, public)
     for start, end, value in sorted(edits, reverse=True):
         text = text[:start] + value + text[end:]
+    import re
+    text = re.sub(r'#[^\n]*(?:scratch/|audit_ws/)[^\n]*', '', text)
     destination.write_text(text, encoding='utf-8')
 
 
@@ -172,15 +175,12 @@ def finish(out_dir, serve, page=''):
     """Serve ``out_dir`` at http://127.0.0.1:<serve>/<page> until Ctrl+C, or with ``serve`` None print how
     to (``page``: '' for the index)."""
     if serve is None:
-        # No URL here: some editors forward every localhost URL they see in the terminal output.
-        # Port 8000 is also the address opencode (and other coding agents) probe for a local vLLM server:
-        # their GET /health is a 404 in the log of this plain file server, harmless; any free port works.
         print(f'\nto browse: python -m http.server 8000 --bind 127.0.0.1 --directory {out_dir}\n'
               f'then open {page or "index.html"} in a browser (or set run.serve)\n'
               f'that server lets the browser cache pages: if it shows an earlier run, reload with Ctrl+Shift+R')
         return
     handler = functools.partial(NoCacheHandler, directory=str(out_dir))
-    # Localhost only: on a remote machine, forward the port (e.g. ssh -L <port>:127.0.0.1:<port>).
+    # Bind to localhost only; the plain file server is not exposed beyond this machine.
     with ThreadingHTTPServer(('127.0.0.1', serve), handler) as server:
         print(f'\nserving {out_dir}: open http://127.0.0.1:{serve}/{page} (Ctrl+C to stop)', flush=True)
         try:

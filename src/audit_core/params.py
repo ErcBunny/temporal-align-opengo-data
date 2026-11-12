@@ -1,8 +1,8 @@
-"""Explicit configuration snapshots with the existing ``P.NAME`` read interface.
+"""Explicit configuration snapshots with the ``P.NAME`` read interface.
 
 Every audit reads them from its YAML config (configspec.load()) and selects a complete configuration with configure(), in main()
 and again in each worker process. configure() replaces the complete audit state;
-apply() overlays partial display settings for compatibility. scope() supports
+apply() overlays partial display settings. scope() supports
 isolated calls without leaving another dataset's parameters installed.
 
 Configuration belongs to the current context. New threads do not automatically
@@ -58,6 +58,8 @@ ELLIPSE_FIT_DROP: float
 MIN_EXCITATION: float
 ACTIVITY_WINDOW_S: float
 MIN_ACTIVE_S: float
+MOTION_THRESHOLDS: dict  # selected physical acc/angvel diagnostics
+VECTOR_HAMPEL_MODE: str
 MARGIN_RANGE_S: float
 MARGIN_EXCLUDE_MS: float
 # quality flags (fitting.quality_flags(); only in an audit with a quality section)
@@ -112,7 +114,7 @@ def __getattr__(name):
 
 
 def current():
-    """Snapshot of the active configuration, including explicit compatibility overrides."""
+    """Snapshot of the active configuration, including explicit overrides."""
     return Configuration(dict(_configuration.get()) | {k: globals()[k] for k in _known_names if k in globals()})
 
 
@@ -127,7 +129,7 @@ def configure(settings):
 
 
 def apply(settings):
-    """Overlay partial settings, retaining the existing compatibility interface."""
+    """Overlay partial settings."""
     return configure(dict(current()) | dict(settings))
 
 

@@ -14,12 +14,7 @@ from .data import load_take
 from .fit import audit
 
 
-# Takes reviewed by hand: the Xsens reference is suspect though no automatic check can decide it. The flag is
-# published with them; no correction is withheld.
-MANUAL_TAKE_FLAGS = {
-    'WPD015/FreeWalk': ['Xsens possibly faulty'],
-    'WPD017s2/SelfPace': ['Xsens possibly faulty'],
-}
+# Manual negative controls are projected by results.summarize(), including headless runs.
 
 
 def aligned_how():
@@ -250,7 +245,7 @@ def page_job(job):
     name = f'{subj}/{task}'
     out = out_dir / subj / f'{task}.html'
     out.parent.mkdir(parents=True, exist_ok=True)
-    data = load_take(path)
+    data = load_take(path, take=name)
     if data['reason']:
         write_skipped_page(out, name, info, data['reason'], prev_name, next_name)
         return name, info, None, data['reason']
@@ -258,7 +253,6 @@ def page_job(job):
     sig, res = audit(data)
     summary = summarize(data, sig, res)
     panels, summary = build_panels(data, sig=sig, res=res, summary=summary)
-    summary['take_flags'] += MANUAL_TAKE_FLAGS.get(name, [])
     flags = summary['take_flags']
     title = (f'{name}  ({info["site"]}, {info["group"]}, ' + (f'{weight:g} kg' if weight else 'no body weight') + ')'
              + f'  · {summary["status"]["label"]}' + (f'  · {"; ".join(flags)}' if flags else ''))

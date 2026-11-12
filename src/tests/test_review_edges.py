@@ -80,10 +80,15 @@ def test_reference_gaps_do_not_create_motion_or_bias_centres(masked):
     np.testing.assert_array_equal(weights, 0.)
     np.testing.assert_array_equal(activity, 0.)
     sensor = np.nan_to_num(reference, nan=10.)
-    with patch.object(P, 'MIN_ACTIVE_S', .1):
+    # This checks discontinuous-run motion, not a full rate search. A compact
+    # synthetic grid keeps its exactly flat objective inexpensive on CPU.
+    from audit_core.configspec import Grid
+    with patch.object(P, 'MIN_ACTIVE_S', .1), \
+         patch.object(P, 'CORR_RATES_PPM', Grid(np.arange(-100., 101., 20.), 100.)):
         result = fitting.correct(sensor, reference, [], [0.], fps, ref_use=valid)
-    assert result['fit_status'] == ['too little motion']
-    assert result['active'] == [False]
+    assert result['fit_status'] == ['fitted']
+    assert result['active'] == [True]
+    assert result['motion_evidence'][0]['status'] == 'weak motion'
     assert result['centres'] == [(n - 1) / (2 * fps)]
 
 
@@ -108,7 +113,7 @@ def _margin_gap_case():
     lags = np.arange(-radius, radius + 1)
     sl = sigproc.scored(n, fps)
     keep = use & np.isfinite(sensor).all(axis=1)
-    keep &= (tau * fps >= max(sl.start, radius)) & (tau * fps < min(sl.stop, n - radius) - 1)
+    keep &= (np.arange(n) >= sl.start) & (np.arange(n) < sl.stop)
     supported = np.zeros(n, bool)
     splines = []
     for a, b in [(0, 230), (250, 400), (410, n)]:
@@ -271,11 +276,11 @@ def test_coarse_and_fine_minimum_support_and_aborted_count():
         c = fitting.correct(y, y, [], [0.], 100, ref_use=valid)
     assert c['fit_status'] == ['undefined coarse NCC']
     assert c['fine_samples'] == [None]
-    fixed = np.zeros(580, bool)  # filter-edge sensor samples
+    fixed = np.zeros(560, bool)  # sensor samples after the shared 0.2 s edge guard
     fixed[200:212] = True
     with patch.object(accel, '_mode', 'cpu'), patch.object(P, 'MIN_ACTIVE_S', 0.), \
          patch.object(accel, 'intersection_nccs', side_effect=lambda ref,t,x,r,o,*args: np.ones(len(r))), \
-         patch.object(sigproc, 'common_reference_support', return_value=fixed):
+         patch.object(sigproc.CubicReference, 'common_support', return_value=fixed):
         c = fitting.correct(y, y, [], [0.], 100)
     assert c['fit_status'] == ['insufficient common samples']
     s = alignfile.segments_json(c)[0]
@@ -298,7 +303,7 @@ def test_underpressure_cut_before_metric_window_uses_its_own_shift():
     n = 1000
     data = dict(t=np.arange(n)/100)
     pair = (0, np.ones((n, 2)), np.ones((n, 2)), slice(400, 900),
-            np.ones(n, bool), {}, {})
+            np.ones(n, bool), {}, {}, dict(ref_valid=np.ones(n, bool), prepared_reference=None, motion=None))
     shifts = [11., 22.]
     def inspect(ins, ref, bps, d0, fps, **kwargs):
         assert kwargs['sl'].start < 300 < pair[3].start
@@ -346,8 +351,11 @@ def test_hgom_reference_edges_follow_physilog_record():
     phy = dict(acc=vec(np.arange(m)/fps+5), gyr=vec(np.arange(m)/fps+5.2),
                fps=fps, compared=np.ones(m, bool))
     roles = []
-    def magnitudes(a, g, fps, *, insole=False):
+    def magnitudes(a, g, fps, *, insole=False, reference_fps=None, acc_mask=None, gyr_mask=None):
         roles.append(insole)
+        if not insole:
+            np.testing.assert_array_equal(acc_mask, phy['compared'])
+            np.testing.assert_array_equal(gyr_mask, phy['compared'])
         return dict(acc=np.linalg.norm(a,axis=1), acc_m=np.linalg.norm(a,axis=1),
                     angvel=np.linalg.norm(g,axis=1), angvel_m=np.linalg.norm(g,axis=1))
     def inspect(*args, **kwargs):
@@ -357,7 +365,8 @@ def test_hgom_reference_edges_follow_physilog_record():
         assert valid[511:1489].all()
         assert not valid[1490:].any()
         raise Captured
-    with patch.object(S, 'EDGE_S', .1, create=True), \
+    with patch.object(S, 'FOOT_CHANNELS', ['acc','angvel'], create=True), \
+         patch.object(S, 'EDGE_S', .1, create=True), \
          patch.object(S, 'CLOCK_INSOLE_SEARCH_S', .01, create=True), \
          patch.object(S, 'CLOCK_PHYSILOG_SEARCH_S', 0., create=True), \
          patch.object(fit, 'magnitudes', side_effect=magnitudes), \

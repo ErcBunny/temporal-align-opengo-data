@@ -9,14 +9,16 @@ from .data import check_fps
 from .signals import extract_signals, pair_signals
 
 
-def fit_pair(ins, omc, fps, rates, sl):
+def fit_pair(ins, omc, fps, rates, sl, *, prepared=None):
     """One pair's breakpoint search (tests, breakpoints, shifts) and its correction (corr) over ``rates``,
     the breakpoints that are a change of rate only merged (merge_drift(), the NCC over both candidates' common valid frames
     within ``sl``) and those left kept only if they remove enough of the misfit (misfit_check(): ``check``)."""
     decision_use = np.zeros(len(ins), bool)
     decision_use[sl] = True
-    fit = pipeline.evaluator(ins, omc, fps, decision_use, rates=rates)
-    return pipeline.search(ins, omc, fps, fit)
+    options = {} if prepared is None else dict(use=prepared['valid'], ref_use=prepared['ref_valid'])
+    return pipeline.fit_pair(ins, omc, fps, decision_use, rates=rates,
+        prepared_reference=None if prepared is None else prepared['prepared_reference'],
+        motion=None if prepared is None else prepared['motion'], **options)
 
 
 def audit(data):
@@ -39,15 +41,23 @@ def audit(data):
     res = {}
     for name in fitting.pairs():
         _, ins, omc = pair_signals(sig, name)
-        selected = fit_pair(ins, omc, fps, fitting.rates_of(name), sl)
+        prepared = sig.get(f'{name}_pair')
+        selected = fit_pair(ins, omc, fps, fitting.rates_of(name), sl, prepared=prepared)
         _, _, tau, _, use = selected.best
         use0 = np.zeros(len(ins), bool)
         use0[sl] = True
-        res[name] = pipeline.pair_result(selected, ins, omc, fps, use0)
+        res[name] = pipeline.pair_result(selected, ins, omc, fps, use0,
+            prepared_reference=None if prepared is None else prepared['prepared_reference'],
+            normalization=None if prepared is None else prepared['normalization'])
         if name in sigproc.FEET:
+            if prepared is None:
+                res[name]['ncc_channels'] = sigproc.channel_nccs(
+                    {c: sig[f'{name}_insole_{c}_matched'] for c in sigproc.FOOT_CHANNEL_NAMES},
+                    {c: sig[f'{name}_smpl_{c}'] for c in sigproc.FOOT_CHANNEL_NAMES}, tau, fps, use0, use)
+                continue
             res[name]['ncc_channels'] = sigproc.channel_nccs(
-                {c: sig[f'{name}_insole_{c}_matched'] for c in sigproc.FOOT_CHANNEL_NAMES},
-                {c: sig[f'{name}_smpl_{c}'] for c in sigproc.FOOT_CHANNEL_NAMES}, tau, fps, use0, use)
+                {c: sig[f'{name}_insole_{c}_matched'] for c in prepared['raw_references']},
+                prepared['raw_references'], tau, fps, use0, use)
     force_lp = sum(fitting.warp(sigproc.lowpass(sig[f'{foot}_force'], fps), fps, res[foot]) for foot in sigproc.FEET)
     force_sum_lp = sigproc.lowpass(sig['force_sum'], fps)
     ncc, refs_lp = {}, {}

@@ -7,6 +7,7 @@ from audit_core.results import pair_summary
 from .settings import FEET, FPS, NEWTON_REFS, SIDE, WALKWAY_LABELS
 from .signals import sync_flags
 from .fit import decide_status, take_flags
+from .verdicts import MANUAL_TAKE_FLAGS
 
 
 def summarize(data, sig, res):
@@ -45,8 +46,12 @@ def summarize(data, sig, res):
                   'xsens_errors': {SIDE[f]: data['feet'][f]['xsens_errors'] for f in FEET}
                   | {'LowerBack': data['lowerback_errors']},
                   'continuity': cont,
-                  'take_flags': take_flags(data, res) + status['flags'], 'native_units': data['native_units'],
+                  'take_flags': take_flags(data, res) + status['flags']
+                                + MANUAL_TAKE_FLAGS.get(data.get('take'), []), 'native_units': data['native_units'],
                   'weight_kg': data['weight_kg'], 'status': status, 'shank_sync': res['sync']})
     summary['reporting'] = reporting.collect(res)
+    if data.get('take') in MANUAL_TAKE_FLAGS:
+        summary['review_verdict'] = dict(status='known_wrong_correction',
+            source='manual negative control', device_attribution='undetermined')
     summary['decision_metrics'] = reporting.collect_decisions(res)
     return summary

@@ -9,7 +9,7 @@ audit: gaitvibe   # the audit src/run_audit.py runs (its main(): src/audits/gait
 paths:
   out: audit_ws/gaitvibe                 # report, alignment file, tables and pages
   model: audit_ws/imbalansense           # the trained L/R encoder and heads (best.pt, norm.npz, heads.json, ...)
-  model_corpus: data/derived/imbalansense/corpus   # legacy fallback only; bound models supply their own corpus tables
+  model_corpus: data/derived/imbalansense/corpus   # fallback only; bound models supply their own corpus tables
   gaitvibe: data/public/GaitVibe         # as the Zenodo record extracts: Stage 2_.../P*/Pressure Insole/<cond>.txt
 
 data:
@@ -30,6 +30,7 @@ session:                     # how a session is scored
   desync_min_ms: 30          # ... by at least this desynced; between: the grey zone (reported, not fitted)
 
 gaitvibe:  # bounded adaptive correction (audit_core.lr_refine); shared with the other L/R audits
+  short_sweep: {enabled: true, span_ms: 400}
   refine_ms: 50  # initial radius around 0/head/tail; expand only at a still-rising boundary
   max_refine_ms: 200  # maximum expansion radius, also bounded by stride_fraction
   min_score_gain: 0.02  # minimum raw-score gain over the initial fixed-radius choice

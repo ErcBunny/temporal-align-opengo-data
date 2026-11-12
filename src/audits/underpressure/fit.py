@@ -3,7 +3,7 @@ and checks."""
 
 import numpy as np
 
-from audit_core import fitting, pipeline, sigproc
+from audit_core import fitting, pipeline, sigproc, pair, params as P
 
 from . import settings as S
 from .settings import FEET
@@ -11,7 +11,14 @@ from .signals import at_times, newton_nccs, on_frames
 from .metrics import foot_report, newton_report
 
 
-def foot_pair(s, tx, fps):
+def segment_midpoints(segs, fps, f0):
+    """Each segment's real sample bounds (file frames) as a midpoint on the fitting clock, the clock of
+    the correction's centres: the fit runs on the frame grid extended to the Xsens recording, which starts
+    ``f0`` frames before the file when f0 < 0."""
+    return [(a + b - 1 - 2 * f0) / (2 * fps) for a, b in segs]
+
+
+def foot_pair(s, tx, fps, *, return_prepared=False):
     """One foot as the breakpoint search and the correction take a pair, on the insole's frame grid
     extended to wherever Xsens has data: the insole channels matched() (held beyond the insole file, where
     they are never scored) and the Xsens ones at each frame's mapped time (held beyond the Xsens recording,
@@ -27,33 +34,37 @@ def foot_pair(s, tx, fps):
     fx0, fx1 = (tx[0] - s['t'][0]) / dt, (tx[-1] - s['t'][0]) / dt          # the Xsens ends, in insole frames
     f0, f1 = min(0, int(np.floor(fx0))), max(n_ins, int(np.ceil(fx1)) + 1)
     frames = np.arange(f0, f1)
-    clip, at = np.clip(frames, 0, n_ins - 1), s['t'][0] + frames * dt
-    ins_c = {c: s[f'{c}_matched'][clip] for c in sigproc.FOOT_CHANNEL_NAMES}
-    omc_c = {c: np.interp(at, tx, s[f'xsens_{c}']) for c in sigproc.FOOT_CHANNEL_NAMES}
-    _, ins, omc = sigproc.foot_channels(ins_c, ins_c, omc_c)
-    edge = int(round(S.EDGE_S * fps))
-    lo = max(edge, int(np.ceil(fx0)) + edge) - f0
-    hi = min(n_ins - edge, int(np.floor(fx1)) + 1 - edge) - f0
-    data = np.where((frames >= 0) & (frames < n_ins), s['data'][np.clip(frames, 0, n_ins - 1)], True)
-    return f0, ins, omc, slice(lo, hi), data, ins_c, omc_c
-
-
-def best_constant_shift(ins, omc, fps, sl, data, ref_use=None):
-    """Whole-take coarse lag by NCC; candidate sides use NCC lags with SSE-based split gains."""
-    return fitting.best_constant_shift(ins, omc, fps, sl=sl, use=data, ref_use=ref_use)
-
-
-def aligned_ncc(ins, omc, corr, fps, sl, data, ref_use=None):
-    """Zero-lag NCC over the scored frames ``sl`` that are rows of the file (``data``) of each insole
-    sample at its corrected time against the Xsens acc interpolated there."""
-    tau = fitting.corrected_times(len(ins), fps, corr)
-    ref_at = sigproc.at_times(omc, tau, fps)
-    use = np.zeros(len(ins), bool)
-    use[sl] = True
-    use &= np.isfinite(ref_at).all(axis=1) & data
-    valid = sigproc.decision_reference_support(omc, fps, ref_use)
-    use &= sigproc.valid_on_grid(valid, np.arange(len(omc)) / fps, tau)
-    return sigproc.ncc0(ins[use], ref_at[use])
+    clip = np.clip(frames, 0, n_ins - 1)
+    channels = sigproc.FOOT_CHANNEL_NAMES
+    sensor = {c: s[f'{c}_matched'] for c in channels}
+    observed = dict(acc=s.get('imu_data', s['data']) if P.INSOLE_ACC_SIGNAL != 'body'
+                        else s.get('acc_data', s['data']),
+                    angvel=s.get('gyr_data', s['data']))
+    scale = dt*fps
+    prepared = pair.prepare(sensor, sensor, {c: s[f'xsens_{c}'] for c in channels},
+        fps, (1/(tx[1]-tx[0]))*scale, sensor_observed=observed,
+        reference_origin_s=-s['t'][0]/scale, reference_native_fps=1/(tx[1]-tx[0]),
+        reference_edge_s=P.EDGE_S/scale)
+    shift = -f0/fps
+    prepared['prepared_reference'] = prepared['prepared_reference'].retime(origin_s=shift)
+    prepared['normalization']['source_grids']['reference_origin_s'] += shift
+    prepared['normalization']['source_grids']['sensor_frame_origin'] = int(f0)
+    prepared['raw_references'] = {c: r.retime(origin_s=shift) for c, r in prepared['raw_references'].items()}
+    prepared['motion'].reference_activity = prepared['motion'].reference_activity.retime(origin_s=shift)
+    prepared['motion'].sensor_moves = ((frames >= 0) & (frames < n_ins)
+                                      & prepared['motion'].sensor_moves[clip])
+    ins = prepared['fitted'][clip].copy()
+    data = (frames >= 0) & (frames < n_ins) & prepared['valid'][clip]
+    ins[~data] = np.nan
+    omc = prepared['prepared_reference'].at(np.arange(len(frames))/fps)
+    prepared.update(fitted=ins, fit_ref=omc, valid=data,
+                    ref_valid=prepared['prepared_reference'].query_valid(np.arange(len(frames))/fps))
+    ins_c = {c: sensor[c][clip] for c in channels}
+    omc_c = {c: r.at(np.arange(len(frames))/fps) for c, r in prepared['raw_references'].items()}
+    edge = int(round(S.EDGE_S*fps))
+    lo, hi = edge-f0, n_ins-edge-f0
+    result = (f0, ins, omc, slice(lo, hi), data, ins_c, omc_c)
+    return (*result, prepared) if return_prepared else result
 
 
 def segmentation(s, tx, fps):
@@ -65,7 +76,7 @@ def segmentation(s, tx, fps):
     drift are merged (fitting.merge_drift()), and those left are kept only if they remove enough of the misfit
     of the foot as one segment (fitting.misfit_check(); per segment an offset at its centre and a clock rate,
     maximizing its NCC). Each segment's offset is refined around the search shift of the stretch it
-    lies in; an inactive segment, which cannot be fitted, continues the nearest active one's line. The
+    lies in; an uncomputable segment retains its own entering coarse shift. The
     rate is the correction of the official map's. The frames the repaired time axis put back are left out
     of every fit and metric.
 
@@ -80,7 +91,7 @@ def segmentation(s, tx, fps):
     intercept + slope * frame (maps); its segment centres and bounds in Xsens time; the stretch each
     breakpoint's step leaves without (or with doubled) data; and the breakpoint search once more on the foot
     as corrected (check: fitting.residual_breakpoints(), at corrected Xsens times)."""
-    f0, ins, omc, sl, data, ins_c, omc_c = foot_pair(s, tx, fps)
+    f0, ins, omc, sl, data, ins_c, omc_c, prepared = foot_pair(s, tx, fps, return_prepared=True)
     n_ins, dt = len(s['t']), s['t'][1] - s['t'][0]   # the official map is linear in the frame
     xs = lambda u: s['t'][0] + (f0 + np.asarray(u) * fps) * dt                          # frame time -> Xsens time
     edge = int(round(S.EDGE_S * fps))
@@ -89,64 +100,38 @@ def segmentation(s, tx, fps):
     search_sl = slice(edge - f0, n_ins - edge - f0)
     search_data = data & (frames >= edge) & (frames < n_ins - edge)
     search_reference = (frames >= fx0 + edge) & (frames <= fx1 - edge)
+    search_reference &= prepared['ref_valid']
     tests, candidates, shifts = fitting.find_breakpoints(
         ins, omc, fps, sl=search_sl, use=search_data, ref_use=search_reference)
-
-    def align(cuts, search_shifts):
-        starts = [search_sl.start] + cuts
-        bps = [(c / fps,) for c in cuts]
-        d0 = [search_shifts[int(np.searchsorted(cuts, a, 'right'))] for a in starts]
-        corr = fitting.correct(ins, omc, bps, d0, fps, sl=search_sl, use=search_data, ref_use=search_reference)
-        active = np.flatnonzero(corr['active'])
-        if len(active) == 0 or active.size == len(starts):
-            return corr
-        # An inactive segment holds the nearest active segment's line at its own centre.
-        # Active segments are fitted on the same objective during this second call.
-        c, d, rates = corr['centres'], corr['offsets'], corr['rates']
-        for k in set(range(len(starts))) - set(active):
-            j = active[np.argmin(np.abs(active - k))]
-            d0[k] = d[j] + rates[j] * 1e-3 * (c[k] - c[j])
-        return fitting.correct(ins, omc, bps, d0, fps, sl=search_sl, use=search_data, ref_use=search_reference)
-
-    def fit(bps, search_shifts):
-        seg = align([int(round(ts * fps)) for ts, *_ in bps], search_shifts)
-        tau = fitting.corrected_times(len(ins), fps, seg)
-        ref_at = sigproc.at_times(omc, tau, fps)
-        use = np.zeros(len(ins), bool)
-        use[sl] = True
-        use &= data & np.isfinite(ref_at).all(axis=1)
-        use &= sigproc.valid_on_grid(search_reference, np.arange(len(omc)) / fps, tau)
-        return pipeline.PairEvaluation(seg, sigproc.ncc0(ins[use], ref_at[use]), tau, ref_at, use)
-
-    unmerged, left, check, comparisons = [], [], None, []
-    if candidates:
-        selected = pipeline.select_candidates(tests, list(candidates), list(shifts), fit,
-                                               sensor=ins, fps=fps, native_frame_origin=f0)
-        unmerged, left, check = selected.merged_breakpoints, selected.breakpoints, selected.check
-        seg = selected.best.correction
-        comparisons = seg.get('selection_comparisons', [])
-    corr = align([], [best_constant_shift(ins, omc, fps, search_sl, search_data, search_reference)])
-    out = dict(candidates=[(float(xs(ts)), d2 - d1) for ts, d1, d2, _ in candidates],
-               merged=[float(xs(c[0])) for c in candidates if c not in unmerged],
-               tests=[[depth, xs(tk), gain, float(xs(tb)), gb, ok] for depth, tk, gain, tb, gb, ok in tests],
-               ncc=dict(official=sigproc.ncc0(ins[sl][data[sl]], omc[sl][data[sl]]),
-                        single=aligned_ncc(ins, omc, corr, fps, sl, data, search_reference), segmented=None),
-               misfit_removed=None, keep=False)
-    if comparisons:
-        out['selection_comparisons'] = comparisons
-    cuts = []
-    if check:
-        out['ncc'].update(single=check['single'], segmented=check['segmented'])
-        out['misfit_removed'], out['keep'] = check['removed'], check['kept']
-        corr, cuts = seg, [int(round(ts * fps)) for ts, *_ in left]
+    scored = np.zeros(len(ins), bool)
+    scored[search_sl] = True
+    scored &= search_data
+    selected = pipeline.fit_pair(ins, omc, fps, scored, use=search_data,
+        ref_use=search_reference, fit_sl=search_sl,
+        prepared_reference=prepared['prepared_reference'], motion=prepared['motion'],
+        proposals=(tests, list(candidates), list(shifts)), native_frame_origin=f0)
+    corr = selected.best.correction
+    check, left = selected.check, selected.breakpoints
+    out = dict(candidates=[(float(xs(ts)), d2-d1) for ts, d1, d2, _ in candidates],
+        merged=[float(xs(c[0])) for c in candidates if c not in selected.merged_breakpoints],
+        tests=[[depth, xs(tk), gain, float(xs(tb)), gb, ok] for depth, tk, gain, tb, gb, ok in tests],
+        ncc=dict(official=sigproc.ncc0(ins[sl][data[sl]], omc[sl][data[sl]]),
+                 single=selected.best.ncc if check is None else check['single'],
+                 segmented=None if check is None else check['segmented']),
+        misfit_removed=None if check is None else check['removed'],
+        keep=False if check is None else check['kept'],
+        normalization=prepared['normalization'], raw_references=prepared['raw_references'])
+    if 'selection_comparisons' in corr:
+        out['selection_comparisons'] = corr['selection_comparisons']
+    cuts = [int(round(ts*fps)) for ts, *_ in left]
     out['breakpoints'] = [(float(xs(c / fps)), step) for c, step in zip(cuts, fitting.breakpoint_steps(corr))]
     tau_u = fitting.corrected_times(len(ins), fps, corr)
-    ref_at = sigproc.at_times(omc, tau_u, fps)
+    ref_at = prepared['prepared_reference'].at(tau_u)
     use0 = np.zeros(len(ins), bool)
     use0[sl] = True
     use0 &= data
     use = use0 & np.isfinite(ref_at).all(axis=1)
-    use &= sigproc.valid_on_grid(search_reference, np.arange(len(omc)) / fps, tau_u)
+    use &= prepared['prepared_reference'].query_valid(tau_u)
     # per insole frame (r0 = 0: all of them): its corrected Xsens time and Xsens there (NaN beyond the recording)
     tau = xs(tau_u)[-f0:-f0 + n_ins]
     seg_index = [k for k, (a, b) in enumerate(corr['segs']) if b + f0 > 0 and a + f0 < n_ins]
@@ -161,11 +146,14 @@ def segmentation(s, tx, fps):
         slope = (tau[b - 1] - tau[a]) / (b - 1 - a) if b - 1 > a else dt
         maps.append((float(tau[a] - slope * a), float(slope)))
     out.update(corr=corr, r0=0, tau=tau, ref_at=at_times(s['xsens_acc'], tx, tau), segs=segs, seg_index=seg_index,
-               maps=maps, midpoints=[(a + b - 1 - 2 * f0) / (2 * fps) for a, b in segs],
+               breakpoint_locations=[dict(p, frame_origin=int(f0)) for p in corr.get('breakpoint_locations', [])],
+               maps=maps, midpoints=segment_midpoints(segs, fps, f0),
                ncc_corr=sigproc.ncc0(ins[use], ref_at[use]),
                rms=(sigproc.rms(ins[sl][data[sl]], omc[sl][data[sl]]), sigproc.rms(ins[use], ref_at[use])),
-               margin=fitting.peak_margin(ins, omc, corr, fps, sl=sl, use=data, ref_use=search_reference),
-               ncc_channels=sigproc.channel_nccs(ins_c, omc_c, tau_u, fps, use0, use),
+               margin=fitting.peak_margin(ins, omc, corr, fps, sl=sl, use=data, reference=prepared['prepared_reference']),
+               ncc_channels={c: (sigproc.ncc0(ins_c[c][use0], r.at(np.arange(len(ins))/fps)[use0]),
+                   sigproc.ncc0(ins_c[c][use], r.at(tau_u)[use]))
+                   for c, r in prepared['raw_references'].items()},
                centres_x=[float(xs(c)) for c in corr['centres']],
                segs_x=[(float(xs(a / fps)), float(xs(b / fps))) for a, b in corr['segs']],
                gaps=[tuple(sorted((float(tau[a - 1]), float(tau[a])))) for a, _ in segs[1:]],

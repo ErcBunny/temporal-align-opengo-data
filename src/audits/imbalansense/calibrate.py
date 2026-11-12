@@ -28,11 +28,11 @@ from audit_core.lr_score import FEATURES, Scorer, features
 from audit_core.lr_windows import locks, split_subjects, stride_s
 
 from audit_core.lr_audit import MODELS, predict, signed
-# Compatibility export of the calibration helper previously defined here.
 sigmoid = _lr_audit.sigmoid
 
 
 def scorers(cfg):
+    _lr_audit.validate_model(cfg, resolve(cfg['paths']['out']), heads=False)
     return {'ours': Scorer(resolve(cfg['paths']['out']))}
 
 
@@ -44,10 +44,7 @@ def wide_span(cfg):
 
 def held_out_sessions(cfg, which):
     """[(dataset, subject, take, L, R)] of split ``which``: runs cut into session_s pieces, capped per dataset."""
-    from audit_core import lr_snapshot
-    lr_snapshot.verify_inputs(resolve(cfg['paths']['out']), resolve(cfg['paths']['corpus']),
-                              cfg['corpus']['datasets'])
-    data = corpus.load(cfg)
+    data = corpus.load(cfg, frozen_model=resolve(cfg['paths']['out']))
     table = pd.concat([t for _, _, t in data.values()], ignore_index=True)
     split = split_subjects(table, cfg)
     n = int(cfg['evaluation']['session_s'] * 1000 / cfg['data']['grid_ms'])
@@ -67,6 +64,14 @@ def held_out_sessions(cfg, which):
     return out
 
 
+def frozen_curve_mean(values):
+    """The frozen calibration protocol requires a fully observed rectangle."""
+    if not np.isfinite(values).all():
+        raise ValueError('Frozen calibration/read-off requires all diagnostic cells finite; '
+                         'missing cells need an explicit feature-cohort protocol')
+    return values.mean(axis=0)
+
+
 def sweep_split(cfg, which, sc):
     """Per session its mean curve over the usable windows (NaN: none usable), and its stride (windows.stride_s())."""
     span = wide_span(cfg)
@@ -80,7 +85,7 @@ def sweep_split(cfg, which, sc):
         for m in MODELS:
             c, starts = sc[m].curves(L, R, span, cfg)
             if c is not None:
-                curves[m][k] = c.mean(axis=0)
+                curves[m][k] = frozen_curve_mean(c)
                 nwin[m][k] = len(starts)
         if (k + 1) % 500 == 0:
             print(f'  {which}: {k + 1}/{len(sessions)} sessions swept', flush=True)
@@ -167,9 +172,6 @@ def run(cfg):
     heads = fit_heads(pd.read_csv(out / 'features_val.csv', dtype={'subject': str}))
     with open(out / 'heads.json', 'w') as stream:
         json.dump(heads, stream, indent=1)
-    from audit_core import lr_snapshot
-    if (out / lr_snapshot.MANIFEST).exists():
-        lr_snapshot.bind(out)
     print('heads fitted:', {m: {k: dict(zip(v['columns'], np.round(v['coef'], 3))) for k, v in h.items()}
                             for m, h in heads.items()}, flush=True)
 
@@ -199,7 +201,7 @@ def readoff_check(cfg, n_sessions=200, shifts_ms=(30, 50, 100, 200, 500, 1000), 
             base = dict(model='ours', session=int(k), dataset=dataset, take=take, shift_ms=d, label=label(d, cfg))
             rows.append(dict(base, how='read off', n_windows=int(nwin[k]), **features(curves[k], f, inner, g)))
             if c is not None:
-                rows.append(dict(base, how='shifted', n_windows=len(starts), **features(c.mean(axis=0), 0, inner, g)))
+                rows.append(dict(base, how='shifted', n_windows=len(starts), **features(frozen_curve_mean(c), 0, inner, g)))
     df = predict(pd.DataFrame(rows), heads)
     df.to_csv(out / 'readoff_check.csv', index=False)
     wide = df.pivot_table(index=['session', 'shift_ms'], columns='how', values=['s0', 'p_logit', 'p_platt']).dropna()

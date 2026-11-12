@@ -66,18 +66,20 @@ def second_derivative(x, fps):
     XSENS_LP_HZ, then a central difference. Unlike the optical references of the PRISM and HUMAPS audits, no
     glitch filter (sigproc.hampel_steps()): inertial mocap loses no markers, and at 240 fps the filter would only
     cut real impacts."""
-    for _ in range(2):
-        x = np.gradient(sigproc.lowpass(x, fps, S.XSENS_LP_HZ, S.XSENS_LP_ORDER), axis=0) * fps
-    return x
+    from audit_core.policy import POSITION_DERIVATIVE_ORDER
+    return sigproc.position_derivative(x, fps, cutoff_hz=S.XSENS_LP_HZ, order=S.XSENS_LP_ORDER,
+                                      derivatives=POSITION_DERIVATIVE_ORDER)
 
 
-def matched(x, fps, diffs=2):
+def matched(x, fps, diffs=2, reference_fps=None):
     """The insole side of the difference and the NCCs: low-passed as the Xsens position (the
     XSENS_LP_HZ filtfilt once per differentiation: twice for the acc, once for the gyro) if
-    MATCH_REFERENCE, else as read."""
+    MATCH_REFERENCE, followed by the shared empirical derivative kernel on the
+    native Xsens frame step; otherwise as read."""
     if S.MATCH_REFERENCE:
-        for _ in range(diffs):
-            x = sigproc.lowpass(x, fps, S.XSENS_LP_HZ, S.XSENS_LP_ORDER)
+        from audit_core import policy
+        x = policy.filter_signal(x, fps, cutoff_hz=S.XSENS_LP_HZ, order=S.XSENS_LP_ORDER,
+            passes=diffs, reference_fps=reference_fps, kernel=True)
     return x
 
 
@@ -85,8 +87,8 @@ def angular_speed(q, fps):
     """The |angular velocity| (rad/s) of a segment from its orientations q (n, 4; w, x, y, z):
     sigproc.body_angular_velocity() (no glitch filter, as second_derivative()), its components then low-passed like
     one differentiation of the acc (one XSENS_LP_HZ filtfilt)."""
-    w = sigproc.body_angular_velocity(Rotation.from_quat(q[:, [1, 2, 3, 0]]), fps, robust=False)
-    return np.linalg.norm(sigproc.lowpass(w, fps, S.XSENS_LP_HZ, S.XSENS_LP_ORDER), axis=1)
+    return sigproc.angular_speed(Rotation.from_quat(q[:, [1, 2, 3, 0]]), fps,
+        cutoff_hz=S.XSENS_LP_HZ, order=S.XSENS_LP_ORDER, robust=False)
 
 
 def official_map(sync, key):
@@ -146,9 +148,11 @@ def extract(files, weight, sex):
         gyr = np.deg2rad(ins[side]['gyr'])
         sig[foot] = dict(
             t=t, acc=np.linalg.norm(displayed(acc), axis=1) * S.G,
-            acc_matched=inertial.insole_acc_magnitude(acc * S.G, gyr, fi, lambda a: matched(a, fi)),
+            acc_matched=inertial.insole_acc_magnitude(acc * S.G, gyr, fi,
+                lambda a: matched(a, fi, reference_fps=fx),
+                acc_mask=ins[side]['acc_data'], gyr_mask=ins[side]['gyr_data']),
             xsens_acc=ref, ref_at=at_times(ref, tx, t),
-            angvel=np.linalg.norm(displayed(gyr), axis=1), angvel_matched=np.linalg.norm(matched(gyr, fi, 1), axis=1),
+            angvel=np.linalg.norm(displayed(gyr), axis=1), angvel_matched=np.linalg.norm(matched(gyr, fi, 1, reference_fps=fx), axis=1),
             xsens_angvel=angular_speed(mv['q'][:, seg], fx),
             force=force, filled=ins[side]['filled'], data=ins['data'], imu_data=ins[side]['imu_data'],
             acc_data=ins[side]['acc_data'], gyr_data=ins[side]['gyr_data'],
@@ -166,7 +170,7 @@ def extract(files, weight, sex):
 
 
 def newton_frames(sig):
-    """The Xsens frames the legacy Newton decision NCCs use: those both insoles reach as officially aligned (the
+    """The Xsens frames the Newton decision NCCs use: those both insoles reach as officially aligned (the
     sync window and the extrapolated parts), without EDGE_S (the filter edges) at either end; zero lag only,
     so no room for shifts."""
     reached = np.flatnonzero(np.isfinite(sig['force_sum_lp']))
@@ -187,7 +191,7 @@ def metrics(sig):
     """Per foot the NCC as officially aligned (insole matched() vs Xsens at the insole times) over the rows of
     the file inside the sync window [i0, i1] and outside it (NaN without enough rows) and the fraction of
     frames the parser filled, and per Newton reference the NCC of the force sum as officially aligned
-    (newton_nccs()). These are legacy diagnostics; public Newton values come from correction()."""
+    (newton_nccs()). These are auxiliary diagnostics; public Newton values come from correction()."""
     out = {}
     nan_ncc = lambda a, b: sigproc.ncc0(a, b) if np.isfinite(b).sum() > 10 else float('nan')
     for foot in FEET:

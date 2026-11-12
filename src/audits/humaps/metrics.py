@@ -38,7 +38,9 @@ def update_report(data, sig, res):
                 a, b = sig[f'{name}_{c}_matched'], sig[f'{name}_{key}']
                 channels[c] = R.on_sensor_grid(sigproc.bridge_gaps(a), sigproc.bridge_gaps(b), r['tau'], fps,
                     sensor_valid=observed[c], reference_support=np.isfinite(b) & rv,
-                    ref_use=ref_use, name=c, residual=False)
+                    ref_use=ref_use, name=c, residual=False,
+                    after_reference=(sig[f'{name}_pair']['raw_references'][c].at(r['tau'])
+                                     if f'{name}_pair' in sig else None))
         res[name] = R.with_reporting(r, metric, channels)
     nw = res['Newton']
     nw['decision_metrics'] = {'ncc': dict(nw['ncc'])}

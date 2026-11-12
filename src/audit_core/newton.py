@@ -10,7 +10,7 @@ from . import fitting, sigproc, reporting as R, params as P
 
 
 def finite_filter(x, fps, *, return_values=False, edge_s=None):
-    """Keep legacy filtered values and optionally expose the pre-edge-mask values.
+    """Keep filtered values and optionally expose the pre-edge-mask values.
 
     Both outputs use identical runs, input lengths and filter calls. Short runs
     remain missing in both; the extra output does not change estimation.

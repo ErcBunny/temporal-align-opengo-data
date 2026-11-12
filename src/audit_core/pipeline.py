@@ -30,25 +30,29 @@ class Selection(NamedTuple):
 
 
 def evaluator(sensor, reference, fps, decision_use, *, use=None, ref_use=None,
-              rates=None, sl=None, decision_valid=None, sensor_motion=None):
+              rates=None, sl=None, decision_valid=None, sensor_motion=None, prepared_reference=None,
+              motion=None, locations=True):
     """A merge/misfit callback, retaining each candidate's existing decision mask.
 
     ``use`` and ``ref_use`` are independent estimation masks. ``decision_use``
     is the dataset's filter-edge-protected scoring window; optional ``decision_valid(times)``
-    supplies additional validity on its native reference clock.
-    Optional sensor_motion gates rate eligibility, independently of normalization.
+    supplies additional validity on its native reference clock. A supplied
+    ``prepared_reference`` already carries its construction and query masks;
+    ``ref_use`` then applies to proposals and decision support, not to a new
+    reference. Optional sensor_motion records physical evidence independently of normalization.
     """
-    reference_valid = sigproc.decision_reference_support(reference, fps, ref_use)
-    reference_t = np.arange(len(reference)) / fps
+    prepared = (sigproc.CubicReference.from_samples(reference, fps, ref_use).guard(edge_s=P.EDGE_S)
+                if prepared_reference is None else prepared_reference)
 
     def fit(breakpoints, shifts):
-        motion = {} if sensor_motion is None else dict(sensor_motion=sensor_motion)
+        options = {} if sensor_motion is None else dict(sensor_motion=sensor_motion)
         corr = fitting.correct(sensor, reference, breakpoints, shifts, fps,
-                               sl=sl, rates=rates, use=use, ref_use=ref_use, **motion)
+                               sl=sl, rates=rates, use=use, ref_use=ref_use,
+                               reference=prepared, motion=motion, locations=locations, **options)
         tau = fitting.corrected_times(len(sensor), fps, corr)
-        ref_at = sigproc.at_times(reference, tau, fps, ref_use=ref_use)
+        ref_at = prepared.at(tau)
         keep = decision_use & np.isfinite(ref_at).all(axis=1)
-        keep &= sigproc.valid_on_grid(reference_valid, reference_t, tau)
+        keep &= prepared.query_valid(tau)
         if decision_valid is not None:
             keep &= decision_valid(tau)
         return PairEvaluation(corr, sigproc.ncc0(sensor[keep], ref_at[keep]), tau, ref_at, keep)
@@ -91,28 +95,48 @@ def select_candidates(tests, breakpoints, shifts, fit, *, sensor, fps, native_fr
     return Selection(tests, breakpoints, shifts, best, check, merged)
 
 
-def search(sensor, reference, fps, fit, *, sl=None, use=None, ref_use=None):
-    """Breakpoint proposals followed by the shared candidate selection sequence."""
-    tests, breakpoints, shifts = fitting.find_breakpoints(
-        sensor, reference, fps, sl=sl, use=use, ref_use=ref_use)
-    return select_candidates(tests, breakpoints, shifts, fit, sensor=sensor, fps=fps)
+def fit_pair(sensor, reference, fps, decision_use, *, use=None, ref_use=None,
+             rates=None, search_sl=None, fit_sl=None, decision_valid=None,
+             sensor_motion=None, prepared_reference=None, motion=None,
+             proposals=None, native_frame_origin=0):
+    """Shared reference-pair estimation and final candidate comparison.
+
+    Dataset adapters supply clock conversions and original validity masks.
+    Coarse proposals keep each candidate's own support; only the subsequent
+    concrete map comparisons use their common decision samples.
+    ``proposals`` permits an adapter to retain proposals for clock-specific output.
+    """
+    fit = evaluator(sensor, reference, fps, decision_use, use=use, ref_use=ref_use,
+                    rates=rates, sl=fit_sl, decision_valid=decision_valid,
+                    sensor_motion=sensor_motion, prepared_reference=prepared_reference, motion=motion,
+                    locations=False)
+    if proposals is None:
+        proposals = fitting.find_breakpoints(sensor, reference, fps, sl=search_sl,
+                                              use=use, ref_use=ref_use)
+    selected = select_candidates(*proposals, fit, sensor=sensor, fps=fps,
+                                 native_frame_origin=native_frame_origin)
+    selected.best.correction['breakpoint_locations'] = fitting.breakpoint_locations(
+        sensor, reference, fps, selected.best.correction, sl=fit_sl, use=use,
+        ref_use=ref_use, reference=prepared_reference)
+    return selected
 
 
 def pair_result(selection, sensor, reference, fps, before_use, *, margin_use=None,
-                ref_use=None, margin_sl=None, to_time=None):
+                ref_use=None, margin_sl=None, to_time=None, prepared_reference=None,
+                normalization=None):
     """Common per-pair diagnostics, without changing either decision cohort."""
     corr, _, tau, ref_at, use = selection.best
     before_use = before_use & sigproc.decision_reference_support(reference, fps, ref_use)
     if to_time is None:
         t = np.arange(len(sensor)) / fps
         to_time = lambda values: np.interp(values, t, tau)
-    return dict(corr, tests=selection.tests, breakpoints=selection.breakpoints, tau=tau, ref_at=ref_at,
+    return dict(corr, normalization=normalization, tests=selection.tests, breakpoints=selection.breakpoints, tau=tau, ref_at=ref_at,
                 ncc=(sigproc.ncc0(sensor[before_use], reference[before_use]),
                      sigproc.ncc0(sensor[use], ref_at[use])),
                 rms=(sigproc.rms(sensor[before_use], reference[before_use]),
                      sigproc.rms(sensor[use], ref_at[use])),
                 margin=fitting.peak_margin(sensor, reference, corr, fps, sl=margin_sl,
-                                           use=margin_use, ref_use=ref_use),
+                                           use=margin_use, ref_use=ref_use, reference=prepared_reference),
                 check=fitting.residual_breakpoints(sensor, ref_at, use, fps, to_time))
 
 
@@ -123,11 +147,17 @@ def fit_sensor_pair(s, fps):
     scored[sigproc.scored(len(sensor), fps)] = True
     scored &= s['valid']
     before = scored & s['ref_valid']
-    fit = evaluator(sensor, reference, fps, scored, use=s['valid'], ref_use=s['ref_valid'])
-    selected = search(sensor, reference, fps, fit, use=s['valid'], ref_use=s['ref_valid'])
+    prepared = s.get('prepared_reference')
+    selected = fit_pair(sensor, reference, fps, scored, use=s['valid'], ref_use=s['ref_valid'],
+                        prepared_reference=prepared, motion=s.get('motion'))
     result = pair_result(selected, sensor, reference, fps, before,
-                         margin_use=scored, ref_use=s['ref_valid'])
-    result['ncc_channels'] = sigproc.channel_nccs(
-        s['aligned'], s['reference'], selected.best.times, fps, before, selected.best.use,
-        ref_use=s['ref_valid'])
+                         margin_use=scored, ref_use=s['ref_valid'], prepared_reference=prepared,
+                         normalization=s.get('normalization'))
+    if 'raw_references' in s:
+        result['ncc_channels'] = sigproc.channel_nccs(
+            s['aligned'], s['raw_references'], selected.best.times, fps, before, selected.best.use)
+    else:
+        result['ncc_channels'] = sigproc.channel_nccs(
+            s['aligned'], s['reference'], selected.best.times, fps, before, selected.best.use,
+            ref_use=s['ref_valid'])
     return result

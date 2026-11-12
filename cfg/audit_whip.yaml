@@ -15,16 +15,18 @@ run:
 constants:
   g: 9.81
 omc:
+  vector_hampel: rotation_invariant  # coordinate is an explicit alternative policy
   lowpass_hz: 5
   lowpass_order: 4
   central_differences: 2
   glitch_sigmas: 4
-  glitch_window_s: 0.08
+  glitch_window_s: 0.04
   # ToeBase origin, x forward, y lateral, z toward knee in the three-point plane.
   # Assumed IMU position, metres; each component within [-0.25, 0.25]; no measured spatial calibration.
   foot_offset_m: [-0.035, 0, -0.035]
-  dropout_margin_s: 0.2  # missing foot poses and the held-out Hips Newton reference
+  dropout_margin_s: 0.3  # missing foot poses and the held-out Hips Newton reference
 methods:
+  foot_channels: [acc, angvel]  # shared selected physical channels
   insole_acc_signal: vqf_world
   match_omc: true
 signals:
@@ -55,8 +57,8 @@ correction:
   rate_ppm:
     min: -10000
     max: 10000
-    coarse_step: 400
-    fine_step: 20
+    coarse_step: 100
+    fine_step: 5
   offset_ms:
     min: -50
     max: 50
@@ -69,9 +71,10 @@ correction:
     min_step_ppm: 0.5
   ellipse_fit_drop: 0.001
   peak_tie_tolerance: 1.0e-09
-  min_excitation: 0.1
+  min_excitation: 0.1  # reference-only diagnostic for direct fitting callers; no fit veto
   activity_window_s: 0.5
-  min_active_s: 3
+  min_active_s: 3  # weak-motion duration diagnostic; finite candidates remain applied
+  motion_thresholds: {acc: 0.1, angvel: 0.1}  # m/s^2 and rad/s; uncertainty diagnostics only
   margin_range_s: 1.5
   margin_exclude_ms: 250
 quality:

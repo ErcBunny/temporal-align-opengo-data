@@ -44,7 +44,7 @@ def index_notes(n_takes, out_dir, alignment):
                            'from its stream’s first sample', [
             'Every stream is on its own released frame grid (checked: the insole Time column is a uniform 10 ms '
             'grid — some takes drop a sample, those frames are put back and left out of every fit and metric — the '
-            'Delsys ACC_GYRO TIME column TIME[0] + frame * 6.75 ms (TIME[0] up to ~7 ms, in the alignment file), the '
+            'Delsys ACC_GYRO TIME column TIME[0] + frame * 6.75 ms (a small TIME[0], recorded in the alignment file), the '
             'skeleton Frame consecutive from 1 with Time = (Frame - 1) / 120). Whole-frame shifts are frames of the '
             'sensor stream; the OMC reference is read at the needed times by a cubic spline (the OMC acc is filtered '
             f'and differentiated here, not released: per differentiation a {S.OMC_LP_HZ:g} Hz zero-phase low-pass, '
@@ -56,7 +56,7 @@ def index_notes(n_takes, out_dir, alignment):
             'reference uses them (shaded gray on the take’s page). Cubic references are built within native '
             'valid runs; resampling and corrected queries require continuous native support, never nearest-frame filling.',
             'Both insole feet share the file’s Time column, but each insole is fitted on its own: their offsets '
-            'differ by tens of ms in some takes (two clocks), so apply each foot’s own correction.']),
+            'can differ noticeably (two clocks), so apply each foot’s own correction.']),
         indexnotes.breaks_section(),
         indexnotes.offset_rate_section('OMC', steps=(figures.coarse_steps_text(sites='IMU sites'),
                                                      figures.fine_steps_text('IMU sites'))),
@@ -135,13 +135,13 @@ ALIGNMENT_MODEL = {
     'time': "t = frame / fps in s, frame 0 = the first sample of the stream as released, not the released time "
             "column: that column is time_column_start_s + t (per take and stream). Each pair has its own grid: "
             "fps_insole = 100 (both feet, Pressure/.../insoles.csv; see insole_grid), fps_imu = 148.148... "
-            "(IMU/.../imu.csv; its ACC_GYRO TIME column is TIME[0] + frame * 6.75 ms, TIME[0] up to ~7 ms), "
+            "(IMU/.../imu.csv; its ACC_GYRO TIME column is TIME[0] + frame * 6.75 ms with a small TIME[0]), "
             "fps_omc = 120 (Motion_Capture/Skeleton/.../skeleton.csv; frame = its Frame column - 1, 0-based). The "
-            "first samples of the streams are within a few ms of each other (the insole software triggers the sEMG "
+            "first samples of the streams are close (the insole software triggers the sEMG "
             "and Qualisys systems); a constant difference there is absorbed by the fitted offset. The OMC reference "
             "is read at the corrected times by a cubic spline.",
     'insole_grid': "insoles.csv's Time column is a uniform 10 ms grid (frame = round((Time - Time[0]) * 100)) except "
-                   'that some takes drop a sample (the Time column skips 10-80 ms): the rows are placed on the grid '
+                   'that some takes drop a sample (the Time column skips one or more grid steps): the rows are placed on the grid '
                    'and the frames no row lands on have no data (frames_without_data: the first frame and how many; '
                    'they are interpolated for continuity and left out of every fit and metric).',
     'omc_frames_without_data': 'the runs of skeleton frames where QTM lost a joint: the first frame, how many, the '
@@ -151,8 +151,8 @@ ALIGNMENT_MODEL = {
                                'positions are interpolated for the filters; they and omc.dropout_margin_s either side '
                                'are left out of the pairs (and Newton references) whose reference uses the joint.',
     'feet_offset_difference_ms': "the left insole's d(t) minus the right's, median over the take: both feet share "
-                                 "insoles.csv's Time column, but their content offsets differ by tens of ms in some "
-                                 "takes, so each foot's own correction applies to it.",
+                                 "insoles.csv's Time column, but their content offsets can differ noticeably, "
+                                 "so each foot's own correction applies to it.",
     'flags': alignfile.FLAGS + ' Additional pair flags: foot pose off (the foot\'s '
              'foot_sole_pitch_deg more than quality.max_foot_pitch_dev_deg off its subject\'s median: the skeleton\'s '
              'foot is solved in another pose for much of the take), no flat stance (the foot never stood flat and '
@@ -190,7 +190,7 @@ def alignment_streams():
             applies_to=[f'insoles.csv: {column} acceleration X/Y/Z', f'{column} angular X/Y/Z',
                         f'{column} pressure 1..16', f'{column} total force', f'{column} center of pressure X/Y'],
             note=f'the {column} insole of the Moticon pair. Both feet share insoles.csv\'s Time column, but each '
-                 'insole is fitted on its own and their offsets can differ by tens of ms '
+                 'insole is fitted on its own and their offsets can differ noticeably '
                  '(feet_offset_difference_ms): apply this correction to this foot\'s columns only.')
     for site in S.IMU_SITES:
         streams[site] = dict(applies_to=[f'imu.csv: {site} ACC X/Y/Z', f'{site} GYRO X/Y/Z'],
@@ -220,7 +220,7 @@ def coverage():
             + [s(f'{foot}: insoles.csv, its {"left" if foot == FEET[0] else "right"} columns', 'corrected',
                  'the Moticon insole and its built-in IMU, one device and one clock per foot: fitted on the IMU '
                  'against the OMC foot. Each foot has its own correction: the two feet share the Time column but '
-                 'their content is tens of ms apart in some takes.') for foot in FEET]
+                 'their content can differ noticeably.') for foot in FEET]
             + [s(f'imu.csv: {site} ACC, GYRO', 'corrected',
                  'a Delsys Trigno sensor: fitted on its acc against the OMC at its segment; it checks the shared '
                  'trigger chain and the OMC side.') for site in S.IMU_SITES]
@@ -240,7 +240,7 @@ def caveats(takes):
     own = {'foot pose off': ("the skeleton's foot stands at an unusual pitch for much of the take (more than "
                              'quality.max_foot_pitch_dev_deg off the subject\'s other takes): the OMC foot was solved '
                              'in another pose, so the configured three-point reference may be misplaced.',
-                             'the correction is usually still fine (the NCC says how well it fits); check the page.'),
+                             'the correction can still be fine (the NCC says how well it fits); check the page.'),
            'no flat stance': ('the foot never stood flat and still for 1 s, so its sole pitch is taken over the frames '
                               'with the ball low.', 'nothing, unless that foot\'s NCC is low too.')}
     return ([alignfile.caveat(
@@ -250,7 +250,7 @@ def caveats(takes):
                 'the reason).', 'leave that stream out for this take.'),
              alignfile.caveat(
                 'insole frames without data', [name for name, t in takes.items() if t['frames_without_data']],
-                "the insole's Time column skips 10-80 ms in places (dropped samples): those frames have no data.",
+                "the insole's Time column skips more than one grid step in places (dropped samples): those frames have no data.",
                 'leave them empty or interpolate them; they were left out of every fit.')]
             + alignfile.flag_caveats([(label, v['flags']) for label, v in pairs], own)
             + alignfile.segment_caveats(pairs))

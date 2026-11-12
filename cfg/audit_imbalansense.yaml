@@ -3,7 +3,7 @@
 # Every key is required; relative paths are relative to the repository root.
 #
 # Positives: the six audited public datasets with each foot moved onto its reference clock by its audit correction
-# (alignment files under audit_ws/), so left and right are in sync by construction. Negatives: the same windows with
+# (the published alignment files), so left and right are in sync by construction. Negatives: the same windows with
 # the right foot shifted by 30-200 ms (never near a whole or half stride). The model is a MoCo v3 L/R alignment
 # encoder (src/audit_core/lr_model.py) trained on these; a session's wide right-foot shift sweep supplies two
 # heads (Platt on the zero-lag score, logistic on features within +/-session.span_ms) that give P(desync),
@@ -14,8 +14,8 @@ audit: imbalansense   # the audit src/run_audit.py runs (its main(): src/audits/
 paths:
   corpus: data/derived/imbalansense/corpus   # the positive corpus, rewritten by the corpus stage: per dataset one
                                              # .npz (its runs) and one .csv (their windows); train reads them
-                                             # model reports use bound corpus/*.csv + training_snapshot.json;
-                                             # legacy models without a snapshot warn and use this workspace
+                                             # model reports prefer saved model corpus/*.csv;
+                                             # fallback reports can read tables from this workspace
   out: audit_ws/imbalansense                 # the model, calibration, scores and the report
   imbalansense: data/public/imbalansense   # as the download extracts: raw_recordings/*.txt, metadata.csv,
                                            # ml_data.csv, extracted_features/, code/
@@ -32,8 +32,8 @@ corpus:                      # the audited datasets: their data directory and al
   min_ncc: 0.9               # a take is a positive only if both feet's corrected NCC (insole vs reference) reach this,
                              # neither foot carries an audit quality flag (but ignore_flags) or is withheld
   ignore_flags: [small margin]  # periodic gait (treadmill, mat) has a small NCC peak margin: a stride off fits almost
-                             # as well. Every audit starts from the authors' placement, tens of ms off, far less
-                             # than a stride, so the flag does not make the correction doubtful
+                             # as well. Every audit starts from the authors' placement, far less than a stride off,
+                             # so the flag does not make the correction doubtful
   max_gap_frames: 5          # gaps up to this many 10 ms frames (dropped samples) are bridged; longer ones split a run
   min_run_s: 6               # contiguous runs (both feet with data) shorter than this are dropped
   jobs: null                 # worker processes; null = number of physical cores
@@ -105,6 +105,7 @@ evaluation:                  # held-out public sessions: the test subjects' runs
   imbalansense_inject_ms: [0, 10, 20, 30, 50, 100, 200]
 
 imbalansense:  # bounded adaptive correction (audit_core.lr_refine); shared with the other L/R audits
+  short_sweep: {enabled: true, span_ms: 400}
   refine_ms: 50  # initial radius around 0/head/tail; expand only at a still-rising boundary
   max_refine_ms: 200  # maximum expansion radius, also bounded by stride_fraction
   min_score_gain: 0.02  # minimum raw-score gain over the initial fixed-radius choice

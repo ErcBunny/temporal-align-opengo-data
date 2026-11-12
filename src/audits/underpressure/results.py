@@ -13,6 +13,7 @@ def summarize(sig, met, cor):
         s, sg, m = sig[foot], sig[foot]['seg'], met[foot]
         c = sg['corr']
         return dict(segs=c['segs'], fps=fi, midpoints=sg['midpoints'], cut_times=c['cut_times'],
+                    entering_offsets=c.get('entering_offsets', c['offsets']),
                     breakpoints=sg['breakpoints'], offsets=c['offsets'],
                     centres=c['centres'], active=c['active'], rates=c['rates'], rate_widths=c['rate_widths'],
                     fit_status=c['fit_status'], fine_samples=c['fine_samples'], rate_search=c['rate_search'],
@@ -25,7 +26,9 @@ def summarize(sig, met, cor):
                     insole_segs=sg['segs'], seg_index=sg['seg_index'], maps=sg['maps'], centres_x=sg['centres_x'],
                     sync_frames=s['sync_frames'], empty_frac=m['empty_frac'], ncc_window=m['ncc_in'],
                     ncc_extrapolated=m['ncc_out'], ncc_channels=sg['ncc_channels'], reporting=sg['reporting'],
-                    decision_metrics=sg['decision_metrics'])
+                    decision_metrics=sg['decision_metrics'], normalization=sg.get('normalization'),
+                    motion_evidence=c.get('motion_evidence', []),
+                    breakpoint_locations=sg.get('breakpoint_locations', []))
 
     summary = {foot: foot_summary(foot) for foot in FEET}
     summary.update(Newton={r: (met['Newton'][r], cor['newton_ncc'][r]) for r in NEWTON_REFS}, window_s=(t0, t1),

@@ -5,7 +5,7 @@ checks. Coarse correction cells use their own real pairs with a minimum count;
 fine cells use fixed common samples. CUDA kernels accumulate float64 moments.
 Moment workspaces are batched, but breakpoint prefix storage still grows with
 node length, lag count and channels. Residual-only and fixed-support NCC adapters
-are legacy utilities; current segmentation uses breakpoint_costs().
+are auxiliary utilities; segmentation uses breakpoint_costs().
 
 An audit creates its workers inside runner.gpu_server(), so one spawned process
 owns CUDA and workers submit batches. Direct fitting calls can use local CUDA.
@@ -51,7 +51,8 @@ def mode():
     """Where the work runs, decided on first use (see the module docstring)."""
     global _mode
     if _mode is None:
-        if os.environ.get('AUDIT_DEVICE', '').lower() == 'cpu':
+        from .device import requested
+        if requested() == 'cpu':
             _mode = 'cpu'
         elif os.environ.get('AUDIT_GPU_SERVER'):
             _mode = 'remote'
@@ -107,10 +108,10 @@ def intersection_nccs(ref, t_seg, x, rates, offsets, tc, ref_use=None, min_count
 
 
 def residual_costs(ins_ch, omc_ch, lo, data):
-    """Legacy residual-only GPU adapter with split()/best(); see GpuCosts.
+    """Residual-only GPU adapter with split()/best(); see GpuCosts.
 
     Current breakpoint estimation uses breakpoint_costs(), including independent
-    reference validity. The CPU compatibility adapter is fitting.CumulativeCosts.
+    reference validity. The CPU adapter is fitting.CumulativeCosts.
     """
     if mode() == 'cpu':
         raise RuntimeError('residual_costs() runs on the GPU; on the CPU use fitting.CumulativeCosts')
@@ -120,7 +121,7 @@ def residual_costs(ins_ch, omc_ch, lo, data):
 
 
 def correlation_costs(ins_ch, omc_ch, lo, data):
-    """Legacy fixed-support NCC coarse-lag selection on the shared GPU."""
+    """Fixed-support NCC coarse-lag selection on the shared GPU."""
     from .ncc_costs import GpuNccCosts
     if mode() == 'remote':
         return _RemoteCosts(client().call('ncc_best_costs', ins_ch, omc_ch, lo, data))
@@ -234,7 +235,7 @@ def _cell_nccs_cuda(ref, t_seg, x, xx, rates_ppm, offsets_ms, tc):
     part = torch.empty((len(rates), nblk, 2 + c), dtype=torch.float64, device='cuda')
     _cell_kernel()[(len(rates), nblk)](_gpu(t_seg), _gpu(x), ref.coefficients, ref.valid, ref.knots,
         rates, offs, part, m, L, nblk, float(tc), ref.fps,
-        (L - 1) / ref.fps, C=c, BLOCK=CELL_BLOCK, enable_fp_fusion=False)
+        ref.end_s, C=c, BLOCK=CELL_BLOCK, enable_fp_fusion=False)
     out = torch.empty(len(rates), dtype=torch.float64, device='cuda')
     _cell_reduce_kernel()[(len(rates),)](part, out, nblk, m, float(xx), C=c,
         BLOCK=triton.next_power_of_2(nblk), enable_fp_fusion=False)
@@ -318,6 +319,7 @@ class _Client:
     def __init__(self, address, authkey):
         from multiprocessing.connection import Client
         self.conn = Client(address, family='AF_UNIX', authkey=authkey)
+        self.identity = (os.getpid(), address, authkey)
         self.last = None
 
     def call(self, *msg):
@@ -339,8 +341,11 @@ class _Client:
 
 def client():
     global _client
-    if _client is None:
-        _client = _Client(os.environ['AUDIT_GPU_SERVER'], bytes.fromhex(os.environ['AUDIT_GPU_KEY']))
+    address, authkey = os.environ['AUDIT_GPU_SERVER'], bytes.fromhex(os.environ['AUDIT_GPU_KEY'])
+    if _client is None or _client.identity != (os.getpid(), address, authkey):
+        if _client is not None:
+            _client.conn.close()
+        _client = _Client(address, authkey)
     return _client
 
 

@@ -129,14 +129,6 @@ def walkway_lags(fit, frames):
     return out
 
 
-def fit_foot(ins, ref, breakpoints, shifts, sensor_data, base, xsens_ok):
-    """One foot's correction (fitting.correct()) for these breakpoints and search shifts, the corrected NCC, the
-    corrected times, the reference at them and the frames counted as corrected (``base``: scored insole data,
-    where the Xsens is error-free at the corrected time)."""
-    return pipeline.evaluator(ins, ref, FPS, base, use=sensor_data, ref_use=xsens_ok,
-        decision_valid=lambda tau: sigproc.valid_at(xsens_ok, tau, FPS))(breakpoints, shifts)
-
-
 def audit(data):
     """The signals of one take and, per foot, its breakpoint search and correction, the corrected series with
     the NCC and residual RMS as released / corrected, the NCC peak margin, each channel's own NCC and the
@@ -154,10 +146,14 @@ def audit(data):
         s = sig[foot]
         ins, ref = s['fit'], s['fit_ref']
         use0 = scored & s['data'] & s['xsens_ok']
-        fit = lambda b, d: fit_foot(ins, ref, b, d, s['data'], scored & s['data'], s['xsens_ok'])
-        selected = pipeline.search(ins, ref, FPS, fit, use=s['data'], ref_use=s['xsens_ok'])
+        sensor_valid = s.get('valid', s['data'])
+        selected = pipeline.fit_pair(ins, ref, FPS, scored & sensor_valid,
+            use=sensor_valid, ref_use=s['xsens_ok'],
+            prepared_reference=s.get('prepared_reference'), motion=s.get('motion'),
+            decision_valid=lambda tau: sigproc.valid_at(s['xsens_ok'], tau, FPS))
         _, _, tau, _, use = selected.best
-        res[foot] = pipeline.pair_result(selected, ins, ref, FPS, use0, margin_use=use0, ref_use=s['xsens_ok'])
+        res[foot] = pipeline.pair_result(selected, ins, ref, FPS, use0, margin_use=scored & sensor_valid,
+            ref_use=s['xsens_ok'], prepared_reference=s.get('prepared_reference'), normalization=s.get('normalization'))
         res[foot]['ncc_channels'] = sigproc.channel_nccs(
             {c: sigproc.bridge_gaps(s[f'{c}_lp']) for c in sigproc.FOOT_CHANNEL_NAMES},
             {c: sigproc.bridge_gaps(s[f'x{c}_lp']) for c in sigproc.FOOT_CHANNEL_NAMES},
@@ -165,7 +161,7 @@ def audit(data):
     force = {}
     for foot in FEET:
         raw, lp = force_series(data['feet'][foot])
-        valid = data['feet'][foot]['data'] & np.isfinite(raw)
+        valid = data['feet'][foot].get('force_data', np.isfinite(raw)) & np.isfinite(raw)
         force[foot] = dict(raw=raw, lp=lp, raw_corrected=fitting.warp(raw, FPS, res[foot]),
                            lp_corrected=fitting.warp(lp, FPS, res[foot]), valid=valid,
                            valid_corrected=fitting.warp(valid.astype(float), FPS, res[foot]) > 1 - 1e-9)
@@ -248,9 +244,11 @@ def take_flags(data, res):
 
 
 # Quality flags are advisory: they do not withhold a correction. They mean another lag (a stride off) fits
-# almost as well, the fit runs into its grid, or it does not fit at all.
+# almost as well, the fit runs into its grid, the motion is weak or brief, a breakpoint location is uncertain,
+# or it does not fit at all.
 QUALITY_FLAGS = ('low NCC', 'small margin', 'rate at grid end', 'offset at grid end',
-                 'rate grid unresolved', 'rate refinement undefined')
+                 'rate grid unresolved', 'rate refinement undefined', 'weak motion',
+                 'breakpoint location uncertain')
 
 
 def common_mode(res):

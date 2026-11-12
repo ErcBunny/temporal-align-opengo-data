@@ -33,7 +33,8 @@ def foot_report(out, s, tx, fps, f0, ins, omc, ins_c, omc_c, tau_u, ref_at):
         cv[start:start + len(observed)] = R.guarded(original, fps)
         channels[c] = R.on_sensor_grid(ins_c[c], omc_c[c], tau_u, fps,
             sensor_support=cv, reference_support=rv, name=c, before_kind='officially_aligned',
-            residual=False, window=window, origin_s=f0 / fps, clock='insole')
+            residual=False, window=window, origin_s=f0 / fps, clock='insole',
+            after_reference=out['raw_references'][c].at(tau_u) if 'raw_references' in out else None)
         channels[c].update(baseline_time_origin_s=float(times[0]), baseline_step_s=float(dt))
     if 'decision_metrics' not in out:
         out['decision_metrics'] = copy.deepcopy(dict(

@@ -1,9 +1,10 @@
 """Rebuild the time-aligned data of one take from the dataset's original files and its alignment file.
 
-Standalone: Python 3 with NumPy and pandas (h5py for hgom's .go files); nothing else from the audit's code. It ships
-next to every alignment file (<dataset>_alignment.json) and is meant to be read as much as run: each dataset has one
-function, rebuild_<dataset>(), that states which files it reads, how it puts their samples on frames and how it
-applies the correction; the two shared steps are segment_times() and resample().
+Standalone: Python 3 with NumPy and pandas (h5py for hgom's .go files); nothing else from the audit's code. It lives
+at src/reconstruct.py in the repository and is not copied into the audit output; run it with an alignment file
+(<dataset>_alignment.json) as ALIGNMENT_JSON. It is meant to be read as much as run: each dataset has one function,
+rebuild_<dataset>(), that states which files it reads, how it puts their samples on frames and how it applies the
+correction; the two shared steps are segment_times() and resample().
 
 The audits share their OpenGo format and segment-interpolation helpers internally.
 This script keeps its own implementations so a release has no repository-package
@@ -13,22 +14,26 @@ For the reference-based audits with segment mappings (hgom, humaps, kedl, prism,
 the model.breakpoint_search and model.fine_search descriptions and the breakpoints.min_common_s setting document
 how the audit estimated its segments. Reconstruction applies the saved segment mappings; it does not rerun that search.
 Per-segment rate_search records adaptive grid spacing, plateau sampling and the original frozen support box.
+Breakpoint location diagnostics describe timing sensitivity with saved lines fixed;
+they are advisory and do not change the saved segment mappings reconstructed here.
+Learned-model preprocessing keeps separate left/right unavailable-sample masks;
+this reconstruction reads and resamples the original channels independently.
 These diagnostics and the rate-grid quality flag do not alter reconstruction: only the saved final mapping is applied.
-model.insole_acc_signal records the insole acceleration method used to estimate those mappings
+model.measured_acc_signal records the shared measured-IMU acceleration method used to estimate those mappings
 (offlineVQF world frame, Mahony world frame, or body-frame component filtering before the norm).
 model.ncc_delta, when present, describes display-only gap interpolation and shading;
 these diagnostic windows do not change the saved time mappings or missing-data reconstruction.
 model.reference_interpolation describes direct native-grid cubic evaluation in offset/rate search and
-peak margins (CPU and CUDA), and the shared CPU reporting representation. Dataset-specific reporting
-may use different reference inputs, masks or interpolation. Older releases may instead record
-settings.correction.reference_upsample for their dense-grid approximation. These estimator details do not
+peak margins (CPU and CUDA). Pair reports and candidate decisions query the same native coefficients;
+dataset-specific inputs, masks and edge guards may differ. An alignment may also record
+settings.correction.reference_upsample as estimator metadata. These estimator details do not
 change the saved time mapping or this script's segment-local linear resampling of original sensor fields.
 Take-level reporting and decision_metrics are descriptive metadata; reconstruction ignores their layout.
 KEDL's LM-first/MM-fallback three-point foot frame (origin M) and HGOM's HEE/AJC/TOE frame (origin TOE)
 use P = origin + R @ omc.foot_offset_m for optical acceleration. Their omc_point descriptions
 are estimator metadata; reconstruction reads the saved maps and original sensor fields.
-Triangle/step guards, temporally resolved HGOM dorsal polarity, geometric-median foot deglitching and physical insole
-motion gates affect estimation only; they do not transform the original reconstructed fields.
+Triangle/step guards, temporally resolved HGOM dorsal polarity, geometric-median foot deglitching and
+physical motion diagnostics accompany finite estimates; they do not transform the original reconstructed fields.
 WHIP's held-out Hips Newton check also leaves its saved per-foot maps and raw-field reconstruction unchanged;
 reconstruction does not read body-tracking data or require body mass for that check.
 Reconstruction preserves the released sensor values and coordinates and applies the saved time mappings;
@@ -36,8 +41,8 @@ it does not estimate orientation and does not require VQF or AHRS.
 rate_search.failures explains undefined midpoint/sub-grid evaluations and the retained valid grid. These fallbacks
 also use the saved final offset_ms and rate_ppm; reconstruction never attempts to repeat the failed search.
 
-    python reconstruct.py ALIGNMENT_JSON DATA_DIR TAKE [--recording NAME] [--out FILE.csv]
-    python reconstruct.py ALIGNMENT_JSON --list            # the takes in the file
+    python src/reconstruct.py ALIGNMENT_JSON DATA_DIR TAKE [--recording NAME] [--out FILE.csv]
+    python src/reconstruct.py ALIGNMENT_JSON --list            # the takes in the file
 
 DATA_DIR is the dataset's own root, as downloaded and extracted (the alignment file's "sources" says where to get the
 dataset, how to lay it out and what the authors' code is; none of it is needed here):
@@ -67,8 +72,7 @@ The correction (every dataset): a sample of a stream at frame i (t = i / fps) of
 t' = t - offset_ms / 1000 - rate_ppm * 1e-6 * (t - centre_s) (rate_ppm 0 where null), plus a dataset's own origin
 (hgom: insole_origin_s; kedl and step2motion: -delta_s). UnderPressure gives each segment's exact line instead (xsens_time_s).
 
-Reporting contract metadata (reporting_contract_version, reporting and
-decision_metrics) is descriptive only. Reconstruction uses the original frame
+Reporting and decision_metrics describe audit diagnostics. Reconstruction uses the original frame
 grids and correction fields, and accepts releases with or without that metadata.
 """
 
@@ -120,10 +124,16 @@ def resample(values, times, seg, grid):
         eps = 32 * np.finfo(float).eps * max(1.0, np.max(np.abs(tt)))
         inside = np.flatnonzero((grid >= tt[0] - eps) & (grid <= tt[-1] + eps))
         query = np.clip(grid[inside], tt[0], tt[-1])
+        out[inside] = np.nan  # a later segment owns even its missing observations
         for c in range(values.shape[1]):
             v = values[idx, c]
             ok = np.isfinite(v)
-            if ok.sum() < 2:
+            if not ok.any():
+                continue
+            if ok.sum() == 1:
+                j = np.flatnonzero(ok)[0]
+                exact = np.abs(query-tt[j]) <= eps
+                out[inside[exact], c] = v[j]
                 continue
             near = np.interp(query, tt, ok.astype(float)) > 1 - 1e-9
             out[inside[near], c] = np.interp(query[near], tt[ok], v[ok])
@@ -408,6 +418,8 @@ def rebuild_kedl(align, data_dir, take, **_):
         out.update({f'{foot} {c}': y[:, k] for k, c in enumerate(cols)})
     suit = t['xsens'] and t['xsens']['suit']
     mvnx = root / 'Xsens' / f'{trial}.mvnx'
+    if not mvnx.exists():
+        mvnx = next((p for p in (root/'Xsens').glob('*.mvnx') if p.name.lower() == mvnx.name.lower()), mvnx)
     if suit and mvnx.exists():
         sensors, q = kedl_mvnx(mvnx)
         times, seg = segment_times(suit['segments'], len(q), suit['fps'], origin=-suit['delta_s'])
@@ -490,7 +502,12 @@ def rebuild_hgom(align, data_dir, take, recording=None, **_):
         grid = r['start_s'] + (r['crop_frame'] + np.arange(r['frames'])) / 100.0
     else:
         ends = [(np.nanmin(q), np.nanmax(q)) for name, _, _, q, _ in streams if name in ('L_Foot ', 'R_Foot ')]
-        lo, hi = (min(e[0] for e in ends), max(e[1] for e in ends)) if ends else (0, 0)
+        if not ends:
+            ends = [(float(np.nanmin(q)), float(np.nanmax(q))) for _, _, _, q, _ in streams
+                    if np.isfinite(q).any()]
+        if not ends:
+            raise ValueError(f'{take}: no stream has finite times for a reconstruction grid')
+        lo, hi = min(e[0] for e in ends), max(e[1] for e in ends)
         grid = np.arange(np.ceil(lo * 100), np.floor(hi * 100) + 1) / 100.0
     out = {'time_epoch_s' if line else 'time_master_s': grid}
     for prefix, names, x, q, seg in streams:
@@ -503,15 +520,22 @@ def rebuild_hgom(align, data_dir, take, recording=None, **_):
 # ImbalanSense: the right foot moved by whole 10 ms rows against the left
 # ----------------------------------------------------------------------------------------------------------------------
 def rebuild_imbalansense(align, data_dir, take, **_):
-    """``data_dir``/raw_recordings/<recording>.txt: the left foot as exported; the right foot's columns moved by
-    correction_rows c: the corrected row i holds the exported row i + c (empty beyond the export)."""
+    """``data_dir``/raw_recordings/<recording>.txt: the left foot's observations stay at their exported times.
+    ``grid_version >= 2`` restores omitted timestamps on the complete 10 ms grid before moving right-foot
+    columns by correction_rows c. Corrected frame i holds grid frame i+c. Unversioned files shift exported rows."""
     t = align['takes'][take]
+    if t.get('grid_version', 1) >= 2:
+        document = dict(align, takes=dict(align['takes']))
+        document['takes'][take] = dict(t, file=f'raw_recordings/{take}.txt')
+        return rebuild_gaitvibe(document, data_dir, take)
     df = text_export(Path(data_dir) / 'raw_recordings' / f'{take}.txt')
     c = t['correction_rows'] or 0
     right = columns(df, 'right ')
     x = df[right].to_numpy(np.float64)
     y = np.full_like(x, np.nan)
-    if c >= 0:
+    if abs(c) >= len(x):
+        pass
+    elif c >= 0:
         y[:len(x) - c] = x[c:]
     else:
         y[-c:] = x[:len(x) + c]
@@ -527,8 +551,10 @@ def rebuild_gaitvibe(align, data_dir, take, **_):
     """``data_dir``/<the take's file> (GaitVibe or Wipperman OpenGo text export): the left insole as exported; the right
     insole's columns moved by correction_rows c. Omitted timestamps are reinserted as NaN frames before shifting:
     corrected frame i holds right frame i + c on this complete 10 ms grid (empty beyond the export).
-    The output can have more rows than the export. Left samples and sparse step-event columns ('right steps[]')
-    retain their exported times and values; step codes are not sampled data and are not shifted."""
+    The output can have more rows than the export. Column kinds distinguish sampled values,
+    discrete stream-bound event codes, event timestamp values (seconds) and global annotations.
+    Codes move by exact rows; timestamp values additionally receive the time correction.
+    Untyped files exclude the right-steps column and otherwise use the same time-grid reconstruction."""
     t = align['takes'][take]
     df = text_export(Path(data_dir) / t['file'])
     frame = frames_by_time(df['time'], 100.0)
@@ -538,15 +564,28 @@ def rebuild_gaitvibe(align, data_dir, take, **_):
         df = df.reindex(np.arange(frame[-1] + 1)).reset_index(drop=True)
         df['time'] = origin + np.arange(len(df)) / 100.0
     c = t['correction_rows'] or 0
-    right = [col for col in columns(df, 'right ') if not str(col).strip().startswith('right steps')]
+    kinds = t.get('column_kinds')
+    if kinds is not None:
+        allowed = {'sampled', 'event_code_tied_to_stream', 'event_timestamp_tied_to_stream', 'global_annotation'}
+        if any(str(col) not in kinds or kinds[str(col)] not in allowed for col in columns(df, 'right ')):
+            raise ValueError('Missing or unsupported right-column kind')
+    right = [col for col in columns(df, 'right ')
+             if (kinds[str(col)] != 'global_annotation' if kinds is not None
+                 else not str(col).strip().startswith('right steps'))]
     x = df[right].to_numpy(np.float64)
     y = np.full_like(x, np.nan)
-    if c >= 0:
+    if abs(c) >= len(x):
+        pass
+    elif c >= 0:
         y[:len(x) - c] = x[c:]
     else:
         y[-c:] = x[:len(x) + c]
     out = df.copy()
     out[right] = y
+    if kinds is not None:
+        for col in right:
+            if kinds[str(col)] == 'event_timestamp_tied_to_stream':
+                out[col] -= c/100.
     return out
 
 
@@ -570,6 +609,9 @@ def rebuild(alignment, data_dir, take, recording=None):
     align = json.loads(Path(alignment).read_text(encoding='utf-8'))
     if take not in align['takes']:
         raise SystemExit(f'{take}: not in {alignment} (--list shows the takes)')
+    grid_version = align['takes'][take].get('grid_version', 1)
+    if type(grid_version) is not int or grid_version not in (1, 2):
+        raise ValueError(f'Unsupported grid_version: {grid_version!r}')
     return REBUILD[dataset_of(alignment)](align, Path(data_dir), take, recording=recording)
 
 

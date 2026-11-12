@@ -20,7 +20,7 @@ CONDITIONS = [f'{k:02d}_{speed}' for k in range(16) for speed in ('f', 'n', 's')
 
 
 def txt_columns(side):
-    """Older OpenGo exports label CoP as [%] but already store fractions (-0.5..0.5), without scaling."""
+    """Some OpenGo exports label CoP as [%] but already store fractions (-0.5..0.5), without scaling."""
     return [col.replace('[-0.5...+0.5]', '[%]') for col in model_columns(side)]
 
 

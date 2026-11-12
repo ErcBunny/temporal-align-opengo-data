@@ -6,7 +6,8 @@ from .settings import OMC_FPS
 
 
 def fit_report(out, fps, rel, delta, sensor, refs, aligned, on_frames, tau, search_reference,
-               observed=None, *, before_kind='author'):
+               observed=None, *, before_kind='author', names=None):
+    names = list(sensor) if names is None else names
     native_t = np.arange(len(next(iter(refs.values()))[0])) / OMC_FPS
     support = {}
     sensor_support = {}
@@ -18,12 +19,13 @@ def fit_report(out, fps, rel, delta, sensor, refs, aligned, on_frames, tau, sear
         sensor_support[c] = R.guarded(original, fps) & sensor[c][2] & np.isfinite(sensor[c][1])
         channels[c] = R.on_sensor_grid(aligned[c], on_frames[c], tau, fps,
             sensor_support=sensor_support[c], reference_support=support[c], ref_use=search_reference,
-            name=c, before_kind=before_kind, residual=False)
+            name=c, before_kind=before_kind, residual=False,
+            after_reference=out['raw_references'][c].at(tau) if 'raw_references' in out else None)
     m = R.on_sensor_grid(out['ins'], out['ref0'], tau, fps,
-        sensor_support=np.logical_and.reduce(list(sensor_support.values())),
-        reference_support=np.logical_and.reduce(list(support.values())), ref_use=search_reference,
+        sensor_support=np.logical_and.reduce([sensor_support[c] for c in names]),
+        reference_support=np.logical_and.reduce([support[c] for c in names]), ref_use=search_reference,
         after_reference=out['ref_at'], before_kind=before_kind,
-        residual_units='m/s^2' if 'acc' in sensor else 'rad/s')
+        residual_units='m/s^2' if 'acc' in names else 'rad/s')
     for metric in [m, *channels.values()]:
         metric['baseline_time_origin_s'] = float(rel[0])
         metric['baseline_step_s'] = 1 / fps

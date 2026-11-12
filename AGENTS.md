@@ -6,7 +6,8 @@
   audit logic in `src/audits/<dataset>/` (its `run.py` and modules) and shared logic in `src/audit_core/`.
 - Keep `src/reconstruct.py` standalone: it must not import this repository's packages. When readers, frame
   grids or alignment-file fields change, update it alongside the audit implementation and run
-  `python src/tests/test_reconstruct.py`.
+  `python src/tests/test_reconstruct.py`. Do not copy it into `audit_ws`; the alignment file points to
+  `src/reconstruct.py` in the repository.
 - Don't always rely on full runs to test your code, they can be time consuming and expensive. Plan wisely.
   Actually, prefer not running full audit when there are other ways to verify changes. Only run full audits
   if asked or when necessary.
@@ -16,9 +17,10 @@
 - Keep raw datasets, participant records, temporary files, logs, caches, exploratory code/results and ignored
   files out of tracked changes. Never force-add ignored files or introduce symlinks to expose them.
 - Reserve `audit_ws/<dataset>/` exclusively for that dataset's latest final audit deliverables: its index,
-  recording pages, alignment file, standalone reconstruction script, release configuration, required assets
-  and final model/report tables. Keep `audit_ws` organized by dataset, ready to browse and use. It is not an
-  experiment workspace; being ignored by Git does not relax this boundary.
+  recording pages, alignment file, release configuration, required assets and final model/report tables. Keep
+  `audit_ws` organized by dataset, ready to browse and use. It is not an experiment workspace; being ignored by
+  Git does not relax this boundary. The standalone `src/reconstruct.py` stays in the repository and is not a
+  release asset.
 - Put experimental work under `scratch/<task>/`: experiment and comparison scripts, test harnesses,
   source/configuration snapshots, before/after runs, candidate outputs, intermediate data, caches, logs,
   profiling results, pytest/JUnit reports, rendering/staging directories, and local preview-server code,
@@ -33,14 +35,18 @@
 - Do not leak machine-specific paths, usernames, mount points, parent/sibling repository paths or private
   download/share URLs into code defaults, examples, documentation, HTML, embedded data or comments. Use
   configurable data roots and portable placeholders such as `DATA_DIR`. A generic dataset-relative layout
-  required by `reconstruct.py` is appropriate; the developer's actual storage location is not.
+  required by `src/reconstruct.py` is appropriate; the developer's actual storage location is not.
 - Published documentation and pages must stand on their own. Research material elsewhere may inform them,
   but do not include its directory layout, scratch classifications, file-moving history or conversation history.
 - Do not link readers to local datasets (`data/public`), `scratch`, ignored files or generated working outputs
   (`audit_ws`). A link working on this machine does not make it a distributable dependency.
-- A generated audit release's index, alignment file and standalone
-  `reconstruct.py` may link to each other within that release. Keep those links relative and self-contained;
-  this does not authorize adding ignored working outputs to Git or linking to them from tracked documentation.
+- A generated audit release's index and alignment file may link to each other within that release. Keep those
+  links relative and self-contained; the repository's `src/reconstruct.py` is not copied into the release.
+  This does not authorize adding ignored working outputs to Git or linking to them from tracked documentation.
+- NEVER document specific run results in any document files or comments, numbers are strictly prohibited
+  as they can go stale. Qualitative comments can stay.
+- NEVER document code changes from commit to commit, the document and comments stay up to date with
+  the newest behaviour and features.
 
 ## Documentation consistency
 

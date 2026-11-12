@@ -3,10 +3,11 @@ authors' alignment with the official parser's time-axis bug fixed: breakpoints a
 validated by the Newton check, one interactive plotly page per take, an index of the per-take results
 and an alignment file (the audit note: doc/audit_note/dataset/underpressure.md).
 
-Insole acceleration for alignment is selected by methods.insole_acc_signal: vqf_world (default,
+Raw measured IMU acceleration for alignment is selected by methods.insole_acc_signal: vqf_world (default,
 offlineVQF 6D), mahony_world (Mahony IMU, k_P=1, k_I=0.3), or body (component filtering then norm).
 World methods rotate raw acceleration before the existing component filter and norm; gravity is
-retained. Reference IMUs, other sensor sites and angular-speed processing keep their existing paths.
+retained. The selection includes measured reference IMUs and Delsys sites. Already-world and
+position-derived vectors retain their frames; angular-speed magnitudes use body components.
 
 On a page (see src/audit_core for the controls): the bar's curves toggle switches the insole curves (their
 differences and NCC delta too) between as read (off) and as used for alignment (on: methods.match_reference's
@@ -65,9 +66,9 @@ observations are excluded without extending internal gaps; no search-radius marg
 annotation, not a reporting restriction.
 
 With methods.match_reference, the difference subplot and the NCCs take the insole acc vector low-passed
-as the Xsens position was (the xsens filtfilt twice, at the insole frame rate; the central differences'
-own smoothing at 240 fps, < 5% below the cut-off, is left out), so the two sides have about the same
-bandwidth.
+as the Xsens position was (the xsens filtfilt twice, at the insole frame rate),
+then the shared empirical [1,4,1]/6 kernel twice at the native Xsens frame step.
+Gyro matching uses one pass and one kernel. The default analysis cutoff is 7 Hz.
 
 Breakpoints and correction
 --------------------------
@@ -118,35 +119,7 @@ starting point. Each column header has a histogram of the column. The alignment 
 (underpressure_alignment.json) has all it takes to build the corrected data (ALIGNMENT_MODEL) and per
 take and foot the correction with its plateaus and the metrics.
 
-Breakpoint search omits filter edges only. Sensor and reference masks are independent;
-NCC nominates whole and side lags on real pairs. Each cut freezes its whole/split common
-sensor samples, then compares split SSE with the best constant-lag SSE covering that
-entire set. Both sides need breakpoints.min_common_s of real pairs and common samples.
-Reference queries may cross the numeric sensor-side boundary. Fine correction freezes one real sample set per box, recomputing the whole box when
-widened and rejecting query intervals crossing reference gaps. Candidate fits and quality scores retain their own decision support. Post-fit merge/misfit compares
-candidates on common decision samples; see audit_core's method docstring.
-
-Adaptive rate refinement uses audit_core.fitting on the original frozen fine samples: sparse
-selected plateaus halve their local rate spacing, retaining all near-top basins and reusing
-existing rows. correction.rate_refinement controls the point target and step floor; rate_search
-records the actual step and stopping reason; unresolved plateaus are flagged and have no ellipse.
-Undefined midpoint/sub-grid evaluations retain a finite grid correction on the same samples,
-record rate_search.failures and the rate refinement undefined flag, and withhold the ellipse.
-Resolved describes sampling density; global range boundaries are checked separately.
-The step floor may prevent the first halving; enabled=false explicitly disables adaptation.
-
-NCC delta uses the shared bounded-gap diagnostic: ncc_delta.max_gap_s (default 0.1 s)
-permits internal short-gap interpolation only. Original sensor/reference masks survive
-processing fills; larger gaps and missing ends remain unsupported. Low-pass filtering
-runs within supported spans. Undefined window values break the existing lines; gray
-bands mark the union of unavailable window-centre intervals. Force diagnostics start
-from raw sums. This diagnostic does not alter fitting, public reporting, validation or reconstruction.
-
-Reporting: audit_core.reporting, contract version 1. Paired scores use identical
-samples, empirical reporting.edge_guard_s at recording ends, no extra internal-gap widening or search-radius crop.
-Each channel records support, retaining input-reader joint observation constraints. Quality flags keep their
-original per-candidate decision metrics. Merge/misfit compares candidates on intersected decision support
-with at least min_common_s of samples; insufficient or undefined comparisons retain the current model.
-selection_comparisons within decision_metrics records the samples, scores and decision. Reporting guards
-do not enter model selection; signal preprocessing is unchanged.
+Breakpoint search, correction, rate refinement, NCC delta and candidate selection follow audit_core's
+module docstring and audit_core.pipeline. Reporting and quality contracts follow
+audit_core.reporting (doc/audit_note/reporting_metrics.md).
 """

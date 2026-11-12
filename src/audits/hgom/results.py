@@ -25,6 +25,7 @@ def insole_summary(r):
                 breakpoints=[(float(ts), float(step)) for (ts, *_), step in
                              zip(r['breakpoints'], fitting.breakpoint_steps(r))],
                 offsets=list(r['offsets_abs_ms']), rates=list(r['rates']), centres=list(r['centres']), fps=INSOLE_FPS,
+                entering_offsets=[d-1000*r['lag'] for d in r.get('entering_offsets', r['offsets'])],
                 cut_times=list(r['cut_times']), active=list(r['active']), segs=[(int(a), int(b)) for a, b in r['segs']],
                 offset_spans=[None if p is None else (p[0] - 1000 * r['lag'], p[1] - 1000 * r['lag'], p[2])
                               for p in r['offset_spans']],
@@ -32,7 +33,9 @@ def insole_summary(r):
                 fit_status=list(r['fit_status']), fine_samples=list(r['fine_samples']),
                 rate_search=[dict(s, **({'support_offsets_ms': [v - 1000 * r['lag'] for v in s['support_offsets_ms']]}
                                        if 'support_offsets_ms' in s else {})) for s in r['rate_search']],
-                n_frames=len(r['tau']), reporting=r['reporting'], decision_metrics=r['decision_metrics'])
+                n_frames=len(r['tau']), reporting=r['reporting'], decision_metrics=r['decision_metrics'],
+                normalization=r.get('normalization'), motion_evidence=r.get('motion_evidence', []),
+                breakpoint_locations=r.get('breakpoint_locations', []))
 
 
 def audit_session(session, data_dir, tz, prior=None):
@@ -102,3 +105,18 @@ def audit_session(session, data_dir, tz, prior=None):
                          for r in recordings]
     return out, dict(sync=sync, qtm=qtm, recordings=recordings, fits=fits,
                      forces=forces, newton=newton, physilogs=physilogs)
+
+
+def clock_dependency_job(job):
+    """Compute a current-source donor clock without fitting insoles or rendering pages."""
+    from .settings import apply_settings
+    session, data_dir, tz, settings = job
+    apply_settings(settings)
+    master = load_masters(data_dir).get(session)
+    _, physilogs = load_session(data_dir, session, tz)
+    if master not in physilogs or any(s.split(':', 1)[0].strip() == session for s in S.QTM_SKIP):
+        return session, None
+    sync = physilog_sync(physilogs, master)
+    on_master = channels_on_master(physilogs, sync)
+    line = qtm_line(session, qtm_recordings(data_dir, session, tz), physilogs, sync, master, on_master)
+    return session, (master, line['rate_ppm']) if 'rate_ppm' in line else None

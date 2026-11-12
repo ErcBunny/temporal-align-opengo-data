@@ -2,8 +2,6 @@
 settings read from them, which the other modules read as S.NAME (apply_settings() sets them here and in
 audit_core.params, in main() and in every worker process)."""
 
-import math
-
 from audit_core import configspec, figures, sigproc
 from audit_core import params as P
 
@@ -57,7 +55,7 @@ GROUPS = (0, 1, 2, 3, 0, 1, 5)
 
 SETTINGS = {
     'constants': configspec.CONSTANTS,
-    'omc': {
+    'omc': {**configspec.VECTOR_HAMPEL,
         **configspec.FOOT_GEOMETRY,
         'lowpass_hz': ('OMC_LP_HZ', float),
         'lowpass_order': ('OMC_LP_ORDER', int),
@@ -73,8 +71,6 @@ SETTINGS = {
         'foot_channels': ('FOOT_CHANNELS', configspec.subset_of(*sigproc.FOOT_CHANNEL_NAMES)),
         'clip_margin_s': ('CLIP_MARGIN_S', float),
         'coarse_search_s': ('COARSE_SEARCH_S', float),
-        'min_acc_motion_m_s2': ('MIN_ACC_MOTION', float),
-        'min_gyro_motion_rad_s': ('MIN_GYRO_MOTION', float),
     },
     'xsens': {
         'dropout_margin_s': ('XSENS_DROPOUT_MARGIN_S', float),
@@ -103,8 +99,6 @@ MATCH_OMC: bool
 FOOT_CHANNELS: list
 CLIP_MARGIN_S: float
 COARSE_SEARCH_S: float
-MIN_ACC_MOTION: float
-MIN_GYRO_MOTION: float
 XSENS_DROPOUT_MARGIN_S: float
 XSENS_MIN_COVERAGE: float
 CORR_OFFSETS_MS: tuple   # configspec.Grid
@@ -141,8 +135,5 @@ def load_config(path):
     run, settings = configspec.load(path, SETTINGS, RUN_SETTINGS)
     configspec.validate_foot_offset(settings['FOOT_OFFSET_M'])
     configspec.validate_foot_geometry(settings)
-    for key in ('MIN_ACC_MOTION', 'MIN_GYRO_MOTION'):
-        if not math.isfinite(settings[key]) or settings[key] <= 0:
-            raise ValueError('methods insole motion thresholds must be finite and positive')
     settings.update(XSENS_SITES=[], NEWTON_REFS=NEWTON_REFS)
     return run, settings

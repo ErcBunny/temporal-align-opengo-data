@@ -22,7 +22,6 @@ from audit_core.lr_score import Scorer
 from .data import insole_files, read
 from .settings import resolve
 
-# Compatibility export of the model bundle's original public file list.
 MODEL_FILES = _lr_audit.MODEL_FILES
 
 
@@ -41,7 +40,8 @@ def run(cfg):
     span = wide_span(cfg)
     files = insole_files(resolve(cfg['paths']['gaitvibe']))
     scores = score_recordings(files, lambda path: read(path, cfg['data']['max_gap_frames']), cfg,
-        sc, cfg['gaitvibe'], span, signed(cfg['gaitvibe']['inject_ms']), metadata=meta)
+        sc, cfg['gaitvibe'], span, signed(cfg['gaitvibe']['inject_ms']), metadata=meta,
+        selection_path=out / 'gaitvibe_selection.json')
     frame, corrected = write_scores(out, 'gaitvibe', scores, cfg, heads, span,
                                     columns=DATA_COLUMNS, corrected_columns=CORRECTED_COLUMNS)
     print_session_summary('GaitVibe', frame, corrected)

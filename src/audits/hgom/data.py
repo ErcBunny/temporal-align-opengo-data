@@ -54,8 +54,8 @@ def load_insoles(path):
     """The session's insole recording (.go, Moticon's HDF5): per foot its samples on its own clock, each at its
     start_time (Unix ms) plus its time column (ms): ``t`` (s since the epoch), acc (g, includes gravity), gyr
     (deg/s), force (its total force, N) and ``compared`` (compared()). The time column is the insole's clock: it
-    advances ~10.01 ms per sample, unevenly (Moticon's text export instead puts the samples 10 ms apart, which is
-    off by tens of ms within a session); each sample is placed at its own time stamp."""
+    advances about 10 ms per sample, unevenly (Moticon's text export instead puts the samples 10 ms apart, which is
+    off within a session); each sample is placed at its own time stamp."""
     out = {}
     with h5py.File(path, 'r') as f:
         root = f[next(k for k in f.keys() if k != '__video__')]['data']

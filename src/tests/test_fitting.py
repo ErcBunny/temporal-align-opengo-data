@@ -10,7 +10,6 @@ import sys
 from pathlib import Path
 
 os.environ.setdefault('OPENBLAS_NUM_THREADS', '1')
-os.environ.setdefault('AUDIT_DEVICE', 'cpu')
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'src'))
 
@@ -192,7 +191,16 @@ def test_peak_shape():
     print(f'T6 ellipse tilt and area exact; plateau {lo:.2f} to {hi:.2f} (true {1.3 - half:.2f} to {1.3 + half:.2f})')
 
 
+def test_correct_needs_one_shift_per_segment():
+    try:
+        fitting.correct(np.zeros((10, 1)), np.zeros((10, 1)), [], [], FPS)
+    except ValueError as exc:
+        assert 'one entering shift' in str(exc)
+    else:
+        raise AssertionError('correct() accepted a segment without an entering shift')
+
+
 if __name__ == '__main__':
     for test in (test_conventions, test_masked_ncc_curve, test_session_shift, test_peak_shape, test_offset_and_rate,
-                 test_step_found, test_drift_merged):
+                 test_step_found, test_drift_merged, test_correct_needs_one_shift_per_segment):
         test()

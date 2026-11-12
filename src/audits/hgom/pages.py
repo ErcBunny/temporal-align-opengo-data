@@ -14,7 +14,6 @@ from .signals import envelopes, joined, magnitudes, smoothing_text
 from . import results as _results
 from .results import audit_session
 
-# Preserve the summary helper's former import path.
 insole_summary = _results.insole_summary
 
 LOWPASSED = ', low-passed'
@@ -529,7 +528,8 @@ def session_job(job):
               if any(fits.values()) or 'offset_ms' in qtm else None)
     phy = physilogs[master]
     axis = time_axis(qtm, recordings, master_start, master, tz, len(phy['acc']) / phy['fps'])
-    mm = magnitudes(phy['acc'], phy['gyr'], phy['fps'])
+    mm = magnitudes(phy['acc'], phy['gyr'], phy['fps'], derived=True, reference_fps=S.OMC_FPS,
+                    acc_mask=phy['compared'], gyr_mask=phy['compared'])
     x, (raw, low) = envelopes(axis['X'](np.arange(len(phy['acc'])) / phy['fps']), [mm['acc'], mm['acc_m']], S.BIN_S)
     panels = build_panels(sync, qtm, axis, (x, raw, low), fits, forces, newton, master)
     pageshell.write_pages(out_dir, *page_of(session), panels, title, search,

@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from audit_core import geometry, deleva, figures, fitting, inertial, sigproc
+from audit_core import geometry, deleva, figures, fitting, inertial, sigproc, pair, reporting
 
 from . import settings as S
 from .settings import ALL_IMU_SITES, FEET, FOOT_SIDES, JOINT_NAMES, NEWTON_LABELS, OMC_FPS, site_joints
@@ -83,7 +83,7 @@ def foot_point(joints, side, fps=OMC_FPS):
 
 
 def standing_pitch(joints, side):
-    """Legacy standing-pitch/flat-stance diagnostic; never changes the reference point.
+    """Standing-pitch/flat-stance diagnostic; never changes the reference point.
 
     Use one second of low, still ankle/toe frames when available, otherwise low
     toe frames or the whole take. This retains the cross-take skeleton-pose flags.
@@ -150,13 +150,15 @@ def extract_signals(data):
                                                      axis=1)
         display = np.linalg.norm(displayed(acc, fps), axis=1) * S.G
         matched_v = inertial.insole_acc_magnitude(
-            acc * S.G, np.deg2rad(sigproc.bridge_gaps(data['insoles']['feet'][foot]['gyr'])), fps,
-            lambda a: sigproc.matched(a, fps))
+            data['insoles']['feet'][foot]['acc'] * S.G,
+            np.deg2rad(data['insoles']['feet'][foot]['gyr']), fps,
+            lambda a: sigproc.matched(a, fps, reference_fps=fps_o),
+            acc_mask=data_mask, gyr_mask=data_mask)
         sig[f'{foot}_acc'] = np.where(data_mask, display, np.nan)
         sig[f'{foot}_acc_matched'] = np.where(data_mask, matched_v, np.nan)
         gyr = np.deg2rad(sigproc.bridge_gaps(data['insoles']['feet'][foot]['gyr']))
         sig[f'{foot}_angvel'] = np.where(data_mask, np.linalg.norm(displayed(gyr, fps), axis=1), np.nan)
-        sig[f'{foot}_angvel_matched'] = np.where(data_mask, np.linalg.norm(sigproc.matched(gyr, fps, 1), axis=1),
+        sig[f'{foot}_angvel_matched'] = np.where(data_mask, np.linalg.norm(sigproc.matched(gyr, fps, 1, reference_fps=fps_o), axis=1),
                                                  np.nan)
         rot = data['skeleton']['foot_rot'][side]
         sig[f'{foot}_omc_valid'] = valid(foot) & omc_valid(~pose_valid, fps_o)
@@ -169,23 +171,31 @@ def extract_signals(data):
         sig[f'{foot}_ref_at0'] = sigproc.at_times(ref, t_s, fps_o, ref_use=ref_valid)
         ball = np.linalg.norm(sigproc.omc_derivative(joints[f'{side}ToeBase'], fps_o) + gravity, axis=1)
         sig[f'{foot}_ball_at0'] = sigproc.at_times(ball, t_s, fps_o, ref_use=ref_valid)
-        sig[f'{foot}_fit_display'], sig[f'{foot}_fit'], sig[f'{foot}_fit_ref'] = sigproc.foot_channels(
+        observed = reporting.imu_observations(data['insoles']['feet'][foot]['acc'],
+            data['insoles']['feet'][foot]['gyr'], data_mask)
+        prepared = pair.prepare(
             {c: sig[f'{foot}_{c}'] for c in sigproc.FOOT_CHANNEL_NAMES},
-            {c: sigproc.bridge_gaps(sig[f'{foot}_{c}_matched']) for c in sigproc.FOOT_CHANNEL_NAMES},
-            {'acc': sig[f'{foot}_ref_at0'], 'angvel': sig[f'{foot}_angvel_ref_at0']})
+            {c: sig[f'{foot}_{c}_matched'] for c in sigproc.FOOT_CHANNEL_NAMES},
+            {'acc': ref, 'angvel': sig[f'{foot}_ref_angvel']}, fps, fps_o,
+            sensor_observed=observed, reference_observed=ref_valid)
+        sig[f'{foot}_pair'] = prepared
+        sig[f'{foot}_fit_display'], sig[f'{foot}_fit'], sig[f'{foot}_fit_ref'] = (
+            prepared[k] for k in ('shown', 'fitted', 'fit_ref'))
         sig[f'{foot}_omc_ok'] = sigproc.valid_on_grid(ref_valid, t_o, t_s)
         sig[f'{foot}_force'] = data['insoles']['feet'][foot]['force']
         sig[f'{foot}_t'] = t_s
     for site in S.IMU_SITES:
         fps, (side, j1, j2) = data['fps']['imu'], site_joints(site)
         acc = data['imu']['acc'][site]
+        gyr = np.deg2rad(data['imu']['gyr'][site])
         t_s = np.arange(len(acc)) / fps
         point = joints[f'{side}{j1}'] + S.SITE_POINT * (joints[f'{side}{j2}'] - joints[f'{side}{j1}'])
         ref = np.linalg.norm(sigproc.omc_derivative(point, fps_o) + gravity, axis=1)
         sig[f'{site}_omc_valid'] = valid(site)
         ref_valid = sig[f'{site}_omc_valid']
         sig[f'{site}_acc'] = np.linalg.norm(displayed(acc, fps), axis=1) * S.G
-        sig[f'{site}_acc_matched'] = np.linalg.norm(sigproc.matched(acc, fps), axis=1) * S.G
+        sig[f'{site}_acc_matched'] = inertial.measured_acc_magnitude(
+            acc*S.G, gyr, fps, lambda a: sigproc.matched(a, fps, reference_fps=fps_o))
         sig[f'{site}_fit_display'] = sig[f'{site}_acc'][:, None]
         sig[f'{site}_fit'] = sig[f'{site}_acc_matched'][:, None]
         sig[f'{site}_data'] = np.ones(len(acc), bool)
@@ -194,6 +204,12 @@ def extract_signals(data):
         sig[f'{site}_fit_ref'] = sig[f'{site}_ref_at0'][:, None]
         sig[f'{site}_omc_ok'] = sigproc.valid_on_grid(ref_valid, t_o, t_s)
         sig[f'{site}_t'] = t_s
+        prepared = pair.prepare({'acc': sig[f'{site}_acc']}, {'acc': sig[f'{site}_acc_matched']},
+            {'acc': ref}, fps, fps_o, sensor_observed=reporting.imu_observations(acc, gyr)['acc'],
+            reference_observed=ref_valid, names=['acc'])
+        sig[f'{site}_pair'] = prepared
+        sig[f'{site}_fit_display'], sig[f'{site}_fit'], sig[f'{site}_fit_ref'] = (
+            prepared[k] for k in ('shown', 'fitted', 'fit_ref'))
     refs = {'com': centre_of_mass(joints, data['measures']['gender'], data['measures']['height_m']),
             'hips': joints['Hips']}
     sig['newton_refs'] = {ref: S.G + sigproc.omc_derivative(refs[ref], fps_o)[:, 2] for ref in S.NEWTON_REFS}

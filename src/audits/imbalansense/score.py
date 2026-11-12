@@ -1,4 +1,4 @@
-"""Compatibility exports for the shared L/R score implementation."""
+"""Shared L/R score implementation."""
 
 from audit_core.lr_score import (
     FEATURES,

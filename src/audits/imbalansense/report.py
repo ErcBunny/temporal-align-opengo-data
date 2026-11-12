@@ -24,13 +24,13 @@ timing_text = _lr_report.timing_text
 
 ALIGNMENT_FILE = 'imbalansense_alignment.json'
 ALIGNMENT_MODEL = {
-    'time': "each raw_recordings/<recording>.txt row is 10 ms (its time column): OpenGo puts both insoles on one "
+    'time': "raw_recordings/<recording>.txt is restored to a complete 10 ms grid from its time column; OpenGo puts both insoles on one "
             'timeline by their own absolute time stamps; a row where a foot has no data has that foot\'s columns '
             'empty.',
     'reference': 'the left insole: there is no reference system in ImbalanSense, so only the two feet against each '
                  'other can be aligned; the left foot stays as exported.',
     'correction': "the right foot moved by correction_ms, a whole number of rows c = correction_ms / 10: the corrected "
-                  "right foot at row i is the exported right foot at row i + c (R'[i] = R[i + c]); its rows beyond "
+                  "right foot at frame i is the right foot at complete-grid frame i + c (R'[i] = R[i + c]); its rows beyond "
                   'the exported data are empty. Positive: the right foot was late in the export (its data move to '
                   'earlier rows). Every column of the right insole moves (pressures, acc, gyro, force, CoP, events).',
     **lr_refine.ALIGNMENT_MODEL,
@@ -84,12 +84,16 @@ def write_alignment(cfg):
     takes = {}
     for rid, g in c.groupby('recording', sort=True):
         r = g.iloc[0]
-        _, _, bad, _ = read(root / f'{rid}.txt', cfg['corpus']['max_gap_frames'])
+        _, _, bad, info = read(root / f'{rid}.txt', cfg['corpus']['max_gap_frames'])
+        from audit_core.opengo import GRID_VERSION, column_kinds
         p = {w: (g[g['when'] == w].iloc[0] if (g['when'] == w).any() else None) for w in ('before', 'after')}
         takes[rid] = dict(
-            user=r['user'], condition=r['condition'], block=r['intensity'], timing=r['timing'],
+            grid_version=GRID_VERSION, column_kinds=column_kinds(root/f'{rid}.txt'),
+            omitted_rows=info['omitted_rows'],
+            user=r.get('user'), condition=r.get('condition'), block=r.get('intensity'), timing=r.get('timing'),
             start_off_ms=num(r['start_off_ms']), span_diff_ms=num(r['span_diff_ms']), end_off_ms=num(r['end_off_ms']),
-            gap_rows=dict(left=int(r['gap_rows_l']), right=int(r['gap_rows_r'])), long_gap_rows=int(bad.sum()),
+            gap_rows=dict(left=int(r['gap_rows_l']), right=int(r['gap_rows_r'])),
+            long_gap_rows=int((bad.any(axis=1) if bad.ndim == 2 else bad).sum()),
             correction_ms=num(r['correction_ms']),
             correction_rows=None if pd.isna(r['correction_ms']) else int(round(r['correction_ms'] / 10)),
             candidate=None if pd.isna(r['candidate']) else r['candidate'],
@@ -100,9 +104,9 @@ def write_alignment(cfg):
     caveats = [
         alignfile.caveat('no ground truth', list(takes),
                          'ImbalanSense has no reference system: each correction is the best of three bounded '
-                         'adaptive candidate neighbourhoods by a score learned on six other audited datasets (held-out AUROC 0.97-1.00 there), not a '
-                         'measured offset. That the feet\'s last samples are simultaneous is supported by the scores '
-                         "(their peak lies at end_off for most recordings) but not independently verified.",
+                         'adaptive candidate neighbourhoods by a score learned and validated on other audited '
+                         "datasets, not a measured offset. That the feet's last samples are simultaneous is a "
+                         'hypothesis, not independently verified.',
                          'use the corrected data as the best estimate; compare with the export where it matters.'),
         alignfile.caveat('out of sync as exported (logit)', flagged('before', 'logit'),
                          'P(desync) >= 0.5 by the logit head in the export: the feet are likely 30 ms or more apart.',
@@ -114,7 +118,7 @@ def write_alignment(cfg):
                          'no usable window (both feet moving, no long gap) to score.', 'use it as exported.'),
         alignfile.caveat('long gaps', [k for k, t in takes.items() if t['long_gap_rows']],
                          'a foot has no data for more than corpus.max_gap_frames rows in a row somewhere inside the '
-                         'span both feet cover (long_gap_rows; shorter gaps, in most recordings, are bridged): those '
+                         'span both feet cover (long_gap_rows; shorter gaps are bridged): those '
                          'rows were kept out of the score; the correction is one constant shift over the recording.',
                          'leave the gap rows empty.')]
     caveats += lr_refine.caveats(takes)
@@ -129,10 +133,11 @@ def write(cfg):
     out = resolve(cfg['paths']['out'])
     config = Path(cfg['_path'])
     if config.resolve() != (out / 'config.yaml').resolve():
-        shutil.copyfile(config, out / 'config.yaml')
+        from audit_core.runner import copy_config
+        copy_config(config, out / 'config.yaml')
     corpus_tables = lr_snapshot.tables(out, fallback=resolve(cfg['paths']['corpus']))
     s = cfg['session']
-    md = ['# ImbalanSense (Liu 2026) L/R sync audit', '',
+    md = ['# ImbalanSense (Liu 2026) L/R sync audit', '', lr_snapshot.availability_description(out), '',
           'The L/R alignment encoder trained here; two heads give P(desync): Platt on the zero-lag score, logistic on '
           f'the sweep within ±{s["span_ms"]} ms (zero-lag and best score, |best shift|, peak sharpness).', '']
 
@@ -254,7 +259,7 @@ def write(cfg):
            'Interactive: [index](index.html) (the recordings), [training](training.html), '
            '[calibration](calibration.html), [ImbalanSense](imbalansense.html).', '',
            f'The corrected data: {ALIGNMENT_FILE} (the correction per recording, its convention, coverage and '
-           'caveats) and reconstruct.py next to it (a standalone script that applies it to raw_recordings).', '']
+           'caveats); the repository\'s src/reconstruct.py (standalone) applies it to raw_recordings.', '']
     (out / 'report.md').write_text('\n'.join(md))
     print(f'report: {out / "report.md"}')
     write_alignment(cfg)

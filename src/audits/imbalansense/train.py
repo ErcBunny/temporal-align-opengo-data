@@ -5,8 +5,8 @@ encoder's momentum update, early stopping, on the corpus's usable windows of the
 Each epoch is scored on fixed validation windows (the validation subjects): per window the zero-lag score in sync
 against the score at negatives.n_per_item shifts drawn like the training's; val_auc (the AUROC of in-sync against
 shifted) picks best.pt, as the sync score is thresholded on it. Writes to paths.out: config.yaml, norm.npz, split.csv,
-metrics.csv, best.pt, last.pt, corpus/*.csv and training_snapshot.json. The snapshot
-records the training input hashes; calibration subsequently binds heads.json."""
+metrics.csv, best.pt, last.pt and saved corpus tables/arrays. The saved corpus
+keeps the actual inputs used by later calibration."""
 
 import math
 import shutil
@@ -85,8 +85,10 @@ def train(cfg, config_path):
     from audit_core.lr_model import MoCoV3, compute_norm_stats
     out = resolve(cfg['paths']['out'])
     out.mkdir(parents=True, exist_ok=True)
-    shutil.copy(config_path, out / 'config.yaml')
-    device = 'cuda' if torch.cuda.is_available() else 'cpu'
+    from audit_core.runner import copy_config
+    copy_config(config_path, out / 'config.yaml')
+    from audit_core.device import resolve as execution_device
+    device = execution_device()
     torch.manual_seed(cfg['data']['seed'])
 
     data = corpus.load(cfg)
@@ -157,5 +159,4 @@ def train(cfg, config_path):
             if ep + 1 >= es['min_epochs'] and wait >= es['patience']:
                 print(f'early stop at epoch {ep} (best val AUROC {best:.4f})', flush=True)
                 break
-    lr_snapshot.bind(out, heads=False)
     return out

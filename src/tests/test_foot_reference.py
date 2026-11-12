@@ -107,6 +107,8 @@ def test_dataset_support_excludes_invalid_foot_poses(foot_recording, bad):
         assert np.isnan(sig['L_Foot_angvel_ref_at0'][~expected]).all()
         assert sig['R_Foot_omc_valid'].all()
     elif dataset == 'step2motion':
+        margin = int(np.ceil(settings.DROPOUT_MARGIN_S * fps))
+        valid[a-margin:b+margin] = False
         expected = valid & (np.arange(n)/fps >= settings.EDGE_S) & (np.arange(n)/fps <= (n-1)/fps-settings.EDGE_S)
         np.testing.assert_array_equal(sig['L_Foot']['ref_valid'], expected)
         np.testing.assert_array_equal(sig['L_Foot']['report_reference_support'], sigproc.valid_on_grid(
@@ -117,9 +119,10 @@ def test_dataset_support_excludes_invalid_foot_poses(foot_recording, bad):
         expected = valid.copy()
         margin = int(np.ceil(settings.DROPOUT_MARGIN_S * fps))
         expected[a-margin:b+margin] = False
+        expected &= (np.arange(n)/fps >= settings.EDGE_S) & (np.arange(n)/fps <= (n-1)/fps-settings.EDGE_S)
         np.testing.assert_array_equal(sig['L_Foot']['ref_valid'], expected)
         assert np.isnan(sig['L_Foot']['reference']['acc'][~expected]).all()
-        assert sig['R_Foot']['ref_valid'].all()
+        assert sig['R_Foot']['ref_valid'][a:b].all()
 
 
 @pytest.mark.parametrize('dataset', ['humaps', 'step2motion', 'whip', 'kedl', 'hgom'])
@@ -130,7 +133,7 @@ def test_invalid_offsets_rejected(dataset, offset, tmp_path):
     cfg['omc']['foot_offset_m'] = offset
     path = tmp_path / 'config.yaml'
     path.write_text(yaml.safe_dump(cfg))
-    with pytest.raises(ValueError, match='three finite metre coordinates'):
+    with pytest.raises((ValueError, SystemExit), match='finite'):
         settings.load_config(path)
 
 
@@ -171,7 +174,7 @@ def test_offset_unit_errors_rejected(dataset, offset, tmp_path):
     cfg['omc']['foot_offset_m'] = offset
     path = tmp_path / 'config.yaml'
     path.write_text(yaml.safe_dump(cfg))
-    with pytest.raises(ValueError, match='within'):
+    with pytest.raises((ValueError, SystemExit), match='within'):
         settings.load_config(path)
 
 

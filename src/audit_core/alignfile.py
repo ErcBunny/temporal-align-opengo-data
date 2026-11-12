@@ -1,10 +1,10 @@
 """The alignment file every audit writes: all it takes to build the aligned data (the correction model, per
 take and pair the segments with their offsets and rates, the breakpoints and the metrics), what it covers and its
-caveats; and, next to it, the standalone script that applies it (src/reconstruct.py)."""
+caveats. The standalone script that applies it stays at src/reconstruct.py in the repository; alignment
+directories do not receive a copy."""
 
 import json
 import re
-import shutil
 from pathlib import Path
 
 import numpy as np
@@ -13,32 +13,35 @@ import yaml
 from .fitting import breakpoint_steps, quality_flags
 from .inertial import acceleration_metadata
 
-RECONSTRUCT = Path(__file__).resolve().parents[1] / 'reconstruct.py'
-RECONSTRUCTION = ('reconstruct.py, next to this file: a standalone example (Python with NumPy and pandas; h5py for '
+RECONSTRUCTION = ('the repository\'s src/reconstruct.py: a standalone example (Python with NumPy and pandas; h5py for '
                   'hgom) that rebuilds the corrected data of a take from the original files of the dataset and this '
-                  'file alone, for every dataset audited. Read its docstring first: it states, per dataset, which '
-                  'files it reads, how it puts their samples on frames and how it applies the correction.')
+                  'file alone, for every dataset audited. It is not copied into the alignment directory. Read its '
+                  'docstring first: it states, per dataset, which files it reads, how it puts their samples on frames '
+                  'and how it applies the correction.')
 COVERAGE = ('every stream of the dataset and what the audit did with it: corrected (on the reference clock by this '
             'file), reference (it is the time base), checked (compared with the reference, not corrected) or not '
             'corrected (as released); why, in note.')
 CAVEATS = ('what to look at before using a result: per kind, how many takes (and which), what it means and what to '
            'do about it.')
 SOURCES = ('the original data this file applies to: the dataset and its paper, how to get it, where to put it for '
-           "reconstruct.py (DATA_DIR and the layout it expects), and the authors' code: what it is and whether it is "
-           'needed (it is not, to rebuild the corrected data).')
+           "src/reconstruct.py (DATA_DIR and the layout it expects), and the authors' code: what it is and whether it "
+           'is needed (it is not, to rebuild the corrected data).')
 
 
 def source(dataset, get, data_dir, authors_code):
     """The alignment file's sources (SOURCES): ``dataset`` (citation, DOI or page), ``get`` (access, license, which
-    files), ``data_dir`` (what to pass to reconstruct.py as DATA_DIR and its layout), ``authors_code``."""
+    files), ``data_dir`` (what to pass to src/reconstruct.py as DATA_DIR and its layout), ``authors_code``."""
     return dict(about=SOURCES, dataset=dataset, get=get, data_dir=data_dir, authors_code=authors_code)
 
-FLAGS = ("per pair, what to look at before using its correction (the settings' quality section): low NCC (the corrected "
-         'NCC below quality.min_ncc), small margin (ncc_peak_margin below quality.min_margin or none), rate at grid end '
-         "(an active segment's rate plateau reaches an end of its grid), offset at grid end (an offset plateau "
-         'reaches the correction offset grid end, so the fit may be truncated), rate grid unresolved (too few rate plateau points '
-         'when another adaptive halving would cross correction.rate_refinement.min_step_ppm), rate refinement '
-         'undefined (undefined midpoint or sub-grid NCC; a valid frozen-support grid is retained); empty: none.')
+FLAGS = ("per pair, what to look at before using its correction (the shared quality and motion-evidence settings): "
+         'low NCC (the corrected NCC below quality.min_ncc), small margin (ncc_peak_margin below quality.min_margin '
+         "or none), rate at grid end (an active segment's rate plateau reaches an end of its grid), offset at grid "
+         'end (an offset plateau reaches the correction offset grid end, so the fit may be truncated), rate grid '
+         'unresolved (too few rate plateau points when another adaptive halving would cross '
+         'correction.rate_refinement.min_step_ppm), rate refinement undefined (fine-grid NCC undefined for '
+         'common cells, a refinement midpoint or a sub-grid; a valid frozen-support grid is retained), weak motion (physical motion on the selected original channels '
+         'is weak or brief; a finite candidate remains applied), breakpoint location uncertain (fixed-line NCC '
+         'supports more than one frame interval or cannot locate the cut); empty: none.')
 
 
 def num(x):
@@ -75,6 +78,11 @@ def segments_json(s):
                                                           s['offset_spans'], s['rates'], s['rate_spans'],
                                                           s['rate_widths'], s['ellipses'])]
     for j, segment in enumerate(segments):
+        segment['motion_evidence'] = s['motion_evidence'][j] if j < len(s.get('motion_evidence', [])) else {}
+        segment['applied'] = True
+        segment['entering_offset_ms'] = num(s.get('entering_offsets', s['offsets'])[j])
+        segment['fallback'] = None if s['active'][j] else (
+            'retain entering coarse shift and no fitted local rate, composed with the dataset starting placement')
         if 'fit_status' in s:
             segment['fit_status'] = s['fit_status'][j]
         if 'rate_search' in s:
@@ -89,10 +97,12 @@ def pair_json(s, fps):
     """A pair's correction and metrics (the summary of correct() with 'ncc', 'margin', 'rms'): its segments, its
     breakpoints (frame, time, step), the NCC as released / corrected, the NCC peak margin, the residual RMS
     and, for a foot, each channel's NCC."""
-    breakpoints = [dict(frame=int(a), time_s=a / fps, step_ms=num(step))
-                   for (a, _), step in zip(s['segs'][1:], breakpoint_steps(s))]
+    breakpoints = [dict(frame=int(a), time_s=a / fps, step_ms=num(step),
+                       location=s.get('breakpoint_locations', [])[k] if k < len(s.get('breakpoint_locations', [])) else None)
+                   for k, ((a, _), step) in enumerate(zip(s['segs'][1:], breakpoint_steps(s)))]
     return dict(segments=segments_json(s), breakpoints=breakpoints, ncc=ncc(s['ncc']), ncc_peak_margin=num(s['margin']),
-                rms=ncc(s['rms']), **channel_nccs_json(s))
+                rms=ncc(s['rms']), normalization=s.get('normalization'),
+                motion_evidence=s.get('motion_evidence', []), **channel_nccs_json(s))
 
 
 def pair_flags(s):
@@ -107,16 +117,12 @@ def model(reference, sensor='sensor', covered='the take'):
     from .fitting import SELECTION_POLICY
     return {
         'model_selection': SELECTION_POLICY,
-        'reference_interpolation': 'Offset/rate search and peak margin construct native-grid not-a-knot cubic '
-            'splines on finite reference runs admitted by the supplied fitting reference mask. CPU and CUDA '
-            'evaluate these coefficients directly in float64, without a dense-grid linear approximation or '
-            'upsampling factor. Shared reporting uses the same coefficient representation on CPU; identical '
-            'coefficients require identical reference inputs and masks. Dataset-specific reporting retains '
-            'its own inputs, masks and interpolation; UnderPressure retains a native-clock linear '
-            'after-reference for its main report. Fitting-internal query-support guards do not remove knots; '
-            'dataset-provided reference masks, including any recording-edge exclusions, still define knots. '
-            'Cubic queries never extrapolate across gaps or recording ends; isolated observations support '
-            'their exact timestamp only.',
+        'reference_interpolation': 'Search, candidate selection, peak margin and pair reports query the same '
+            'native-grid not-a-knot cubic coefficients. Reference origin and affine clock transformations '
+            'are explicit. Original finite/quality masks define construction runs; recording edges and '
+            'query eligibility only restrict queries, never rebuild coefficients. Coarse integer proposals '
+            'may use an explicit sensor-grid view. No cubic queries cross gaps or extrapolate; isolated '
+            'observations support their exact timestamp only. CPU and CUDA evaluate these coefficients in float64.',
         'breakpoint_search': 'Integer-lag NCC proposals use real pairs with independent sensor/reference '
                              'validity and filter-edge exclusion only. Each candidate freezes samples valid '
                              'for its whole-lag nomination and piecewise nomination; gain is one minus '
@@ -135,20 +141,22 @@ def model(reference, sensor='sensor', covered='the take'):
                        'counts contiguous rate rows around the selected profile maximum within '
                        'correction.rate_plateau_tolerance. Status is resolved (at least rate_refinement.min_points), '
                        'minimum step reached (another halving would fall below min_step_ppm while too few points '
-                       'remain), undefined midpoint NCC (retain the last finite grid), undefined subgrid NCC '
-                       '(use the best jointly evaluated rate/offset grid point), disabled, or not fitted. '
+                       'remain), undefined common cells (some initial frozen-support fine cells were undefined; the '
+                       'best finite cell is retained), undefined midpoint NCC (retain the last finite grid), '
+                       'undefined subgrid NCC (use the best jointly evaluated rate/offset grid point), disabled, or '
+                       'not fitted. '
                        'Resolved describes sampling density, not containment within the global rate range; '
                        'rate at grid end is independent. min_step_ppm can prevent the first halving if it exceeds '
                        'half the initial step; use enabled=false to disable adaptive refinement explicitly. '
-                       'failures lists unsuccessful evaluations: stage (midpoint or subgrid), attempted_step_ppm '
-                       '(null for subgrid), undefined_cells (null for a floating-point exception), and reason '
+                       'failures lists unsuccessful evaluations: stage (common, midpoint or subgrid), attempted_step_ppm '
+                       '(null for a common-grid or subgrid failure), undefined_cells (null for a floating-point exception), and reason '
                        '(nonfinite NCC or floating-point error). Sparse plateaus refine the bounding interval of all '
-                       'near-top rate proposals plus one old row at either end. Existing rows are reused and only '
+                       'near-top rate proposals plus one adjacent existing row at either end. Existing rows are reused and only '
                        'midpoints scored. support_rates_ppm and support_offsets_ms bound the original expanded '
                        'fine box whose common samples stay frozen during these local refinements; these bounds '
                        'may be wider than the final plotted box. Inactive segments have no completed search. '
                        'An unresolved rate grid or undefined refinement has no saved peak ellipse. '
-                       'Undefined coarse NCC or an undefined initial common-support grid still leaves no valid '
+                       'Undefined coarse NCC or an all-undefined initial common-support grid still leaves no valid '
                        'fine fit to retain. '
                        'This resolves nominated peaks; '
                        'it does not rule out peaks missed by the initial grids.',
@@ -158,18 +166,18 @@ def model(reference, sensor='sensor', covered='the take'):
                       f'null: an inactive segment). Positive offset_ms: the {sensor} is late.',
         'segments': f'the frames between breakpoints, in order, covering {covered}; a pair without breakpoints has one '
                     'segment.',
-        'fit_status': 'per segment: fitted (completed fine search); undefined coarse NCC (no coarse cell has '
-                      'defined NCC with the minimum real-pair count); too little motion (insufficient activity '
-                      'on available sensor samples before fine search); insufficient common samples (the fine '
-                      'box has fewer than max(2, ceil(breakpoints.min_common_s * fps)) common samples); '
-                      'too little common motion (insufficient activity on the fine common samples); '
-                      'undefined common NCC (the initial common-support fine grid is undefined). Motion duration is '
-                      'controlled by correction.min_active_s. Reference activity windows stay within valid '
-                      'continuous runs; invalid frames and isolated samples contribute no activity. '
-                      'Only fitted segments have a fitted rate.',
+        'fit_status': 'per segment: fitted (a finite fine candidate, including weak/ambiguous/boundary peaks); '
+                      'cannot_normalize (a selected channel has no observations or exact zero variance); '
+                      'undefined coarse NCC (no coarse cell meets the real-pair requirement); '
+                      'insufficient common samples (fewer than max(2, ceil(breakpoints.min_common_s * fps))); '
+                      'undefined common NCC (the initial common-support fine grid has no finite cell). '
+                      'Finite cells remain candidates when other common cells are undefined, with no ellipse '
+                      'and rate_search failures. Weak physical motion is advisory in motion_evidence/flags. '
+                      'Only fitted segments have a fitted local rate. A failed fine stage retains its entering '
+                      'coarse shift, composed with the dataset starting placement.',
         'fine_samples': 'per segment, the number of sensor samples in the last attempted frozen fine-search '
                         'support. Null if no fine box was attempted. A count is retained even if that box '
-                        'aborted for insufficient samples, motion or defined NCC; it is not necessarily a '
+                        'aborted for insufficient samples or defined NCC; it is not necessarily a '
                         'completed fit. Expanding a box replaces its support and this final count.',
         'resampling': f"to put a stream on the {reference} frames, interpolate each segment's samples at their "
                       f'corrected times, within that segment only (never across a breakpoint). {reference} frames no '
@@ -205,8 +213,28 @@ def model(reference, sensor='sensor', covered='the take'):
                     'own (a breakpoint can hide a small step or come with a change of the rate, so one rate for the '
                     "take need not fit its segments); rate_plateau_width_ppm: the width of its plateau, its "
                     "uncertainty (a short segment's is wide); null rate and width: an inactive segment.",
-        'active': 'false: insufficient motion, samples or defined NCC (see fit_status); keeps its search shift as offset '
+        'active': 'false: uncomputable normalization, samples or NCC (see fit_status); keeps its search shift as offset '
                   'and has no rate.',
+        'motion_evidence': 'per pair and segment, physical motion on selected original channels: active_s, basis and '
+                           'the correction.motion_thresholds used; weak motion is advisory and does not discard a '
+                           'finite candidate.',
+        'segment_application': 'per segment: applied is true for every saved segment; false is not emitted. An '
+                               'inactive segment keeps entering_offset_ms (the local entering coarse shift), has no '
+                               'fitted local rate, and records fallback, composed with the dataset starting '
+                               'placement.',
+        'location': 'per breakpoint (breakpoints[].location): fixed-line NCC support for its frame interval with '
+                    'status frame resolved, uncertain, insufficient common support or undefined common NCC (see the '
+                    'breakpoint location uncertain flag); advisory.',
+        'normalization': 'per pair, the frozen original-observation mean/std/count, cohort runs and source grids; all '
+                         'candidates reuse the same transform.',
+        'selection_support': 'learned L/R audits, where present: the sibling selection artifact and its version '
+                             'referenced by each take window_support.',
+        'window_support': 'learned L/R audits, where present: the selection_support artifact, per-recording feature '
+                          'windows and comparison status; diagnostics, not timing truth.',
+        'review_verdict': 'where present, a manual review verdict (for example a known-wrong negative control); it '
+                          'does not change the saved maps.',
+        'summary_cohort': 'where reporting is present: the takes included in reporting_summary and those excluded '
+                          'as manual negative controls.',
     }
 
 
@@ -236,11 +264,20 @@ def caveat(what, takes, meaning, advice):
 
 
 FLAG_CAVEATS = {
+    'breakpoint location uncertain': ('with adjacent affine lines held fixed, several frame boundaries have NCC '
+        'within correction.rate_plateau_tolerance of the best on identical original observations, or support is insufficient. '
+        'This is a cut sensitivity diagnostic, not a confidence interval; the finite selected map remains applied.',
+        'inspect the breakpoint location plateaus and local waveforms before timing-sensitive use near the cut. '
+        'Diagnostic frame numbers plus frame_origin give native sensor frame numbers.'),
+    'weak motion': ('physical motion on original observed channels is weak or brief; a finite fitted candidate '
+                    'is retained with its uncertainty.',
+                    'inspect the offset/rate joint search and independent validation before precise timing use.'),
     'rate grid unresolved': ('a rate plateau still has too few sampled points at the configured refinement limit.',
                              'inspect the search and rate_search diagnostics before using its plateau; '
                              'a smaller minimum step can resolve the nominated peak further.'),
-    'rate refinement undefined': ('new midpoint or sub-grid NCC was undefined after a finite fine grid was found; '
-                                  'the last valid grid and its frozen support are retained, with no peak ellipse.',
+    'rate refinement undefined': ('frozen-support fine-grid NCC was undefined for some common cells, a refinement '
+                                  'midpoint or a sub-grid; the best valid grid cell and its support are retained, '
+                                  'with no peak ellipse.',
                                   'inspect rate_search.failures and the sampled peak; the correction remains active '
                                   'but its rate/offset or plateau may be less precisely resolved.'),
     'low NCC': ('the corrected sensor and reference agree poorly over the take (a poor reference, e.g. markers lost, '
@@ -249,7 +286,7 @@ FLAG_CAVEATS = {
     'small margin': ('another lag fits almost as well as the one taken, typically a gait cycle away: in periodic '
                      'movement (steady walking, running) the match repeats every cycle. The correction searches '
                      "around the released placement, so it is right where that placement is off by much less than "
-                     'a cycle (tens of ms in the audited datasets), which is the usual case.',
+                     'a cycle, which is the usual case.',
                      'use it; for event timing prefer the takes without this flag, or check the page.'),
     'rate at grid end': ('a segment\'s fitted clock rate reaches the end of its search grid: the true rate may lie '
                          'beyond, so the drift over the segment is uncertain.',
@@ -282,7 +319,7 @@ def segment_caveats(pairs):
                'resample within each segment only, never across a breakpoint; leave the gap empty.'),
         caveat('inactive segments', [label for label, p in pairs
                                      if any(not s['active'] for s in p.get('segments') or ())],
-               'a segment without enough motion, samples or defined NCC (see fit_status): no fitted rate; '
+               'a segment without computable normalization, samples or NCC (see fit_status): no fitted rate; '
                "its offset uses the fallback defined in this audit's model.",
                'its timing is less precise; where nothing moves this rarely matters.'),
     ]
@@ -291,13 +328,13 @@ def segment_caveats(pairs):
 def write(path, config, sources, coverage, caveats, **doc):
     """The alignment file at ``path``: ``doc`` (description, model, ..., takes) with its original data (``sources``:
     source()), what it covers (``coverage``: stream()), its caveats (caveat(); None left out) and the settings of the
-    run (``config``, the YAML file) before the takes; non-finite numbers as null (finite()). reconstruct.py is copied
-    next to it."""
+    run (``config``, the YAML file) before the takes; non-finite numbers as null (finite()). The standalone
+    src/reconstruct.py stays in the repository and is not copied next to the alignment file."""
     with open(config, encoding='utf-8') as f:
         settings = yaml.safe_load(f)
     method = settings.get('methods', {}).get('insole_acc_signal')
     if method is not None:
-        doc['model'] = dict(doc['model'], insole_acc_signal=acceleration_metadata(method))
+        doc['model'] = dict(doc['model'], measured_acc_signal=acceleration_metadata(method))
     if 'ncc_delta' in settings:
         doc['model'] = dict(doc['model'], ncc_delta=(
             'Windowed timing diagnostic only. ncc_delta.max_gap_s bounds interpolation of internal missing '
@@ -308,13 +345,37 @@ def write(path, config, sources, coverage, caveats, **doc):
             'This diagnostic does not alter '
             'fitting, reported NCC/RMS, validation scores or reconstruction maps.'))
     takes = doc.pop('takes')
+    doc['model'] = dict(doc.get('model', {}), preprocessing=preprocessing(settings))
+    if settings.get('audit') in ('imbalansense', 'gaitvibe', 'wipperman'):
+        support_name = settings['audit']+'_selection.json'
+        support_path = path.parent/support_name
+        if support_path.is_file():
+            support = json.loads(support_path.read_text())
+            doc['selection_support'] = dict(artifact=support_name, version=support['version'])
+            for name, take in takes.items():
+                evidence = support['takes'].get(name)
+                if evidence is None:
+                    continue
+                selected = evidence.get('selection') or {}
+                fields = ('n_windows', 'feature_window_samples', 'feature_protocol', 'feature_status',
+                          'used_span_ms', 'feature_shift', 'feature_half_width')
+                features = evidence.get('features', {}).get('ours', {})
+                take['window_support'] = dict(artifact=support_name, recording=name,
+                    selection={key: selected.get(key) for key in ('comparison_status', 'selection_n_windows',
+                        'selection_window_samples', 'score_source', 'score_gain_status', 'baseline_unavailable',
+                        'final_comparison_status', 'incomparable_candidate_count',
+                        'rescue_prefilter_score', 'rescue_prefilter_status')},
+                    features={when: {key: features[when].get(key) for key in fields} if when in features else None
+                              for when in ('before', 'after')})
+    settings = portable_settings(settings)
     if 'reporting' in settings:
         from . import reporting
         if any(not {'reporting', 'decision_metrics'} <= take.keys() for take in takes.values()):
             raise ValueError('Every take must carry canonical reporting and decision_metrics')
-        settings = portable_settings(settings)
-        doc['reporting_contract_version'] = reporting.VERSION
         doc['reporting_summary'] = reporting.aggregate(takes)
+        included, excluded = reporting.summary_cohort(takes)
+        doc['summary_cohort'] = dict(total_takes=len(takes), included_takes=len(included),
+                                     excluded_takes=excluded)
         doc['model'] = dict(doc.get('model', {}),
                             signal_metrics=doc.get('model', {}).get('metrics', ''),
                             metrics=reporting.DESCRIPTION)
@@ -337,16 +398,19 @@ def write(path, config, sources, coverage, caveats, **doc):
     path.parent.mkdir(parents=True, exist_ok=True)
     serialized = json.dumps(finite(dict(head, **doc, settings=settings, takes=takes)), indent=1,
                             ensure_ascii=False, allow_nan=False)
-    # Keep the v1 interval-list schema, but avoid one line per endpoint.
+    # The interval-list schema avoids one line per endpoint.
     serialized = re.sub(r'("support_runs": )\[(?:\s*\[\s*\d+,\s*\d+\s*\],?)*\s*\]',
                         lambda m: m[1] + json.dumps(json.loads(m[0][len(m[1]):]), separators=(',', ':')),
                         serialized)
     path.write_text(serialized, encoding='utf-8')
-    shutil.copyfile(RECONSTRUCT, path.parent / 'reconstruct.py')
 
 
 def portable_settings(settings):
-    """Release provenance keeps numerical settings and configurable path placeholders."""
+    """Audit configuration keeps numerical settings and configurable path placeholders.
+
+    DATA_DIR is the dataset's own root as described in the release sources;
+    ALIGNMENT_DIR is where its alignment files are kept.
+    """
     import copy
     settings = copy.deepcopy(settings)
     placeholders = dict(dir='DATA_DIR', subjects='SUBJECTS_FILE', smpl_dir='SMPL_DIR', cache_dir='CACHE_DIR')
@@ -356,6 +420,15 @@ def portable_settings(settings):
     for key in ('dir', 'alignment_dir'):
         if key in settings.get('output', {}):
             settings['output'][key] = '.'
+    paths = settings.get('paths', {})
+    for key in list(paths):
+        paths[key] = ('.' if key == 'out' else 'model' if key == 'model'
+                      else 'CORPUS_DIR' if key in ('corpus', 'model_corpus') else 'DATA_DIR')
+    for source in settings.get('corpus', {}).get('datasets', {}).values():
+        if 'data' in source:
+            source['data'] = 'DATA_DIR'
+        if 'alignment' in source:
+            source['alignment'] = f'ALIGNMENT_DIR/{Path(source["alignment"]).name}'
     def check(value):
         if isinstance(value, dict):
             for v in value.values():
@@ -385,3 +458,39 @@ def add_reporting(takes, results):
     if written != takes.keys():
         raise ValueError('Reporting summaries do not match serialized takes')
     return len(written)
+
+
+def preprocessing(settings):
+    """Describe construction roles, shared defaults and effective run settings."""
+    from . import policy
+    if settings.get('audit') in ('imbalansense', 'gaitvibe', 'wipperman'):
+        return dict(parameter_policy=policy.describe(settings),
+            observation='Separate left/right masks after permitted internal interpolation; '
+                        'long/edge gap fills never enter a scored model window.',
+            normalization='Frozen six-channel training mean/std from norm.npz; no recording-specific reference normalization.',
+            interpolation='OpenGo timestamps repaired on the 10 ms grid. Permitted short internal gaps are linearly bridged; '
+                          'corrections use integer right-stream shifts. No native cubic reference objective.',
+            difference_kernel='No reference differentiation or derivative-matching kernel.',
+            filter_passes='Raw six-channel model inputs with frozen normalization; no reference-analysis low-pass.',
+            gaps='Each coarse shift retains its own valid windows. An invalid window/shift cell does not veto another shift. '
+                 'Only the specific maps in a final comparison are rescored on common windows.',
+            motion='Window qualification uses force standard deviation and loading onsets. '
+                   'It does not use the reference family physical acc/angular-speed thresholds.',
+            diagnostic_features='Wide diagnostic plots may average different valid rows at different shifts. '
+                'Frozen-head features use the same valid rows throughout only their actual narrow read slice. '
+                'No qualified feature rows means unavailable probability, not an invented score.')
+    sections = ('methods', 'smoothing', 'omc', 'xsens', 'physilog', 'signals')
+    return dict(parameter_policy=policy.describe(settings),
+        source_policies={key: settings[key] for key in sections if key in settings},
+        observation='Original finite observations and declared source quality masks; processing fills never add support.',
+        normalization='Frozen per-selected-channel native observation mean/std/count and cohort runs.',
+        interpolation='Native reference cubic coefficients; query eligibility does not change construction knots.',
+        difference_kernel='Empirical [1,4,1]/6 derivative matching uses the native reference frame step.',
+        filter_passes='Measured-to-measured: one pass per vector channel, no derivative kernel. '
+                      'Position-derived: two acceleration / one angular-speed passes, with matching sensor kernel. '
+                      'Each pass is one zero-phase Butterworth filtfilt; vectors are filtered before norms. '
+                      'Effective run settings and justified exceptions are recorded in parameter_policy.',
+        gaps='Bridge for processing where declared by the source; retain original observations for scoring. '
+             'Orientation estimation retains its full-recording initialization policy.',
+        motion='Selected physical channels on original continuous runs, acc in m/s^2 and angular speed in rad/s; '
+               'weak motion flags finite candidates and does not discard their maps.')

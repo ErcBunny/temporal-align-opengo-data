@@ -14,17 +14,13 @@ It is dispatched by src/run_audit.py from its config's audit: key; this module h
     # pages to <output.dir>/<subj>/<take>.html (and <take>_search.html) plus <output.dir>/index.html,
     # a copy of the config and <output.alignment_dir>/prism_alignment.json (all it takes to build the
     # aligned data: the correction model and per take and pair its segments, offsets, rate);
-    # with run.serve set, they are then served at http://127.0.0.1:<port> (localhost only; on a remote
-    # machine, forward the port, e.g. ssh -L <port>:127.0.0.1:<port>)
+    # with run.serve set, they are then served at http://127.0.0.1:<port>
     python src/run_audit.py cfg/audit_prism.yaml
 
     # one subject / one take: set data.subject / data.take (the index of the last full run is kept)
 
     # serve the existing pages without processing them again
-    python -m http.server 8000 --bind 127.0.0.1 --directory <output.dir>
-    # (opencode and other coding agents probe http://127.0.0.1:8000/health to discover a local vLLM
-    # server: with the pages served on 8000 that request is a 404 in this server's log, harmless;
-    # any free port works)
+    python -m http.server <port> --bind 127.0.0.1 --directory <output.dir>
 """
 
 import os

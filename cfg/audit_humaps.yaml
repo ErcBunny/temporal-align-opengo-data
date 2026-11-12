@@ -1,18 +1,14 @@
 # HUMAPS-4D alignment audit: python src/run_audit.py cfg/audit_humaps.yaml
 # Every key is required; relative paths are relative to the repository root.
-# Page staging defaults to scratch/humaps-pages. Set AUDIT_SCRATCH_DIR to a writable
-# scratch root for a read-only checkout; relative overrides are repository-relative.
-# Staging never falls back to output.dir or audit_ws.
+# Page staging uses a temporary workspace selected by AUDIT_SCRATCH_DIR; relative overrides are
+# repository-relative. It never falls back to output.dir or the release directory.
 #
 # The audit always processes the selected takes (data.subject / data.take) and then serves output.dir
 # if run.serve is set. To only serve pages already in output.dir, without processing them again:
-#   python -m http.server 8000 --bind 127.0.0.1 --directory <output.dir>
-# (the directory is output.dir; open http://127.0.0.1:8000/, Ctrl+C to stop). That server lets browsers
+#   python -m http.server <port> --bind 127.0.0.1 --directory <output.dir>
+# (the directory is output.dir; open http://127.0.0.1:<port>/, Ctrl+C to stop). That server lets browsers
 # cache the pages: after a rerun, reload with Ctrl+Shift+R. The audit's own server (run.serve) tells
 # browsers to check for new pages every time.
-# (opencode and other coding agents probe http://127.0.0.1:8000/health to discover a local vLLM
-# server: with the pages served on 8000 that request is a 404 in this server's log, harmless; any
-# free port works)
 
 audit: humaps   # the audit src/run_audit.py runs (its main(): src/audits/humaps/run.py)
 
@@ -36,6 +32,7 @@ constants:
   g: 9.81            # m/s^2; the insole and Delsys acc are in g
 
 omc:                 # the OMC reference acc: the second derivative of the skeleton joint positions (120 fps,
+  vector_hampel: rotation_invariant  # coordinate is an explicit alternative policy
                      # positions in mm), per differentiation a zero-phase low-pass, then a central difference
   lowpass_hz: 7
   lowpass_order: 4
@@ -62,7 +59,7 @@ omc:                 # the OMC reference acc: the second derivative of the skele
   glitch_window_s: 0.04
 
 methods:
-  insole_acc_signal: vqf_world  # vqf_world (offlineVQF), mahony_world, body: rotate if selected, filter XYZ, then norm
+  insole_acc_signal: vqf_world  # shared raw IMU acc: vqf_world (offlineVQF), mahony_world, body; rotate, filter XYZ, norm
   match_omc: true            # smooth the sensor side (insole / IMU acc magnitude) like the OMC acc before
                              # breakpoints, correction, NCC and RMS, so the two sides have the same bandwidth
   imu_sites: [Arm_Left]      # Delsys sites audited against OMC, any of the 16 in src/audits/humaps/settings.py (Arm_*,
@@ -96,17 +93,17 @@ ncc_delta:                   # the windowed NCC delta subplot
   max_gap_s: 0.1              # internal gaps up to 100 ms interpolated for NCC delta only
 
 reporting:                  # empirical reporting support only; never a search-radius crop
-  edge_guard_s: 0.1        # each source recording, on its native clock
+  edge_guard_s: 0.2        # each source recording, on its native clock
 
 breakpoints:                 # real-pair NCC proposals and common-sample SSE split checks, per pair
-  max_shift_s: 0.8           # shift search range, +/- around each segment's center (the parent split's shift);
-                             # the insole content offset is 0.13-0.47 s over the 319 takes, so this covers it
+  max_shift_s: 0.5           # shift search range, +/- around each segment's center (the parent split's shift);
+                             # insole content offsets can exceed the nominal range, so this covers them
                              # with room
   # Estimation and decisions remove edge_s only; max_shift_s controls lag candidates only.
   # Both candidates need min_common_s of common samples; otherwise retain the current model.
   # Reporting uses the independent reporting guards and common before/after samples.
   # Fine correction freezes support over its box; expanding it recomputes all cells.
-  edge_s: 0.1                # exclude filter edges independently on each estimation time axis
+  edge_s: 0.2                # exclude filter edges independently on each estimation time axis
   min_search_s: 2            # no breakpoint search when less than this is left
   min_shift_ms: 40           # a breakpoint needs the shift to jump by at least this much
   min_gain: 0.2              # common-sample SSE reduction vs the best feasible constant-lag null
@@ -126,25 +123,26 @@ correction:                  # per segment an offset and a clock rate, each segm
   # of it) over the smallest box around the coarse points within max(rate_plateau_tolerance, ellipse_fit_drop) of
   # the best, a coarse step beyond it; widen if the top reaches an interior box edge.
   # Reselect support and recompute the entire wider box; coarse proposals may miss narrow peaks.
-  rate_ppm: {min: -10000, max: 10000, coarse_step: 400, fine_step: 20}  # the insole clock, over the take
-  site_rate_ppm: {min: -1500, max: 1500, coarse_step: 400, fine_step: 20}  # the Delsys IMU sites
+  rate_ppm: {min: -10000, max: 10000, coarse_step: 100, fine_step: 5}  # the insole clock, over the take
+  site_rate_ppm: {min: -10000, max: 10000, coarse_step: 100, fine_step: 5}  # the Delsys IMU sites
   offset_ms: {min: -50, max: 50, coarse_step: 4, fine_step: 0.5}  # around each segment's breakpoint-search shift
   rate_plateau_tolerance: 0.0003   # NCC drop defining the selected peak's local rate/offset plateau spans
   # min_step_ppm bounds the next halving (including the first); enabled: false disables adaptation.
   rate_refinement: {enabled: true, min_points: 9, min_step_ppm: 0.5}  # halve sparse rate grids on frozen samples
   ellipse_fit_drop: 0.001    # quadratic fit/connectivity use max(this, rate_plateau_tolerance); no ellipse across basins
   peak_tie_tolerance: 1.0e-9 # grid points within this of the maximum NCC tie with it (the middle of a flat top)
-  min_excitation: 0.1        # m/s^2; a frame moves when the reference changes this much (RMS) over min_shift_ms
+  min_excitation: 0.1  # reference-only diagnostic for direct fitting callers; no fit veto
   activity_window_s: 0.5     # window of that RMS
-  min_active_s: 3            # minimum moving time, rechecked on fixed common samples; otherwise no rate fit
+  min_active_s: 3  # weak-motion duration diagnostic; finite candidates remain applied
+  motion_thresholds: {acc: 0.1, angvel: 0.1}  # m/s^2 and rad/s; uncertainty diagnostics only
   margin_range_s: 1.5        # NCC peak margin: lags searched, +/-
   margin_exclude_ms: 250     # NCC peak margin: the secondary peak is at least this far from the main one
 
 quality:                     # flags per pair (index, pages, alignment file): look before using the correction
   min_ncc: 0.7               # the corrected NCC below this
   min_margin: 0.1            # the NCC peak margin below this (another lag fits almost as well)
-  max_foot_pitch_dev_deg: 8  # a foot standing this far off its subject's other takes (normally ~1 deg apart): the
-                             # skeleton's foot is solved in another pose for much of the take
+  max_foot_pitch_dev_deg: 8  # a foot standing this far off its subject's other takes: the skeleton's foot is
+                             # solved in another pose for much of the take
 
 display:
   curves: aligned            # take pages: the sensor curves shown first (the toolbar's "curves used for alignment"

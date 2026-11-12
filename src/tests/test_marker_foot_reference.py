@@ -227,6 +227,9 @@ def test_kedl_point_metadata_reaches_alignment_file(tmp_path, monkeypatch):
     _, cfg = S.load_config(ROOT/'cfg/audit_kedl.yaml')
     for k,v in cfg.items():
         monkeypatch.setattr(S,k,v,raising=False)
+    from audit_core import figures
+    for key,value in S.NEWTON_LABELS.items():
+        monkeypatch.setitem(figures.NEWTON_LABELS,key,value)
     n=400; markers={}
     for side in 'LR':
         points,_,_=kedl_points(side,n)
@@ -243,13 +246,18 @@ def test_kedl_point_metadata_reaches_alignment_file(tmp_path, monkeypatch):
                  authors={}, shoe_m=.27, n_qtm=n, insole_t0_ms={f:0. for f in S.FEET},
                  insole_step_ms={f:10. for f in S.FEET})
         val=dict(newton=dict(ncc={}), treadmill={f:dict(ncc=(.9,.95)) for f in S.FEET})
+        pair.update(normalization=None, motion_evidence=[])
         summary=results.summarize(sig,{f:pair for f in S.FEET},val,{},None,{})
         path=tmp_path/'kedl_alignment.json'
         report.write_alignment(path,[('synthetic/walk','walk',summary)],[],ROOT/'cfg/audit_kedl.yaml')
+        inactive = dict(summary, R_Foot=dict(summary['R_Foot'], active=[False], rates=[float('nan')]))
+        report.write_index(tmp_path,[('synthetic/walk','walk',inactive)],[],path)
+        assert (tmp_path/'index.html').is_file()
+        assert 'weak motion' in report.inactive_text()
     saved=json.loads(path.read_text())
     for f in S.FEET:
         assert saved['takes']['synthetic/walk']['feet'][f]['omc_point']==dict(origin='M',offset_m=cfg['FOOT_OFFSET_M'])
-    assert (tmp_path/'reconstruct.py').is_file()
+    assert not (tmp_path/'reconstruct.py').exists()
     assert 'CAL_proj' in saved['model']['omc_point']
 
 

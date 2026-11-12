@@ -62,15 +62,15 @@
     <header>
       <p class="eyebrow">OPENGO · PAPER INDEX</p>
       <h1>OpenGo 数据集</h1>
-      <p class="intro">17 篇论文 · 11 个数据集已审计</p>
-      <p class="intro">八个参考式审计的鞋垫 acc 默认使用 offlineVQF 世界系模长，可选 Mahony 世界系或鞋垫系逐轴滤波后取模。<a href="../../audit_note/insole_acc_signals.md">信号配置说明</a></p>
+      <p class="intro" id="intro-count">论文与数据集索引</p>
+      <p class="intro">参考式审计的原始实测 IMU acc 统一默认使用 offlineVQF 世界系逐轴滤波后取模，包括鞋垫及实测参照；已是世界系或位置求导的信号保留原坐标。<a href="../../audit_note/insole_acc_signals.md">信号配置说明</a></p>
     </header>
     <noscript><p>启用 JavaScript 后可筛选和排序；下方仍可浏览全部论文。</p></noscript>
     <div class="toolbar">
       <div class="tabs" role="group" aria-label="是否审计">
-        <button class="tab" type="button" data-filter="all" aria-pressed="true">全部<span class="count">17</span></button>
-        <button class="tab" type="button" data-filter="yes" aria-pressed="false">已审计<span class="count">11</span></button>
-        <button class="tab" type="button" data-filter="no" aria-pressed="false">未审计<span class="count">6</span></button>
+        <button class="tab" type="button" data-filter="all" aria-pressed="true">全部<span class="count" id="count-all"></span></button>
+        <button class="tab" type="button" data-filter="yes" aria-pressed="false">已审计<span class="count" id="count-yes"></span></button>
+        <button class="tab" type="button" data-filter="no" aria-pressed="false">未审计<span class="count" id="count-no"></span></button>
       </div>
       <div class="controls">
         <input id="search" type="search" aria-label="搜索论文、作者或数据集" placeholder="搜索论文、作者或数据集" autocomplete="off">
@@ -81,7 +81,7 @@
         <button class="reset" id="reset" type="button">重置</button>
       </div>
     </div>
-    <div class="meta"><span id="result-count" role="status" aria-live="polite">显示 17 / 17</span><span>点击年份、作者或论文标题切换排序</span></div>
+    <div class="meta"><span id="result-count" role="status" aria-live="polite">显示全部</span><span>点击年份、作者或论文标题切换排序</span></div>
     <div class="table-wrap" role="region" aria-label="数据集论文列表" tabindex="0">
       <table aria-label="OpenGo 数据集审计状态">
         <colgroup><col><col><col><col><col></colgroup>
@@ -99,49 +99,49 @@
             <td><span class="badge no">否</span></td>
             <td class="reason">数据采用 MATLAB table（MCOS 私有对象），通用读取工具无法直接解析。<a class="evidence" href="https://zenodo.org/records/23050914" target="_blank" rel="noopener">数据入口 ↗</a></td>
           </tr>
-          <tr data-year="2026" data-author="Ponton" data-title="Step2Motion: Locomotion Reconstruction from Pressure Sensing Insoles" data-status="yes">
+          <tr data-year="2026" data-author="Ponton" data-kind="reference" data-title="Step2Motion: Locomotion Reconstruction from Pressure Sensing Insoles" data-status="yes">
             <td class="year">2026</td>
             <td class="author">Ponton</td>
             <td class="paper"><span class="dataset">Step2Motion</span><a href="2026-Ponton-Step2Motion%3A%20Locomotion%20Reconstruction%20from%20Pressure%20Sensing%20Insoles.pdf" target="_blank" rel="noopener">Step2Motion: Locomotion Reconstruction from Pressure Sensing Insoles<span class="pdf-label">PDF ↗</span></a></td>
             <td><span class="badge yes">是</span></td>
             <td class="reason">左右脚 acc＋angvel 在原生时间戳上对齐至 BVH，保留同步元数据的名义原点；总力对 Hips 质心代理作独立 Newton 波形校核。<a class="evidence" href="../../../src/audits/step2motion/run.py" target="_blank" rel="noopener">审计代码 ↗</a></td>
           </tr>
-          <tr data-year="2026" data-author="Liu" data-title="ImbalanSense: Smart Insole Data for Gait Imbalance Detection" data-status="yes">
+          <tr data-year="2026" data-author="Liu" data-kind="lr" data-title="ImbalanSense: Smart Insole Data for Gait Imbalance Detection" data-status="yes">
             <td class="year">2026</td>
             <td class="author">Liu</td>
             <td class="paper"><span class="dataset">ImbalanSense</span><a href="2026-Liu-ImbalanSense%3A%20Smart%20Insole%20Data%20for%20Gait%20Imbalance%20Detection.pdf" target="_blank" rel="noopener">ImbalanSense: Smart Insole Data for Gait Imbalance Detection<span class="pdf-label">PDF ↗</span></a></td>
             <td><span class="badge yes">是</span></td>
-            <td class="reason">720 条双脚记录；以左脚为基准估计右脚平移。<a class="evidence" href="../../../src/audits/imbalansense/run.py" target="_blank" rel="noopener">审计代码 ↗</a></td>
+            <td class="reason">双脚记录；以左脚为基准估计右脚平移。<a class="evidence" href="../../../src/audits/imbalansense/run.py" target="_blank" rel="noopener">审计代码 ↗</a></td>
           </tr>
-          <tr data-year="2026" data-author="Hori" data-title="Ground Reaction Inertial Poser: Physics-based Human Motion Capture from Sparse IMUs and Insole Pressure Sensors" data-status="yes">
+          <tr data-year="2026" data-author="Hori" data-kind="reference" data-title="Ground Reaction Inertial Poser: Physics-based Human Motion Capture from Sparse IMUs and Insole Pressure Sensors" data-status="yes">
             <td class="year">2026</td>
             <td class="author">Hori</td>
             <td class="paper"><span class="dataset">PRISM / GRIP</span><a href="2026-Hori-Ground%20Reaction%20Inertial%20Poser%3A%20Physics-based%20Human%20Motion%20Capture%20from%20Sparse%20IMUs%20and%20Insole%20Pressure%20Sensors.pdf" target="_blank" rel="noopener">Ground Reaction Inertial Poser: Physics-based Human Motion Capture from Sparse IMUs and Insole Pressure Sensors<span class="pdf-label">PDF ↗</span></a></td>
             <td><span class="badge yes">是</span></td>
             <td class="reason">左右鞋垫和 Pelvis IMU 对齐至光学动捕。<a class="evidence" href="../../../src/audits/prism/run.py" target="_blank" rel="noopener">审计代码 ↗</a></td>
           </tr>
-          <tr data-year="2026" data-author="Dong" data-title="GaitVibe: A Floor Vibration Dataset for Accessible Gait Analysis in Daily Living" data-status="yes">
+          <tr data-year="2026" data-author="Dong" data-kind="lr" data-title="GaitVibe: A Floor Vibration Dataset for Accessible Gait Analysis in Daily Living" data-status="yes">
             <td class="year">2026</td>
             <td class="author">Dong</td>
             <td class="paper"><span class="dataset">GaitVibe</span><a href="2026-Dong-GaitVibe%3A%20A%20Floor%20Vibration%20Dataset%20for%20Accessible%20Gait%20Analysis%20in%20Daily%20Living.pdf" target="_blank" rel="noopener">GaitVibe: A Floor Vibration Dataset for Accessible Gait Analysis in Daily Living<span class="pdf-label">PDF ↗</span></a></td>
             <td><span class="badge yes">是</span></td>
-            <td class="reason">Stage 2 的 74 条记录；未对齐至 Vicon / geophone。<a class="evidence" href="../../../src/audits/gaitvibe/run.py" target="_blank" rel="noopener">审计代码 ↗</a></td>
+            <td class="reason">Stage 2 记录；未对齐至 Vicon / geophone。<a class="evidence" href="../../../src/audits/gaitvibe/run.py" target="_blank" rel="noopener">审计代码 ↗</a></td>
           </tr>
-          <tr data-year="2026" data-author="Dabrowski" data-title="HUMAPS-4D: A Multimodal Dataset for HUman Motion Analysis with Physiological and Semantic informations" data-status="yes">
+          <tr data-year="2026" data-author="Dabrowski" data-kind="reference" data-title="HUMAPS-4D: A Multimodal Dataset for HUman Motion Analysis with Physiological and Semantic informations" data-status="yes">
             <td class="year">2026</td>
             <td class="author">Dabrowski</td>
             <td class="paper"><span class="dataset">HUMAPS-4D</span><a href="2026-Dabrowski-HUMAPS-4D%3A%20A%20Multimodal%20Dataset%20for%20HUman%20Motion%20Analysis%20with%20Physiological%20and%20Semantic%20informations.pdf" target="_blank" rel="noopener">HUMAPS-4D: A Multimodal Dataset for HUman Motion Analysis with Physiological and Semantic informations<span class="pdf-label">PDF ↗</span></a></td>
             <td><span class="badge yes">是</span></td>
             <td class="reason">左右鞋垫及 Arm_Left IMU 对齐至光学动捕。<a class="evidence" href="../../../src/audits/humaps/run.py" target="_blank" rel="noopener">审计代码 ↗</a></td>
           </tr>
-          <tr data-year="2026" data-author="Boscolo Camiletto" data-title="Towards Real-World Wearable Motion Reconstruction" data-status="yes">
+          <tr data-year="2026" data-author="Boscolo Camiletto" data-kind="reference" data-title="Towards Real-World Wearable Motion Reconstruction" data-status="yes">
             <td class="year">2026</td>
             <td class="author">Boscolo Camiletto</td>
             <td class="paper"><span class="dataset">WHIP</span><a href="2026-Boscolo%20Camiletto-Towards%20Real-World%20Wearable%20Motion%20Reconstruction.pdf" target="_blank" rel="noopener">Towards Real-World Wearable Motion Reconstruction<span class="pdf-label">PDF ↗</span></a></td>
             <td><span class="badge yes">是</span></td>
-            <td class="reason">1,343 个 action TAR；左右鞋垫对齐至发布的 30 Hz 三点足部参考，以总力与 Hips 代理作 Newton 校核；其他可穿戴设备未审计。<a class="evidence" href="../../../src/audits/whip/run.py" target="_blank" rel="noopener">审计代码 ↗</a></td>
+            <td class="reason">action TAR；左右鞋垫对齐至发布的三点足部参考，以总力与 Hips 代理作 Newton 校核；其他可穿戴设备未审计。<a class="evidence" href="../../../src/audits/whip/run.py" target="_blank" rel="noopener">审计代码 ↗</a></td>
           </tr>
-          <tr data-year="2026" data-author="Anderson" data-title="WearGait-PD: An Open-Access Wearables Dataset for Gait in Parkinson’s Disease and Age-Matched Controls" data-status="yes">
+          <tr data-year="2026" data-author="Anderson" data-kind="reference" data-title="WearGait-PD: An Open-Access Wearables Dataset for Gait in Parkinson’s Disease and Age-Matched Controls" data-status="yes">
             <td class="year">2026</td>
             <td class="author">Anderson</td>
             <td class="paper"><span class="dataset">WearGait-PD</span><a href="2026-Anderson-WearGait-PD%3A%20An%20Open-Access%20Wearables%20Dataset%20for%20Gait%20in%20Parkinson%E2%80%99s%20Disease%20and%20Age-Matched%20Controls.pdf" target="_blank" rel="noopener">WearGait-PD: An Open-Access Wearables Dataset for Gait in Parkinson’s Disease and Age-Matched Controls<span class="pdf-label">PDF ↗</span></a></td>
@@ -162,28 +162,28 @@
             <td><span class="badge no">否</span></td>
             <td class="reason">4TU 有数据记录，但下载链接在全球多地服务器均无法连接。<a class="evidence" href="https://doi.org/10.4121/3a5923e1-bf6b-4825-bc43-2a73bb7006cd" target="_blank" rel="noopener">数据入口 ↗</a></td>
           </tr>
-          <tr data-year="2024" data-author="Wipperman" data-title="Digital wearable insole-based identification of knee arthropathies and gait signatures using machine learning" data-status="yes">
+          <tr data-year="2024" data-author="Wipperman" data-kind="lr" data-title="Digital wearable insole-based identification of knee arthropathies and gait signatures using machine learning" data-status="yes">
             <td class="year">2024</td>
             <td class="author">Wipperman</td>
             <td class="paper"><span class="dataset">Wipperman</span><a href="2024-Wipperman-Digital%20wearable%20insole-based%20identification%20of%20knee%20arthropathies%20and%20gait%20signatures%20using%20machine%20learning.pdf" target="_blank" rel="noopener">Digital wearable insole-based identification of knee arthropathies and gait signatures using machine learning<span class="pdf-label">PDF ↗</span></a></td>
             <td><span class="badge yes">是</span></td>
-            <td class="reason">828 条双脚记录；另 3 条缺少一脚，已排除。<a class="evidence" href="../../../src/audits/wipperman/run.py" target="_blank" rel="noopener">审计代码 ↗</a></td>
+            <td class="reason">双脚记录；另有少数单脚记录已排除。<a class="evidence" href="../../../src/audits/wipperman/run.py" target="_blank" rel="noopener">审计代码 ↗</a></td>
           </tr>
           <tr data-year="2024" data-author="Seong" data-title="MultiSenseBadminton: Wearable Sensor-Based Biomechanical Dataset for Evaluation of Badminton Performance" data-status="no">
             <td class="year">2024</td>
             <td class="author">Seong</td>
             <td class="paper"><span class="dataset">MultiSenseBadminton</span><a href="2024-Seong-MultiSenseBadminton%3A%20Wearable%20Sensor-Based%20Biomechanical%20Dataset%20for%20Evaluation%20of%20Badminton%20Performance.pdf" target="_blank" rel="noopener">MultiSenseBadminton: Wearable Sensor-Based Biomechanical Dataset for Evaluation of Badminton Performance<span class="pdf-label">PDF ↗</span></a></td>
             <td><span class="badge no">否</span></td>
-            <td class="reason">数据空洞过多，很多 IMU 没有数据；51 条鞋垫记录均有 &gt;100 ms 空洞。<a class="evidence" href="https://doi.org/10.6084/m9.figshare.c.6725706.v1" target="_blank" rel="noopener">数据入口 ↗</a></td>
+            <td class="reason">数据空洞过多，很多 IMU 没有数据；鞋垫记录普遍存在长空洞。<a class="evidence" href="https://doi.org/10.6084/m9.figshare.c.6725706.v1" target="_blank" rel="noopener">数据入口 ↗</a></td>
           </tr>
-          <tr data-year="2023" data-author="Wang" data-title="A wearable real-time kinetic measurement sensor setup for human locomotion" data-status="yes">
+          <tr data-year="2023" data-author="Wang" data-kind="reference" data-title="A wearable real-time kinetic measurement sensor setup for human locomotion" data-status="yes">
             <td class="year">2023</td>
             <td class="author">Wang</td>
             <td class="paper"><span class="dataset">KEDL</span><a href="2023-Wang-A%20wearable%20real-time%20kinetic%20measurement%20sensor%20setup%20for%20human%20locomotion.pdf" target="_blank" rel="noopener">A wearable real-time kinetic measurement sensor setup for human locomotion<span class="pdf-label">PDF ↗</span></a></td>
             <td><span class="badge yes">是</span></td>
             <td class="reason">左右鞋垫和 Xsens 对齐至 Qualisys。<a class="evidence" href="../../../src/audits/kedl/run.py" target="_blank" rel="noopener">审计代码 ↗</a></td>
           </tr>
-          <tr data-year="2023" data-author="Grouvel" data-title="A dataset of asymptomatic human gait and movements obtained from markers, IMUs, insoles and force plates" data-status="yes">
+          <tr data-year="2023" data-author="Grouvel" data-kind="reference" data-title="A dataset of asymptomatic human gait and movements obtained from markers, IMUs, insoles and force plates" data-status="yes">
             <td class="year">2023</td>
             <td class="author">Grouvel</td>
             <td class="paper"><span class="dataset">HGOM</span><a href="2023-Grouvel-A%20dataset%20of%20asymptomatic%20human%20gait%20and%20movements%20obtained%20from%20markers%2C%20IMUs%2C%20insoles%20and%20force%20plates.pdf" target="_blank" rel="noopener">A dataset of asymptomatic human gait and movements obtained from markers, IMUs, insoles and force plates<span class="pdf-label">PDF ↗</span></a></td>
@@ -195,9 +195,9 @@
             <td class="author">Best</td>
             <td class="paper"><span class="dataset">Outdoor Walking</span><a href="2023-Best-Modified%20stepping%20behaviour%20during%20outdoor%20winter%20walking%20increases%20resistance%20to%20forward%20losses%20of%20stability.pdf" target="_blank" rel="noopener">Modified stepping behaviour during outdoor winter walking increases resistance to forward losses of stability<span class="pdf-label">PDF ↗</span></a></td>
             <td><span class="badge no">否</span></td>
-            <td class="reason">仅有逐步归一化到 101 点的曲线及统计量，缺少连续原始波形。<a class="evidence" href="https://doi.org/10.5683/SP3/EY9PAJ" target="_blank" rel="noopener">数据入口 ↗</a></td>
+            <td class="reason">仅有逐步归一化的曲线及统计量，缺少连续原始波形。<a class="evidence" href="https://doi.org/10.5683/SP3/EY9PAJ" target="_blank" rel="noopener">数据入口 ↗</a></td>
           </tr>
-          <tr data-year="2022" data-author="Mourot" data-title="UnderPressure: Deep Learning for Foot Contact Detection, Ground Reaction Force Estimation and Footskate Cleanup" data-status="yes">
+          <tr data-year="2022" data-author="Mourot" data-kind="reference" data-title="UnderPressure: Deep Learning for Foot Contact Detection, Ground Reaction Force Estimation and Footskate Cleanup" data-status="yes">
             <td class="year">2022</td>
             <td class="author">Mourot</td>
             <td class="paper"><span class="dataset">UnderPressure</span><a href="2022-Mourot-UnderPressure%3A%20Deep%20Learning%20for%20Foot%20Contact%20Detection%2C%20Ground%20Reaction%20Force%20Estimation%20and%20Footskate%20Cleanup.pdf" target="_blank" rel="noopener">UnderPressure: Deep Learning for Foot Contact Detection, Ground Reaction Force Estimation and Footskate Cleanup<span class="pdf-label">PDF ↗</span></a></td>
@@ -215,7 +215,7 @@
       </table>
       <div class="empty" id="empty" hidden>没有符合条件的论文。试试其他筛选条件。</div>
     </div>
-    <footer><span>已审计：8 个使用参照系统，3 个仅审计左右鞋垫。</span><span>更新于 2026-11-09</span></footer>
+    <footer><span id="audit-count">已审计数据集按审计类型统计。</span></footer>
   </main>
   <script>
     'use strict';
@@ -228,6 +228,17 @@
     const collator = new Intl.Collator('en', { sensitivity: 'base', numeric: true });
     const state = { status: 'all', key: 'year', direction: 'desc' };
     const searchText = new Map(rows.map(row => [row, row.textContent.normalize('NFKC').toLocaleLowerCase()]));
+
+    function renderCounts() {
+      const yes = rows.filter(row => row.dataset.status === 'yes').length;
+      const reference = rows.filter(row => row.dataset.status === 'yes' && row.dataset.kind === 'reference').length;
+      document.getElementById('intro-count').textContent = `${rows.length} 篇论文 · ${yes} 个数据集已审计`;
+      document.getElementById('count-all').textContent = rows.length;
+      document.getElementById('count-yes').textContent = yes;
+      document.getElementById('count-no').textContent = rows.length - yes;
+      document.getElementById('audit-count').textContent =
+        `已审计：${reference} 个使用参照系统，${yes - reference} 个仅审计左右鞋垫。`;
+    }
 
     function render() {
       const query = search.value.normalize('NFKC').trim().toLocaleLowerCase();
@@ -274,6 +285,7 @@
       search.value = ''; year.value = 'all';
       render();
     });
+    renderCounts();
     render();
   </script>
 </body>
