@@ -29,7 +29,7 @@
 
 **左右同步评分**：左右两只鞋垫的波形不同（步态交替），不能直接互相关。改用学习的对齐评分：一个保留时间分辨率的编码器（MoCo v3，CNN 主干不做池化）把左脚窗口和右脚窗口各编码成嵌入序列，评分为逐时刻余弦的均值，只有两只脚在同一时刻读取时才高。
 
-- **正样本**：已审查的公开数据集（hgom、humaps、kedl、prism、underpressure、wgpd），每只脚按其审查校正放到参照时钟上，再把两只脚重采样到同一 10 ms 网格：按构造同步（误差为校正的几毫秒）。校正较弱或带质量标记的 take 不用（两脚校正后 NCC 达到 `cfg/train_lr.yaml` 的 `corpus.min_ncc`，且没有 small margin 之外的质量标记）。各审查的对齐参数文件都给出逐脚标记；small margin 不参与排除：周期步态（跑台、步道）平移一个步幅几乎同样吻合，但各审查都从作者的放置出发，误差远小于一个步幅，这个标记不说明校正可疑。通道为每脚总力、加速度 X/Y/Z、压力中心 X/Y。单位统一为 OpenGo 的：WearGait-PD 的加速度由 m/s² 换成 g；PRISM 的力（N/kg）乘体重，其加速度 X、Y 互换（静立时各轴均值和标准差与 OpenGo 的 X、Y 互换后一致）。
+- **正样本**：已审查的公开数据集（hgom、humaps、kedl、prism、underpressure、wgpd、step2motion），每只脚按其审查校正放到参照时钟上，再把两只脚重采样到同一 10 ms 网格：按构造同步（误差为校正的几毫秒）。校正较弱或带质量标记的 take 不用（两脚校正后 NCC 达到 `cfg/train_lr.yaml` 的 `corpus.min_ncc`，且没有 small margin 之外的质量标记）。各审查的对齐参数文件都给出逐脚标记；small margin 不参与排除：周期步态（跑台、步道）平移一个步幅几乎同样吻合，但各审查都从作者的放置出发，误差远小于一个步幅，这个标记不说明校正可疑。通道为每脚总力、加速度 X/Y/Z、压力中心 X/Y。单位统一为 OpenGo 的：WearGait-PD 的加速度由 m/s² 换成 g；PRISM 的力（N/kg）乘体重，其加速度 X、Y 互换（静立时各轴均值和标准差与 OpenGo 的 X、Y 互换后一致）。
 - **负样本**：同一窗口，右脚平移 30–200 ms；平移落在窗口步幅（由力的自相关求得）的整数倍或半倍 ±40 ms 内的重抽，避免右脚对上另一步而看似同步。
 - **只用双脚都在动的窗口**：每脚力的标准差至少 50 N、窗口内至少 3 次加载起始。站立、坐姿没有时间信息，不学也不判。
 - **一条记录的评分**：在记录上均匀放最多 9 个窗口（7.68 s；只用可用的），右脚在 ±2.2 s 内逐 10 ms 平移，求各平移的评分并对窗口取平均，得到评分曲线；记录放不下宽扫描时使用共享的 400 ms short sweep，未搜索的外侧保持 NaN。
@@ -50,7 +50,7 @@
 python src/train_lr.py cfg/train_lr.yaml [stage ...]
 ```
 
-训练配置 `cfg/train_lr.yaml` 显式列出使用的已审查数据集（`corpus.datasets`：hgom、humaps、kedl、prism、underpressure、wgpd）及其 alignment 文件与原始数据根目录；任一数据集的输入缺失、不可读或没有可用 run 时，训练入口列出问题并退出，不进入耗时阶段。训练阶段依次为 corpus（正样本语料，写到配置的语料目录：每个数据集一个 `.npz` 和一个 `.csv`）、train、calibrate、evaluate、readoff（注入平移的读出与实际平移的对照）。模型包写到 `cfg/train_lr.yaml` 的 `paths.out`（配置为 `audit_ws/lr_model`）。
+训练配置 `cfg/train_lr.yaml` 显式列出使用的已审查数据集（`corpus.datasets`：hgom、humaps、kedl、prism、underpressure、wgpd、step2motion）及其 alignment 文件与原始数据根目录；任一数据集的输入缺失、不可读或没有可用 run 时，训练入口列出问题并退出，不进入耗时阶段。训练阶段依次为 corpus（正样本语料，写到配置的语料目录：每个数据集一个 `.npz` 和一个 `.csv`）、train、calibrate、evaluate、readoff（注入平移的读出与实际平移的对照）。模型包写到 `cfg/train_lr.yaml` 的 `paths.out`（配置为 `audit_ws/lr_model`）。
 
 本审计的统一入口为 `src/run_audit.py`，输入 `cfg/audit_imbalansense.yaml`（顶层 `audit: imbalansense`）；数据集实现在 `src/audits/imbalansense/`（`run.py` 为审计流程），共享算法见 `src/audit_core/`。安装 PyTorch（支持 CUDA）、scikit-learn、pandas、h5py 和 plotly 后运行：
 
@@ -75,7 +75,7 @@ alignment 使用 `grid_version: 2`：按 time 的 10 ms 网格补回整行缺失
 ### 模型与训练
 
 - **训练入口**：`python src/train_lr.py cfg/train_lr.yaml`；训练逻辑在 `src/lr_train/`（corpus、train、calibrate），共享编码器与评分的实现仍在 `src/audit_core/`。
-- **训练数据**：`cfg/train_lr.yaml` 的 `corpus.datasets` 显式列出的已审查公开数据集（hgom、humaps、kedl、prism、underpressure、wgpd）按第 2 节构造正负窗口；按受试者分训练/验证/测试（70/15/15，各数据集内分）。训练与校准不使用 ImbalanSense、GaitVibe 或 Wipperman 的 L/R 判断；三个 L/R 审计都只应用模型包。
+- **训练数据**：`cfg/train_lr.yaml` 的 `corpus.datasets` 显式列出的已审查公开数据集（hgom、humaps、kedl、prism、underpressure、wgpd、step2motion）按第 2 节构造正负窗口；按受试者分训练/验证/测试（70/15/15，各数据集内分）。训练与校准不使用 ImbalanSense、GaitVibe 或 Wipperman 的 L/R 判断；三个 L/R 审计都只应用模型包。
 - **编码器**：MoCo v3，CNN 主干不做池化，保留时间分辨率；输入为每脚总力、加速度 X/Y/Z、CoP X/Y，单位统一为 OpenGo。正负窗口对比学习，按验证集早停。
 - **评估范围**：留出受试者的会话、注入平移的读出与实际平移对照，只说明模型在训练分布内的行为，不是目标数据集的真值。ImbalanSense 没有参照系统，只能做左右审查；训练与目标数据不重叠。
 

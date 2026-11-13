@@ -126,6 +126,17 @@ def test_frozen_arrays_survive_workspace_rebuild(bundle):
 
 
 
+def test_calibration_reads_the_saved_split(tmp_path):
+    import pandas as pd
+    from lr_train import calibrate
+    pd.DataFrame([dict(dataset='b', subject='b1', split='test'),
+                  dict(dataset='b', subject='b2', split='train')]).to_csv(tmp_path / 'split.csv', index=False)
+    table = pd.DataFrame([dict(dataset='b', subject='b1'), dict(dataset='b', subject='b2')])
+    assert calibrate.saved_split(tmp_path, table) == {('b', 'b1'): 'test', ('b', 'b2'): 'train'}
+    with pytest.raises(SystemExit, match='does not cover'):
+        calibrate.saved_split(tmp_path, pd.DataFrame([dict(dataset='b', subject='b3')]))
+
+
 def test_calibration_requires_saved_arrays_even_when_workspace_has_arrays(bundle):
     model, corpus = bundle
     (model/'corpus/example.npz').unlink()

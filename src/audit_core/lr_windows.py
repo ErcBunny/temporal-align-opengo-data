@@ -13,7 +13,8 @@ def split_subjects(table, cfg):
     split}."""
     rng = np.random.default_rng(cfg['data']['seed'])
     out = {}
-    for dataset, g in table.groupby('dataset'):
+    # Config/table order, not alphabetical: appending a dataset must not reshuffle the existing datasets' splits.
+    for dataset, g in table.groupby('dataset', sort=False):
         subjects = np.array(sorted(g['subject'].unique()))
         subjects = subjects[rng.permutation(len(subjects))]
         n_test = max(1, int(round(len(subjects) * cfg['data']['split']['test'])))

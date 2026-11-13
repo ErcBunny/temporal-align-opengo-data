@@ -10,7 +10,7 @@ P(desync) 是学习模型对左右鞋垫不同步的判别概率，不是时间�
 - **logistic**：使用零点评分、±200 ms 内的最高评分、最佳平移绝对值和峰尖锐度。因此，它与 Platt 的判定可以不同。
 - 两个判别头在留出受试者的 20 s 会话上按同步、不同步两类等权校准，以 **P(desync) ≥0.5** 标记不同步。概率依赖校准先验，不能直接当作目标数据集真实不同步的比例。
 
-模型、正负样本和留出评估的设计见 [ImbalanSense：模型与训练](../dataset/imbalansense.md#模型与训练)。评分定义见 [lr_score.py](../../../src/audit_core/lr_score.py)，判别头与留出会话定义见 [calibrate.py](../../../src/audits/imbalansense/calibrate.py)。
+模型、正负样本和留出评估的设计见 [ImbalanSense：模型与训练](../dataset/imbalansense.md#模型与训练)。评分定义见 [lr_score.py](../../../src/audit_core/lr_score.py)，判别头与留出会话定义见 [calibrate.py](../../../src/lr_train/calibrate.py)。
 
 ## 只有左右鞋垫校正的数据集
 
@@ -34,7 +34,7 @@ GaitVibe 的 `start_off` / `end_off` 主要来自两只鞋垫各自采集的起�
 
 ## 有独立参照的数据集
 
-HGOM、HUMAPS、KEDL、PRISM、UnderPressure、WGPD 的鞋垫先按各自审计校正到参照时钟，再重采样到共同网格，构成模型的同步正样本。留出测试受试者中未额外注入平移的会话可以检查分类误报。
+HGOM、HUMAPS、KEDL、PRISM、UnderPressure、WGPD、Step2Motion 的鞋垫先按各自审计校正到参照时钟，再重采样到共同网格，构成模型的同步正样本。留出测试受试者中未额外注入平移的会话可以检查分类误报。
 
 相对于“已按参照校正、零注入平移”的同步标签，这些高概率输出属于分类误报。它们可能在宽扫描内没有强匹配峰，同时双脚与独立参照的校正质量良好且无审计质量标记，此时应保留参照系统校正。高概率直接对应模型绝对评分低；动作分布、传感器响应和模型泛化都可能贡献，现有证据不能唯一归因。误报也不等于已经证明绝对时间真值。不能仅凭模型高概率否定参照校正，或把模型的最佳平移再次应用到参考数据上。
 

@@ -50,7 +50,9 @@
 统一入口为 `src/run_audit.py`，输入 `cfg/audit_step2motion.yaml`（顶层 `audit: step2motion`）
 即运行本审计；数据集实现在 `src/audits/step2motion/`（`run.py` 为审计流程），共享算法见
 `src/audit_core/`。设置 `data.dir` 后运行；`data.subject` 选择记录目录，`data.take` 选择文件名主干，
-空值表示全部。部分运行保留上次完整运行的 index 和 alignment。
+空值表示全部。部分运行保留上次完整运行的 index 和 alignment。本审计的 alignment 也是共享 L/R 模型训练语料
+的一路（`cfg/train_lr.yaml` 的 `corpus.datasets.step2motion`）：左右鞋垫按逐脚映射放到 BVH 时钟后，与其余
+已审查数据集一样重采样到 10 ms 网格。
 
 断点提名、共同样本 SSE 接受检验、逐段 offset/rate 搜索、漂移合并、分段失配复核及质量标记均调用
 `audit_core.fitting`，沿用共享阈值。精搜盒冻结共同有效样本；扩盒重新选样，自适应速率细化复用已有格点。

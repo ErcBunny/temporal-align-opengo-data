@@ -78,3 +78,38 @@ def test_unknown_train_stage_is_rejected(monkeypatch):
     monkeypatch.setattr(sys, 'argv', ['train_lr.py', str(ROOT / 'cfg/train_lr.yaml'), 'nope'])
     with pytest.raises(SystemExit, match='unknown stages'):
         train_lr.main()
+
+
+def test_step2motion_take_subject_and_reference_origin():
+    from lr_train import corpus
+    assert corpus.take_subject('step2motion', '01/S6_250425_10am_1') == '01'
+    assert corpus.take_subject('step2motion', '01_2/S6_250425_10am_2') == '01'
+    assert corpus.take_subject('hgom', 'P04_S01/Gait_01') == 'P04_S01'
+    pairs, origin = corpus.take_pairs('step2motion', {'pairs': {'L_Foot': {}, 'R_Foot': {}}, 'delta_s': 22.22})
+    assert origin == {'L_Foot': -22.22, 'R_Foot': -22.22}
+
+
+def test_step2motion_reader_returns_the_six_open_go_channels():
+    from lr_train import corpus
+    root = ROOT / 'data/public/step2motion'
+    take = dict(file='00/S7_250509_10am.txt')
+    if not (root / take['file']).is_file():
+        pytest.skip('Step2Motion data unavailable')
+    out = corpus.read_step2motion(root, '00/S7_250509_10am', take)
+    for foot in ('L_Foot', 'R_Foot'):
+        x, fps = out[foot]
+        assert x.ndim == 2 and x.shape[1] == 6 and fps == 100.0
+
+
+def test_split_subjects_does_not_reshuffle_existing_datasets():
+    import pandas as pd
+    from audit_core.lr_windows import split_subjects
+    cfg = dict(data=dict(seed=0, split=dict(val=0.2, test=0.2)))
+
+    def table(datasets):
+        return pd.DataFrame([dict(dataset=d, subject=f'{d}{i}') for d in datasets for i in range(5)])
+
+    # 'a' sorts before 'b'/'c': sorted grouping would draw it first and change b/c's RNG consumption.
+    before = split_subjects(table(['b', 'c']), cfg)
+    after = split_subjects(table(['b', 'c', 'a']), cfg)
+    assert {k: v for k, v in after.items() if k[0] in ('b', 'c')} == before

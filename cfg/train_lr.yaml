@@ -16,7 +16,8 @@ paths:
 
 corpus:                      # the audits whose results are used: raw data root and alignment file per dataset.
   datasets:                  # The audits whose results are used; all must exist and contribute usable runs,
-                             # otherwise the trainer stops before a costly stage.
+                             # otherwise the trainer stops before a costly stage. Splits are drawn per dataset in
+                             # this order: append a new dataset at the end to keep the existing splits stable.
     hgom: {data: data/public/hgom/researchdata, alignment: audit_ws/hgom/hgom_alignment.json}
     humaps: {data: data/public/humaps, alignment: audit_ws/humaps/humaps_alignment.json}
     kedl: {data: data/public/kedl/Processed_data, alignment: audit_ws/kedl/kedl_alignment.json}
@@ -24,6 +25,7 @@ corpus:                      # the audits whose results are used: raw data root 
     underpressure: {data: data/public/underpressure,
                     alignment: audit_ws/underpressure/underpressure_alignment.json}
     wgpd: {data: data/public/wgpd, alignment: audit_ws/wgpd/wgpd_alignment.json}
+    step2motion: {data: data/public/step2motion, alignment: audit_ws/step2motion/step2motion_alignment.json}
   min_ncc: 0.9               # a take is a positive only if both feet's corrected NCC (insole vs reference) reach this,
                              # neither foot carries an audit quality flag (but ignore_flags) or is withheld
   ignore_flags: [small margin]  # periodic gait (treadmill, mat) has a small NCC peak margin: a stride off fits almost
@@ -72,7 +74,7 @@ model:                       # MoCo v3, a time-resolved CNN backbone
   temperature: 0.2
 
 train:
-  epochs: 60
+  epochs: 40                 # cosine LR horizon; early stop selects the best validation checkpoint
   windows_per_epoch: 40000   # random (session, window) draws per epoch, sessions weighted by their usable length
   batch_size: 256
   lr: 1.0e-3
@@ -81,7 +83,7 @@ train:
   num_workers: 8
   amp: true
   log_every: 50
-  early_stop: {enable: true, min_delta: 0.003, patience: 12, min_epochs: 20}
+  early_stop: {enable: true, min_delta: 0.001, patience: 12, min_epochs: 20}
 
 session:                     # how a held-out session is scored
   span_ms: 200               # P(desync) reads the sweep within +/- this (the sweep itself is wider:

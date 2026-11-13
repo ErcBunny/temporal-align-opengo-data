@@ -7,7 +7,8 @@ every selected dataset must contribute usable runs.
 Every alignment file shares the correction model: a sample of a foot's insole at frame i (t = i / fps) of segment j
 belongs at t' = t - offset_ms / 1000 - rate_ppm * 1e-6 * (t - centre_s) on the reference clock (rate 0 when null), plus
 a per-dataset origin (hgom: the foot's insole_origin_s on the master Physilog's clock; kedl: minus delta_s on QTM's;
-underpressure: the segment's exact line xsens_time_s). Each dataset's reader returns per foot its frames' six channels
+underpressure: the segment's exact line xsens_time_s; step2motion: minus delta_s on the BVH's). Each dataset's reader
+returns per foot its frames' six channels
 (data.channels; NaN where the frame has no sample) and per frame its time t' (NaN outside every segment).
 
 Units are OpenGo's: force N, acc g (gravity included), CoP -0.5..0.5 of the insole. WearGait-PD's acc in m/s^2 is
@@ -174,8 +175,29 @@ def read_wgpd(data_dir, name, take):
     return out
 
 
+def read_step2motion(data_dir, name, take):
+    """The OpenGo text export on its native 100 Hz grid (audits.step2motion.data.read_insole(): missing rows back as
+    empty frames), the six channels in OpenGo's order. The foot's correction places it on the BVH reference clock."""
+    from audits.step2motion.data import INSOLE_FPS, read_insole
+    ins = read_insole(resolve(data_dir) / take['file'])
+    out = {}
+    for foot in FEET:
+        d = ins['insoles'][foot]
+        cols = txt_columns(TXT_SIDE[foot])
+        x = d['values'][:, [d['columns'].index(c) for c in cols]].astype(np.float64, copy=False)
+        out[foot] = (x, INSOLE_FPS)
+    return out
+
+
 READERS = dict(hgom=read_hgom, humaps=read_humaps, kedl=read_kedl, prism=read_prism, underpressure=read_underpressure,
-               wgpd=read_wgpd)
+               wgpd=read_wgpd, step2motion=read_step2motion)
+
+
+def take_subject(dataset, name):
+    """The subject a take belongs to (the corpus's split unit). STEP2MOTION's ``01`` and ``01_2`` directories are two
+    parts of the same subject's 25-minute recording, so the trailing ``_2`` must not create a second subject."""
+    subject = name.split('/')[0]
+    return subject.split('_')[0] if dataset == 'step2motion' else subject
 
 
 def take_pairs(dataset, take):
@@ -186,6 +208,9 @@ def take_pairs(dataset, take):
     if dataset == 'kedl':
         p = take.get('feet') or {}
         return p, {f: -p[f]['delta_s'] for f in FEET if p.get(f)}
+    if dataset == 'step2motion':
+        p = take.get('pairs') or {}
+        return p, {f: -take['delta_s'] for f in p if f in FEET}
     if dataset == 'wgpd':
         st = take.get('status') or {}
         if st.get('label') != 'corrected':
@@ -282,7 +307,7 @@ def build(cfg, datasets=None):
                 if note:
                     notes[note.split(':')[0]] = notes.get(note.split(':')[0], 0) + 1
                 for k, (L, R, t0) in enumerate(runs):
-                    rows.append(dict(dataset=dset, subject=name.split('/')[0], take=name, run=k, start=at,
+                    rows.append(dict(dataset=dset, subject=take_subject(dset, name), take=name, run=k, start=at,
                                      length=len(L), t0_s=t0))
                     Ls.append(L)
                     Rs.append(R)

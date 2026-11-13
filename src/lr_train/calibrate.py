@@ -25,7 +25,7 @@ from . import corpus
 from .settings import resolve
 from audit_core import lr_audit as _lr_audit
 from audit_core.lr_score import FEATURES, Scorer, features
-from audit_core.lr_windows import locks, split_subjects, stride_s
+from audit_core.lr_windows import locks, stride_s
 
 from audit_core.lr_audit import MODELS, predict, signed
 sigmoid = _lr_audit.sigmoid
@@ -41,11 +41,28 @@ def wide_span(cfg):
     return (cfg['session']['span_ms'] + max(e['shifts_ms'] + e['large_shifts_ms'])) // cfg['data']['grid_ms']
 
 
+def saved_split(model, table):
+    """The subject split saved with the trained bundle, as (dataset, subject) -> train/val/test.
+
+    Calibration and evaluation must use the split the encoder was trained on; recomputing it from the current config
+    would silently move a subject to the other side after a config reorder or a seed/split edit."""
+    path = resolve(model) / 'split.csv'
+    try:
+        saved = pd.read_csv(path, dtype={'dataset': str, 'subject': str})
+    except FileNotFoundError as exc:
+        raise SystemExit(f'{path}: the trained bundle has no saved subject split') from exc
+    split = {(row.dataset, row.subject): row.split for row in saved.itertuples()}
+    missing = set(zip(table['dataset'], table['subject'])) - set(split)
+    if missing:
+        raise SystemExit(f'{path}: the saved split does not cover {len(missing)} corpus subjects')
+    return split
+
+
 def held_out_sessions(cfg, which):
     """[(dataset, subject, take, L, R)] of split ``which``: runs cut into session_s pieces, capped per dataset."""
     data = corpus.load(cfg, frozen_model=resolve(cfg['paths']['out']))
     table = pd.concat([t for _, _, t in data.values()], ignore_index=True)
-    split = split_subjects(table, cfg)
+    split = saved_split(cfg['paths']['out'], table)
     n = int(cfg['evaluation']['session_s'] * 1000 / cfg['data']['grid_ms'])
     rng = np.random.default_rng(cfg['data']['seed'] + (1 if which == 'test' else 2))
     out = []

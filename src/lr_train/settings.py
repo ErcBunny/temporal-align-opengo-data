@@ -17,7 +17,7 @@ from audit_core import configspec as _configspec, runner as _runner
 from audit_core.opengo import CHANNELS
 
 # The audits whose alignment files and raw data the training corpus is built from.
-DATASETS = ('hgom', 'humaps', 'kedl', 'prism', 'underpressure', 'wgpd')
+DATASETS = ('hgom', 'humaps', 'kedl', 'prism', 'underpressure', 'wgpd', 'step2motion')
 
 # Shared path/worker helpers, also used by the corpus builder.
 resolve = _configspec.resolve
