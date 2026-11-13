@@ -10,7 +10,7 @@ The audits share their OpenGo format and segment-interpolation helpers internall
 This script keeps its own implementations so a release has no repository-package
 dependency; reconstruction tests check their frame grids and saved mappings together.
 
-For the reference-based audits with segment mappings (hgom, humaps, kedl, prism, underpressure, wgpd, step2motion, whip),
+For the reference-based audits with segment mappings (castellaz, hgom, humaps, kedl, prism, underpressure, wgpd, step2motion, whip),
 the model.breakpoint_search and model.fine_search descriptions and the breakpoints.min_common_s setting document
 how the audit estimated its segments. Reconstruction applies the saved segment mappings; it does not rerun that search.
 Per-segment rate_search records adaptive grid spacing, plateau sampling and the original frozen support box.
@@ -48,6 +48,7 @@ DATA_DIR is the dataset's own root, as downloaded and extracted (the alignment f
 dataset, how to lay it out and what the authors' code is; none of it is needed here):
 
     prism          .../prism                    (subjNNN/takeNNN.pkl)
+    castellaz      DATA_DIR                    (Subject*/raw/{PI,MVN,FS}/dataFiles; extracted Data/ root)
     whip           DATA_DIR                    (<sequence>/actions/<action>.tar; published data/ root)
     step2motion    .../step2motion              (<recording>/<take>.txt, same-name .json and .bvh)
     humaps         .../humaps                   (Pressure/, IMU/, Motion_Capture/)
@@ -71,6 +72,9 @@ not and why) and "caveats" (the takes to treat with care).
 The correction (every dataset): a sample of a stream at frame i (t = i / fps) of segment j belongs at reference time
 t' = t - offset_ms / 1000 - rate_ppm * 1e-6 * (t - centre_s) (rate_ppm 0 where null), plus a dataset's own origin
 (hgom: insole_origin_s; kedl and step2motion: -delta_s). UnderPressure gives each segment's exact line instead (xsens_time_s).
+Castellaz first reproduces the saved one-based author crop and linear drift on the raw Moticon row order, then applies
+the per-foot insole correction to the Moticon columns and the per-foot ForceShoe correction to both ForceShoe sensors'
+columns. The author-synchronized 100 Hz grid stays the reference; ForceShoe is no longer left at a fixed placement.
 
 Reporting and decision_metrics describe audit diagnostics. Reconstruction uses the original frame
 grids and correction fields, and accepts releases with or without that metadata.
@@ -109,11 +113,15 @@ def segment_times(segments, n, fps, origin=0.0):
     return out, seg
 
 
-def resample(values, times, seg, grid):
+def resample(values, times, seg, grid, *, endpoint_tolerance=True, missing='neighbors'):
     """``values`` (frames, columns; NaN where a frame has no data) whose frames belong at ``times`` (segment_times())
     onto the reference times ``grid``: per column, linear interpolation within each segment only; NaN where no
     segment reaches, or next to a frame without data (nothing is made up across a gap). Where two segments reach the
-    same times (a positive step), the later one wins."""
+    same times (a positive step), the later one wins. ``endpoint_tolerance=False`` selects strict interval
+    bounds; ``missing='propagate'`` also preserves NaN neighbours and isolated exact knots, matching the
+    shared audit warp's default endpoint tolerance. The default retains older releases' neighbour policy."""
+    if missing not in ('neighbors', 'propagate'):
+        raise ValueError('Unknown reconstruction missing-sample policy')
     values = np.asarray(values, np.float64).reshape(len(values), -1)
     out = np.full((len(grid), values.shape[1]), np.nan)
     for k in np.unique(seg[seg >= 0]):
@@ -121,7 +129,7 @@ def resample(values, times, seg, grid):
         tt = times[idx]
         # Origin/offset subtraction can put an endpoint a few ulps away from
         # its identical output-grid time. Include that sample without extrapolation.
-        eps = 32 * np.finfo(float).eps * max(1.0, np.max(np.abs(tt)))
+        eps = 32 * np.finfo(float).eps * max(1.0, np.max(np.abs(tt))) if endpoint_tolerance else 0.
         inside = np.flatnonzero((grid >= tt[0] - eps) & (grid <= tt[-1] + eps))
         query = np.clip(grid[inside], tt[0], tt[-1])
         out[inside] = np.nan  # a later segment owns even its missing observations
@@ -134,6 +142,9 @@ def resample(values, times, seg, grid):
                 j = np.flatnonzero(ok)[0]
                 exact = np.abs(query-tt[j]) <= eps
                 out[inside[exact], c] = v[j]
+                continue
+            if missing == 'propagate':
+                out[inside, c] = np.interp(query, tt, v)
                 continue
             near = np.interp(query, tt, ok.astype(float)) > 1 - 1e-9
             out[inside[near], c] = np.interp(query[near], tt[ok], v[ok])
@@ -229,6 +240,51 @@ def rebuild_prism(align, data_dir, take, **_):
                     y = resample(x.reshape(n, -1), times, seg, grid)
                 for c in range(y.shape[1]):
                     out[f'{label}[{c}]'] = y[:, c]
+    return pd.DataFrame(out)
+
+
+# ----------------------------------------------------------------------------------------------------------------------
+# CASTELLAZ: author crop/drift on the Moticon rows, then independent insole and ForceShoe corrections
+# ----------------------------------------------------------------------------------------------------------------------
+def rebuild_castellaz(align, data_dir, take, **kwargs):
+    """Saved author insole placement plus per-foot insole and ForceShoe residual maps."""
+    t = align['takes'][take]
+    path = Path(data_dir) / t['file']
+    source = text_export(path)
+    sync, fps, n = t['author_sync'], t['fps'], t['n_frames']
+    grid = np.arange(n) / fps
+    out = {'time_s': grid}
+    delay = sync['insole']
+    start = delay['initial_delay_frames'] - 1
+    query = np.arange(n) / (1 + delay['final_shift_frames'] / (n - 1))
+    for foot, side in (('L_Foot', 'left '), ('R_Foot', 'right ')):
+        cols = columns(source, side)
+        raw = source[cols].to_numpy(float)[start:start + n]
+        if len(raw) != n:
+            raise ValueError('Author insole crop differs from the audited recording')
+        baseline = np.column_stack([np.interp(query, np.arange(n), x, left=np.nan, right=np.nan)
+                                    for x in raw.T])
+        times, seg = segment_times(t['pairs'][foot]['segments'], n, fps)
+        y = resample(baseline, times, seg, grid, missing='propagate')
+        out.update({c: y[:, j] for j, c in enumerate(cols)})
+    for foot in ('L_Foot', 'R_Foot'):
+        corr = t['pairs'][f'{foot[0]}_ForceShoe']['segments']
+        times, seg = segment_times(corr, n, fps)
+        for serial in t['forceshoe_serials'][foot].values():
+            table = pd.read_csv(path.parents[2] / 'FS/dataFiles' / (serial + '.txt'),
+                                sep='\t', comment='/', index_col=False)
+            counter = table.Counter.to_numpy(np.int64)
+            step = np.diff(counter) % 65536
+            if (step == 0).any() or (step > 32768).any():
+                raise ValueError('Invalid ForceShoe packet counter')
+            frame = np.r_[0, np.cumsum(step)]
+            cols = [c for c in table if not c.startswith('Unnamed') and c != 'Counter']
+            x = np.full((int(frame[-1]) + 1, len(cols)), np.nan)
+            x[frame] = table[cols].to_numpy(float)
+            if len(x) != n:
+                raise ValueError('ForceShoe frame grid differs from the audited recording')
+            y = resample(x, times, seg, grid, missing='propagate')
+            out.update({f'ForceShoe/{serial}/{c}': y[:, j] for j, c in enumerate(cols)})
     return pd.DataFrame(out)
 
 
@@ -590,7 +646,7 @@ def rebuild_gaitvibe(align, data_dir, take, **_):
 
 
 # ----------------------------------------------------------------------------------------------------------------------
-REBUILD = dict(whip=rebuild_whip, step2motion=rebuild_step2motion, prism=rebuild_prism, humaps=rebuild_humaps, underpressure=rebuild_underpressure, wgpd=rebuild_wgpd,
+REBUILD = dict(castellaz=rebuild_castellaz, whip=rebuild_whip, step2motion=rebuild_step2motion, prism=rebuild_prism, humaps=rebuild_humaps, underpressure=rebuild_underpressure, wgpd=rebuild_wgpd,
                kedl=rebuild_kedl, hgom=rebuild_hgom, imbalansense=rebuild_imbalansense,
                gaitvibe=rebuild_gaitvibe, wipperman=rebuild_gaitvibe)
 

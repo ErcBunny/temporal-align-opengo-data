@@ -147,12 +147,13 @@ def write_figure(fig, path, post_script, head, bar, root=None):
 
 
 def write_pages(out_dir, subj, take, panels, title, search_title, prev_name, next_name, view_toggle, banner='',
-                svg_max_points=None, pending_metadata=False):
+                svg_max_points=None, pending_metadata=False, max_points=None):
     """A take's page (<out_dir>/<subj>/<take>.html: the panels on the time axis under the toolbar, ``title``)
     and its correction-search page (<take>_search.html: the wide panels, ``search_title``; none when that is
     None). ``panels``: a takefigure.Panels; ``view_toggle``: the curves toggle (curve_toggle()); ``banner``:
     HTML above both bars; curves with at most ``svg_max_points`` points are drawn as SVG instead of WebGL
-    (whatever the browser's WebGL does). Returns the take page's path."""
+    (whatever the browser's WebGL does). ``max_points`` decimates long time curves for display only
+    (figures.display_curve); the search page keeps its full heatmap. Returns the take page's path."""
     from .reporting import summary_html
     reporting_banner = (PENDING_REPORTING if pending_metadata else
                         summary_html(getattr(panels, 'reporting', {}), getattr(panels, 'withheld', {})))
@@ -160,7 +161,7 @@ def write_pages(out_dir, subj, take, panels, title, search_title, prev_name, nex
     out = out_dir / subj / f'{take}.html'
     out.parent.mkdir(parents=True, exist_ok=True)
     timed, wide = panels.timed(), panels.wide()
-    fig = figures.render_plotly(timed, title, P.CURVES)
+    fig = figures.render_plotly(timed, title, P.CURVES, max_points=max_points)
     if svg_max_points:
         fig = go.Figure([go.Scatter({k: v for k, v in tr.to_plotly_json().items() if k != 'type'},
                                     **figures.checks())

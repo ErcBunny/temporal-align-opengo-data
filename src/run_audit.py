@@ -9,8 +9,8 @@ Usage
     python src/run_audit.py cfg/audit_hgom.yaml
     python src/run_audit.py cfg/audit_gaitvibe.yaml [stage ...]
 
-The configs, one per audit: cfg/audit_<dataset>.yaml for gaitvibe, hgom, humaps, imbalansense, kedl, prism,
-step2motion, underpressure, wgpd, whip and wipperman. The stages of an audit run in order, all by default: GaitVibe and
+The configs, one per audit: cfg/audit_<dataset>.yaml for castellaz, gaitvibe, hgom, humaps, imbalansense, kedl,
+prism, step2motion, underpressure, wgpd, whip and wipperman. The stages of an audit run in order, all by default: GaitVibe and
 Wipperman take model, fit, report and pages; ImbalanSense takes corpus, train, calibrate, evaluate, readoff,
 imbalansense, report and pages. The other audits have none and run in one go.
 

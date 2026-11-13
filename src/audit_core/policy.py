@@ -8,8 +8,11 @@ import numpy as np
 
 POSITION_DERIVATIVE_ORDER = 2
 NATIVE_REFERENCE_FPS = dict(hgom=100., humaps=120., kedl=128., prism=100.,
-    underpressure=240., wgpd=100., step2motion=25., whip=30.)
-REFERENCE_AUDITS = ('hgom', 'humaps', 'kedl', 'prism', 'underpressure', 'wgpd', 'step2motion', 'whip')
+    underpressure=240., wgpd=100., step2motion=25., whip=30.,
+    # the author-synchronized ForceShoe grid: the native 120 Hz MVN is resampled to 100 Hz
+    castellaz=100.)
+REFERENCE_AUDITS = ('hgom', 'humaps', 'kedl', 'prism', 'underpressure', 'wgpd', 'step2motion', 'whip',
+                    'castellaz')
 LOW_RATE_MAX_FPS = 30.
 FILTER_ORDER = 4
 EDGE_S = .2
@@ -34,6 +37,20 @@ EXCEPTIONS = {
         reason='TTL/stride-limited walkway validation; separate from the foot correction search.'),
         dict(parameter='walkway_xsens.rate_ppm', value=dict(min=-2000, max=2000, coarse_step=200, fine_step=20),
         reason='TTL/stride-limited walkway validation has its own clock and search grid; it does not select the foot map.')],
+    'castellaz': [
+        dict(parameter='omc.lowpass_hz', value=5.,
+        reason='The reference is the author-synchronized MVN inertial model, not optical marker kinematics; '
+               'the residual timing comparison keeps the same 5 Hz band as the force validation.'),
+        dict(parameter='omc.glitch_window_s', value=.08,
+        reason='MVN model position steps at the author-synchronized 100 Hz grid; a wider Hampel window removes '
+               'model tracking jumps while staying short against gait dynamics.'),
+        dict(parameter='signals.ncc_lowpass_hz', value=5.,
+        reason='Force checks compare against an inertial-model CoM and shoe-local Fz; the diagnostic avoids '
+               'claiming force harmonics above the 5 Hz band shared with the reference derivatives.'),
+        dict(parameter='correction.rate_ppm', value=dict(min=-2000, max=2000, coarse_step=100, fine_step=5),
+        reason='The author synchronization already removes the inter-system drift; the residual map searches '
+               'only sub-frame clock error, so the ±10000 ppm common grid could admit spurious peaks.'),
+    ],
 }
 
 
@@ -105,7 +122,8 @@ def describe(settings):
                   reference_passes=dict(acc=differences, angvel=1),
                   sensor_passes=dict(acc=differences, angvel=1) if enabled else dict(acc=0, angvel=0), sensor_kernel=bool(enabled))] if name == 'hgom' else
              [stage('foot_alignment', 'measured_inertial' if name == 'wgpd' else
-                   'position_derived_inertial' if name == 'underpressure' else 'position_derived_optical_or_bvh',
+                   'position_derived_inertial' if name in ('underpressure', 'castellaz') else
+                   'position_derived_optical_or_bvh',
                    name != 'wgpd')] if name in REFERENCE_AUDITS else [])
     if name in ('humaps', 'prism'):
         roles.append(stage('site_alignment', 'position_derived_optical', True))
@@ -131,6 +149,8 @@ def describe(settings):
             settings={k: v for k, v in optical.items() if k.startswith('glitch') or k.startswith('jump')}))
     if name == 'underpressure':
         extra.append(dict(stage='position_derivative', reason='Inertial reconstruction has no optical marker swaps; no marker Hampel is applied. Position to acceleration uses exactly two derivatives.'))
+    if name == 'castellaz':
+        extra.append(dict(stage='force_shoe_timing', reason='The posterior ForceShoe IMU is fitted independently to MVN; the anterior sensor contributes only to the force sum.'))
     return dict(analysis_bandwidth='Default policy: 5 Hz if native reference fps <= 30; 7 Hz otherwise; order 4.',
         acceleration_frames='Raw body-frame measured IMU acceleration shares the selected world/body policy. '
             'Already-world and position-derived vectors retain their frames; angular speed uses body components.',
@@ -152,6 +172,14 @@ def describe(settings):
         learned_short_sweep=settings.get(name, {}).get('short_sweep'))
 
 
+def _expected(name, parameter, default):
+    """The audit's declared value for a checked parameter (EXCEPTIONS), else the shared default."""
+    for entry in EXCEPTIONS.get(name, []):
+        if entry['parameter'] == parameter and 'value' in entry:
+            return entry['value']
+    return default
+
+
 def validate_defaults(settings, native_reference_fps=None):
     """Check shipped defaults, without restricting intentionally custom configs."""
     name = settings['audit']
@@ -168,24 +196,28 @@ def validate_defaults(settings, native_reference_fps=None):
             assert settings[name]['short_sweep'] == dict(enabled=True, span_ms=400)
         return
     diagnostic = settings['newton'] if name == 'hgom' else settings['signals']
-    assert diagnostic['lowpass_hz' if name == 'hgom' else 'ncc_lowpass_hz'] == (5. if native_reference_fps <= 30 else 10.)
+    diagnostic_section = 'newton' if name == 'hgom' else 'signals'
+    diagnostic_key = 'lowpass_hz' if name == 'hgom' else 'ncc_lowpass_hz'
+    assert diagnostic[diagnostic_key] == _expected(
+        name, f'{diagnostic_section}.{diagnostic_key}',
+        5. if native_reference_fps <= 30 else 10.)
     assert diagnostic['lowpass_order' if name == 'hgom' else 'ncc_lowpass_order'] == FILTER_ORDER
     cut = analysis_cutoff_hz(native_reference_fps)
     section, key = ('methods', 'fit_lowpass_hz') if name == 'wgpd' else (
         ('xsens', 'lowpass_hz') if name == 'underpressure' else
         ('smoothing', 'lowpass_hz') if name == 'hgom' else ('omc', 'lowpass_hz'))
-    assert settings[section][key] == cut, (name, section, key)
+    assert settings[section][key] == _expected(name, f'{section}.{key}', cut), (name, section, key)
     order_key = 'fit_lowpass_order' if name == 'wgpd' else 'lowpass_order'
     assert settings[section][order_key] == FILTER_ORDER
     assert settings['reporting']['edge_guard_s'] == EDGE_S
     assert settings['breakpoints']['edge_s'] == EDGE_S
-    assert settings['breakpoints']['max_shift_s'] == (2. if name == 'wgpd' else MAX_SHIFT_S)
-    assert settings['correction']['rate_ppm'] == RATE_GRID
+    assert settings['breakpoints']['max_shift_s'] == _expected(name, 'breakpoints.max_shift_s', MAX_SHIFT_S)
+    assert settings['correction']['rate_ppm'] == _expected(name, 'correction.rate_ppm', RATE_GRID)
     assert settings['correction'].get('site_rate_ppm', RATE_GRID) == RATE_GRID
     assert settings['correction']['offset_ms'] == OFFSET_GRID
     if name not in ('wgpd', 'underpressure'):
         omc = settings['omc']
-        assert omc['glitch_window_s'] == HAMPEL_HALF_WINDOW_S
+        assert omc['glitch_window_s'] == _expected(name, 'omc.glitch_window_s', HAMPEL_HALF_WINDOW_S)
         assert omc['glitch_sigmas'] == HAMPEL_SIGMAS
         assert omc['vector_hampel'] == 'rotation_invariant'
         if 'dropout_margin_s' in omc:

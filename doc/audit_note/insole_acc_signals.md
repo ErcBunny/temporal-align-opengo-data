@@ -1,9 +1,9 @@
 # 实测 IMU 加速度信号选择
 
-PRISM、HUMAPS-4D、KEDL、HGOM、UnderPressure、WearGait-PD、Step2Motion 和 WHIP 的参考式审计通过
+Castellaz、PRISM、HUMAPS-4D、KEDL、HGOM、UnderPressure、WearGait-PD、Step2Motion 和 WHIP 的参考式审计通过
 `methods.insole_acc_signal` 选择所有原始实测 IMU 用于断点搜索、校正、NCC 和残差的加速度模长。
-配置键名为 `methods.insole_acc_signal`，作用范围包括鞋垫、WGPD Xsens DorsalFoot、HGOM Physilog，
-以及 HUMAPS Delsys 站点。HUMAPS 陀螺仪只用于姿态估计，站点拟合仍只有 acc 通道。
+配置键名为 `methods.insole_acc_signal`，作用范围包括鞋垫、Castellaz ForceShoe IMU、WGPD Xsens DorsalFoot、
+HGOM Physilog，以及 HUMAPS Delsys 站点。HUMAPS 陀螺仪只用于姿态估计，站点拟合仍只有 acc 通道。
 在对应的 `cfg/audit_<dataset>.yaml` 中设置：
 
 ```yaml

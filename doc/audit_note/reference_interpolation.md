@@ -28,6 +28,7 @@ alignment 中的 `settings.correction.reference_upsample` 只作估计元数据�
 构造掩码只包含原始有限观测及该参考源声明的质量限制。录制边缘与查询准入另存为掩码，
 不改变任何已构造的样条系数。参考保留原生帧率、时钟原点及仿射时钟变换；
 HUMAPS、KEDL、HGOM、UnderPressure、STEP2MOTION 均直接查询原生参考。
+Castellaz 在作者同步固定的 100 Hz MVN 网格上直接查询，鞋垫与 ForceShoe 两套 pair 共用同一参考。
 断点整帧提案可以读取显式传感器网格视图；精搜、候选比较、peak margin 和报告不在该视图上再次建样条。
 精搜冻结整个搜索盒子共同有效的传感器样本；扩大盒子重新选样并重算全盒。
 
@@ -108,16 +109,18 @@ L/R 缺样与候选比较：允许的内部短缺口插补后，左右脚分别�
 向量先逐轴滤波，再取模。HGOM 鞋垫对 Physilog、WGPD 鞋垫对 Xsens 都是测量信号对，
 两侧各低通一次，无导数匹配核；HGOM 的 Physilog 对 OMC 阶段仍按位置求导参考匹配。
 
-所有位置求导参考，包括 UnderPressure，acc 每次求导前低通，共两次；角速度低通一次。
+所有位置求导参考，包括 UnderPressure 和 Castellaz，acc 每次求导前低通，共两次；角速度低通一次。
 传感器端重复对应次数的低通和经验 `[1,4,1]/6` 匹配核。核间距使用原生参考帧步长，
 不会因传感器重采样改变；它是平滑近似，不是中心差分的精确传递函数。
 光学/BVH 路径使用旋转不变 Hampel，4σ，半窗口 0.04 秒且不少于两帧；
 测量 IMU 和 UnderPressure 的惯性解算参考不套用光学异常步替换。
+Castellaz 的 MVN 模型位置使用更宽的 Hampel 半窗口以去除模型跟踪跳变；该例外与数值随 alignment 的 `model.preprocessing.parameter_policy` 发布。
 
 估计与报告各自在原生时钟上保护记录首尾 0.2 秒。光学/BVH 足部姿态缺失保护为 0.3 秒。
 各 foot/site 的 rate 网格统一为 ±10000 ppm，粗步长 100、细步长 5 ppm；
 已有稀疏平台细化继续启用，下限 0.5 ppm。offset 网格统一为 ±50 ms，粗步长 4、细步长 0.5 ms。
 断点 lag 半径统一为 0.5 秒；WGPD 为 2 秒，以覆盖个别记录超出常规范围的发布偏移。
+Castellaz 的作者同步已去除主要系统漂移，其 rate 网格、拟合带宽和验证带宽按残余误差收窄；例外理由随 alignment 发布。
 WPD 的人工负控制不作为扩大范围的依据。
 
 保留的来源差异包括 HGOM HEE/AJC/TOE 与 KEDL LM/1MT/5MT 的不同三角形条件阈值、
@@ -153,4 +156,4 @@ PRISM 发布的站点加速度已在世界系，保留其坐标，不再做第�
 
 参考审计的鞋垫／参考对及适用的站点对统一经过共享拟合入口：WHIP 与 Step2Motion 使用 `pipeline.fit_sensor_pair`（内部调用 `pipeline.fit_pair`），其余参考审计直接调用 `pipeline.fit_pair`。该入口依次执行断点提议、逐候选拟合、漂移合并及最终候选比较。粗搜索的每个候选继续使用自己的有效样本；共同支持只用于具体最终映射的比较。普通足部指标统一通过 `pipeline.pair_result` 生成。
 
-数据集适配层保留时钟与源格式的处理：HGOM 的鞋垫→Physilog 与 master→QTM 两阶段关系、KEDL 的作者起点与 suit 时钟聚合、UnderPressure 的作者仿射映射及扩展帧轴、WGPD 的独立步道验证。HGOM master→QTM 依赖杆撞击锚点，继续使用专用估计器。UnderPressure 的位置求导与角速度调用共享 `sigproc` 算法，局部函数只传入参考类型对应的参数；惯性重建位置不应用光学标记跳点处理。配置中 `omc`、`xsens`、`smoothing` 表示不同物理源，实际滤波与拟合使用共享实现。
+数据集适配层保留时钟与源格式的处理：HGOM 的鞋垫→Physilog 与 master→QTM 两阶段关系、KEDL 的作者起点与 suit 时钟聚合、UnderPressure 的作者仿射映射及扩展帧轴、Castellaz 的作者一基裁剪与线性漂移、WGPD 的独立步道验证。HGOM master→QTM 依赖杆撞击锚点，继续使用专用估计器。UnderPressure 的位置求导与角速度调用共享 `sigproc` 算法，局部函数只传入参考类型对应的参数；惯性重建位置不应用光学标记跳点处理。配置中 `omc`、`xsens`、`smoothing` 表示不同物理源，实际滤波与拟合使用共享实现。

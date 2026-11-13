@@ -109,6 +109,46 @@ def plot_array(values):
     return out
 
 
+def display_curve(x, y, max_points=None):
+    """A display-only decimation of one page curve; never used for fitting, metrics or reports.
+
+    Finite runs are decimated separately (a NaN gap stays a gap). Each run keeps its first and
+    last sample and the min/max sample of each bin, so spikes survive; the total stays near
+    ``max_points``. Callers embed the result in the page, not in any estimation array.
+    """
+    x, y = np.asarray(x), np.asarray(y)
+    if max_points is None or max_points <= 0 or len(y) <= max_points or y.ndim != 1:
+        return x, y
+    index = np.flatnonzero(np.isfinite(y))
+    if not len(index):
+        return x, y
+    runs = np.split(index, np.flatnonzero(np.diff(index) > 1) + 1)
+    total = sum(len(r) for r in runs)
+    out_x, out_y = [], []
+    for k, run in enumerate(runs):
+        budget = max(2, int(max_points * len(run) / total))
+        if len(run) <= budget:
+            chosen = run
+        else:
+            bins = max(1, budget // 2)
+            edges = np.linspace(0, len(run), bins + 1).astype(int)
+            keep = {int(run[0]), int(run[-1])}
+            for a, b in zip(edges[:-1], edges[1:]):
+                if b <= a:
+                    continue
+                part = run[a:b]
+                values = y[part]
+                keep.add(int(part[np.argmin(values)]))
+                keep.add(int(part[np.argmax(values)]))
+            chosen = np.array(sorted(keep), dtype=int)
+        out_x.extend(x[chosen])
+        out_y.extend(y[chosen])
+        if k + 1 < len(runs):
+            out_x.append((x[run[-1]] + x[runs[k + 1][0]]) / 2)
+            out_y.append(np.nan)
+    return np.asarray(out_x), np.asarray(out_y)
+
+
 def line(x, y, label, color, width=1, group=None, showlegend=True, dash=None, hover=True, ends=False, view=None):
     """A curve; curves sharing a legend ``group`` show / hide together (one legend entry). ``hover``: False for
     a curve over a heatmap, whose cells the cursor should report instead. ``ends``: a marker on its first and
@@ -465,7 +505,7 @@ def wrapped(text, width=TITLE_WRAP_CHARS):
     return out
 
 
-def render_plotly(panels, title=None, view=None):
+def render_plotly(panels, title=None, view=None, max_points=None):
     """An interactive plotly figure of the panels, a subplot per panel and row: on the shared time axis
     (zoom / pan together; the cursor line and values on), or wide ('col': 'wide': its own x axis, its
     colorbar right of it); each row with its own legend to its right (click an entry to hide it). The
@@ -555,7 +595,8 @@ def render_plotly(panels, title=None, view=None):
             legendgroup = ln['group'] or (f'ends {suffix} {i}' if ln['ends'] else None)
             # a curve of one view: the toolbar's toggle finds it by its meta
             in_view = dict(meta=ln['view'], visible=ln['view'] == view) if ln['view'] and view else {}
-            fig.add_trace(scatter(x=plot_array(ln['x']), y=plot_array(ln['y']),
+            dx, dy = display_curve(ln['x'], ln['y'], max_points) if p['col'] is None else (ln['x'], ln['y'])
+            fig.add_trace(scatter(x=plot_array(dx), y=plot_array(dy),
                                   mode='lines', name=ln['label'],
                                   line=dict(color=ln['color'], width=ln['width'], dash=ln['dash']),
                                   legendgroup=legendgroup, showlegend=ln['showlegend'],

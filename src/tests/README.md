@@ -177,6 +177,16 @@ dorsal z for both feet under rigid motion, configurable local offsets, missing
 and degenerate pose support, and HGOM's independent HEE/TOE/FMH plate assignment.
 KEDL and HGOM execution configs use `omc.foot_offset_m`. Saved maps still reconstruct.
 
+Castellaz coverage (`test_castellaz.py`) checks Moticon rows and timestamp gaps,
+ForceShoe counter rollover and shared-clock agreement, named MVNX normal frames and
+segment points, MATLAB finddelay examples, author one-based crops, terminal-delay
+slice lengths, Kaiser FIR resampling, the UnderPressure insole point and the
+ForceShoe heel extension, independent insole/ForceShoe fitting to MVN, the two
+Newton checks and the per-foot insole-vs-ForceShoe check, and standalone
+reconstruction of both maps. Set `data.dir` to the extracted `Data/` directory
+containing `Subject*/raw/`; the companion `getSubjectData.m` supplies the published
+right-force offset. MATLAB is not required.
+
 WHIP coverage (`test_whip.py`) checks the published 30 Hz TAR/NPZ reader,
 three-point foot frames and assumed sensor offset, independent per-foot maps,
 original observation support, shared pages and standalone reconstruction of all

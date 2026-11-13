@@ -3,5 +3,5 @@ package's run module (usage and main()) by the config's audit: key."""
 
 # The audits src/run_audit.py dispatches to, by the audit: key of their config (their config's file name too, by
 # convention: cfg/audit_<name>.yaml). Each package's run.py holds its main(); this tuple is only the registry.
-AUDITS = ('gaitvibe', 'hgom', 'humaps', 'imbalansense', 'kedl', 'prism', 'step2motion', 'underpressure', 'wgpd',
-          'whip', 'wipperman')
+AUDITS = ('castellaz', 'gaitvibe', 'hgom', 'humaps', 'imbalansense', 'kedl', 'prism', 'step2motion',
+          'underpressure', 'wgpd', 'whip', 'wipperman')

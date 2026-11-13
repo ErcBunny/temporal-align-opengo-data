@@ -122,7 +122,7 @@ def test_gain_views_keep_full_precision_and_undefined_relative(tmp_path):
 
 def test_reference_configs_have_empirical_edges_without_extra_gap_guards():
     import importlib
-    for ds in ['prism', 'humaps', 'kedl', 'underpressure', 'wgpd', 'hgom', 'step2motion', 'whip']:
+    for ds in ['castellaz', 'prism', 'humaps', 'kedl', 'underpressure', 'wgpd', 'hgom', 'step2motion', 'whip']:
         settings = importlib.import_module(f'audits.{ds}.settings')
         _, cfg = settings.load_config(ROOT / f'cfg/audit_{ds}.yaml')
         assert cfg['REPORT_EDGE_S'] == .2
@@ -190,7 +190,7 @@ def test_named_states_do_not_depend_on_json_object_key_order():
     assert result['median_ncc'] == dict(released=.2, corrected=.8)
 
 
-@pytest.mark.parametrize('dataset', ['prism', 'humaps', 'kedl', 'underpressure', 'wgpd', 'hgom', 'step2motion', 'whip'])
+@pytest.mark.parametrize('dataset', ['castellaz', 'prism', 'humaps', 'kedl', 'underpressure', 'wgpd', 'hgom', 'step2motion', 'whip'])
 def test_generated_dataset_reporting_contract(dataset):
     """Exercise real serialized releases without tracking data or generated fixtures."""
     import json
@@ -234,7 +234,7 @@ def test_generated_dataset_reporting_contract(dataset):
             relative = (b - a) / abs(a) if a is not None and b is not None and a != 0 else None
             assert metric['relative_ncc_gain'] == relative
     assert len(inventory) >= {'prism': 9, 'humaps': 9, 'kedl': 32, 'underpressure': 8,
-                              'wgpd': 11, 'hgom': 7, 'step2motion': 7, 'whip': 7}[dataset]
+                              'wgpd': 11, 'hgom': 7, 'step2motion': 7, 'whip': 7, 'castellaz': 9}[dataset]
     assert any(key.endswith('L_Foot.pair') for key in inventory)
     assert any(key.endswith('R_Foot.pair') for key in inventory)
     assert 'ball' not in {key.split('.')[-1] for key in inventory}

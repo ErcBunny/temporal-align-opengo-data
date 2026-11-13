@@ -113,7 +113,7 @@ def test_all_missing_diagnostic_has_a_finite_axis_and_explanation():
     assert p['ylim'] == (-.03, 1.05) and 'No full supported' in p['note']
 
 
-@pytest.mark.parametrize('dataset', ['prism', 'humaps', 'kedl', 'underpressure', 'wgpd'])
+@pytest.mark.parametrize('dataset', ['castellaz', 'prism', 'humaps', 'kedl', 'underpressure', 'wgpd'])
 def test_shared_gap_configuration(dataset, tmp_path):
     module = importlib.import_module(f'audits.{dataset}.settings')
     path = ROOT / f'cfg/audit_{dataset}.yaml'

@@ -23,7 +23,8 @@ spec = importlib.util.spec_from_file_location('reconstruct', ROOT / 'src' / 'rec
 rc = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(rc)
 
-DATA = {'hgom': 'data/public/hgom/researchdata', 'humaps': 'data/public/humaps',
+DATA = {'castellaz': 'data/public/castellaz/4TU_repo/Data',
+        'hgom': 'data/public/hgom/researchdata', 'humaps': 'data/public/humaps',
         'kedl': 'data/public/kedl/Processed_data', 'prism': 'data/public/prism',
         'underpressure': 'data/public/underpressure', 'wgpd': 'data/public/wgpd',
         'imbalansense': 'data/public/imbalansense', 'gaitvibe': 'data/public/GaitVibe',
@@ -65,6 +66,54 @@ def test_every_dataset_rebuilds():
         print(f'{ds} {take}: {len(df)} rows, {df.shape[1]} columns')
     if not checked:
         pytest.skip('no reconstruction datasets available')
+
+
+def test_castellaz_native_reconstruction():
+    """Author placement plus per-foot insole and ForceShoe maps rebuild all columns."""
+    got = available('castellaz')
+    if not got:
+        return
+    path, align, root = got
+    from audits.castellaz.data import read_insole, read_shoes
+    from audits.castellaz.author_sync import apply
+    from audit_core import fitting
+    for name, take in align['takes'].items():
+        source = root / take['file']
+        ins = read_insole(source, repair_timestamps=False)
+        shoes = read_shoes(source.parents[2] / 'FS/dataFiles')
+        table = rc.rebuild_castellaz(align, root, name)
+        n = take['n_frames']
+        grid = np.arange(n) / take['fps']
+        np.testing.assert_array_equal(table['time_s'], grid)
+        expected_columns = 1
+        for foot, stream in ins['insoles'].items():
+            baseline = apply(stream['values'], n, take['author_sync']['insole'], observed=True)
+            corr = take['pairs'][foot]
+            segments = corr['segments']
+            c = dict(segs=[(s['start_frame'], s['end_frame']) for s in segments],
+                     offsets=[s['offset_ms'] for s in segments],
+                     centres=[s['centre_s'] for s in segments],
+                     rates=[s['rate_ppm'] or 0. for s in segments])
+            expected = fitting.warp(baseline, take['fps'], c, grid=grid)
+            np.testing.assert_allclose(table[stream['columns']], expected, atol=1e-6,
+                                       equal_nan=True, err_msg=name + '/' + foot)
+            expected_columns += len(stream['columns'])
+        for foot in ('L_Foot', 'R_Foot'):
+            corr = take['pairs'][f'{foot[0]}_ForceShoe']
+            segments = corr['segments']
+            c = dict(segs=[(s['start_frame'], s['end_frame']) for s in segments],
+                     offsets=[s['offset_ms'] for s in segments],
+                     centres=[s['centre_s'] for s in segments],
+                     rates=[s['rate_ppm'] or 0. for s in segments])
+            for serial in take['forceshoe_serials'][foot].values():
+                stream = shoes['sensors'][serial]
+                expected = fitting.warp(stream['values'], take['fps'], c, grid=grid)
+                cols = [f'ForceShoe/{serial}/{x}' for x in stream['columns']]
+                np.testing.assert_allclose(table[cols], expected, atol=1e-6,
+                                           equal_nan=True, err_msg=name + '/' + serial)
+                expected_columns += len(cols)
+        assert table.shape[1] == expected_columns
+    print('Castellaz: insole and ForceShoe columns reproduce the author baseline plus residual maps')
 
 
 def test_step2motion_native_reconstruction():
@@ -561,7 +610,7 @@ if __name__ == '__main__':
     for test in (test_opengo_missing_frames, test_hgom_readers, test_kedl_and_underpressure_readers,
                  test_stream_ends, test_prism_against_corpus,
                  test_imbalansense_tail, test_gaitvibe_reader, test_gaitvibe_tail, test_wipperman_reader_and_shifts,
-                 test_step2motion_native_reconstruction, test_whip_published_reconstruction, test_every_dataset_rebuilds,
+                 test_castellaz_native_reconstruction, test_step2motion_native_reconstruction, test_whip_published_reconstruction, test_every_dataset_rebuilds,
                  test_hgom_numeric_reconstruction, test_kedl_numeric_reconstruction, test_underpressure_numeric_reconstruction,
                  test_learned_all_raw_reconstruction):
         try:

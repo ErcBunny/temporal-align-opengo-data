@@ -28,6 +28,15 @@ def test_all_shipped_configs_and_release_policy(name):
         assert meta['learned_short_sweep'] == dict(enabled=True, span_ms=400)
     else:
         assert bool(meta['reference_roles'])
+        assert meta['derivative_order'] == (
+            None if name == 'wgpd' else policy.POSITION_DERIVATIVE_ORDER)
+        assert meta['learned_refinement'] is None
+        if meta['hampel'] is not None:
+            assert meta['hampel']['native_fps'] == fps
+            assert meta['hampel']['half_window_frames'] == max(
+                2, round(cfg['omc']['glitch_window_s'] * fps))
+            assert meta['hampel']['effective_half_window_s'] == pytest.approx(
+                meta['hampel']['half_window_frames'] / fps)
         for group in ('breakpoints', 'correction'):
             assert meta['effective_settings'][group] == cfg[group]
 

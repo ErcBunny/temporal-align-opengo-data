@@ -48,7 +48,8 @@ HUMAPS ball 是正式契约外的单侧诊断；HGOM crop/jump/cluster、UnderPr
 `origin_s` 是评价网格索引 0 在 `clock` 所指时钟上的时刻；索引 `i` 对应
 `origin_s + i/fps`。`sensor`/`insole` 表示从该传感器记录起点计时，
 `reference` 表示从参考记录起点计时；`Xsens`、`QTM`、`native BVH`、`master Physilog`
-表示数据集声明的参考时钟。HGOM 的公共网格可在会话内较晚开始，Step2Motion 的 BVH
+表示数据集声明的参考时钟。`author-synchronized ForceShoe` 是 Castellaz 复现作者同步后的
+固定 100 Hz ForceShoe 时钟。HGOM 的公共网格可在会话内较晚开始，Step2Motion 的 BVH
 网格保留同步元数据给出的原点。KEDL 和 UnderPressure 的 `baseline_time_origin_s`
 与 `baseline_step_s` 是该评价网格到基线参考时钟的附加线性映射：
 `baseline_time_origin_s + i * baseline_step_s`，不是 `origin_s` 的替代值。
@@ -56,7 +57,10 @@ HUMAPS ball 是正式契约外的单侧诊断；HGOM crop/jump/cluster、UnderPr
 正式比较的 `kind=paired`；`role=fit` 表示用于估计的信号对，`role=validation`
 表示检查，其中 WGPD walkway 的辅助映射仍有自己的拟合过程。`before_kind` 描述实际基线：
 `released`、`author`、`officially_aligned`、`nominal_sync`、`coarse_lag`、
-`coarse_start_from_subject_median`，以及 walkway 的具体放置说明。`window_kind` 为
+`coarse_start_from_subject_median`，以及 walkway 的具体放置说明。
+Castellaz 的 `author_sync` 表示已应用作者首尾延迟及线性漂移，再比较 insole 和 ForceShoe 各自的
+残差校正；该基线使用左脚力，validation 不声明独立于初始同步。`clock` 和 `before_kind`
+是描述字段，不是穷尽枚举；数据集新增放置须同步更新其审计说明。`window_kind` 为
 `recording`、`task intervals` 或 `walkway passes`；recording 可以是多流共同网格，
 不承诺等于任一原始文件的全部帧。`status` 为 `ok`、`no common samples`、
 `insufficient samples`、`constant signal` 或 `nonfinite score`。
