@@ -1,0 +1,76 @@
+# data/public
+# Shallow snapshot (dataset root and immediate subdirectories).
+# Per-dataset contents are in README.md, section "Data".
+data/public/
+├── humaps/
+│   ├── EMG/
+│   ├── Events/
+│   ├── IMU/
+│   ├── Informations/
+│   ├── Measures/
+│   ├── Motion_Capture/
+│   ├── Pressure/
+│   ├── Semantic_Description/
+│   └── Videos/
+├── prism/
+│   ├── subj001/
+│   ├── subj002/
+│   ├── subj003/
+│   ├── subj004/
+│   ├── subj005/
+│   └── subj006/
+├── step2motion/
+│   ├── 00/
+│   ├── 01/
+│   ├── 01_2/
+│   ├── 02/
+│   ├── 03/
+│   ├── 04/
+│   ├── 05/
+│   ├── 06/
+│   └── 07/
+├── wgpd/
+│   ├── Code/
+│   ├── Version 1 (Cross-sectional)/
+│   └── Version 2 (Longitudinal)/
+├── whip/
+│   └── data/
+├── castellaz/
+│   └── 4TU_repo/
+├── hgom/
+│   └── researchdata/
+├── kedl/
+│   ├── Processed_data/
+│   └── Raw_data/
+├── underpressure/
+│   ├── S1-insoles/
+│   ├── S1-mocap-mvnx/
+│   ├── S2-insoles/
+│   ├── S2-mocap-mvnx/
+│   ├── S3-insoles/
+│   ├── S3-mocap-mvnx/
+│   ├── S4-insoles/
+│   ├── S4-mocap-mvnx/
+│   ├── S5-insoles/
+│   ├── S5-mocap-mvnx/
+│   ├── S6-insoles/
+│   ├── S6-mocap-mvnx/
+│   ├── S7-insoles/
+│   ├── S7-mocap-mvnx/
+│   ├── S8-insoles/
+│   ├── S8-mocap-mvnx/
+│   ├── S9-insoles/
+│   ├── S9-mocap-mvnx/
+│   ├── S10-insoles/
+│   └── S10-mocap-mvnx/
+├── GaitVibe/
+│   ├── MATLAB scripts/
+│   ├── Stage 1_Gait Parameter Estimation/
+│   └── Stage 2_ Kinematic and Kinetic Gait Analysis/
+├── imbalansense/
+│   ├── code/
+│   ├── extracted_features/
+│   └── raw_recordings/
+└── wipperman_digital_wearable_insole_ML/
+    ├── data/
+    └── notebooks/
