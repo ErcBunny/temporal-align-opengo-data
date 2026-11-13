@@ -93,7 +93,21 @@ for cfg in gaitvibe imbalansense wipperman; do
 done
 ```
 
-The reference audits are independent; run them concurrently if your machine has the capacity.
+The reference audits are independent. On a single-GPU machine, `run_reference_audits.sh` schedules them
+concurrently: it reserves each audit's measured peak GPU memory, starts the audits in a fixed order while
+their reservations fit `BUDGET_MIB`, and keeps at most `MAX_RUNNING` alive, so the memory-heavy audits
+serialize while the long and short audits fill the gaps. Outputs stay at their config locations
+(`audit_ws/<dataset>/`).
+
+```bash
+PYTHON=/path/to/env/bin/python bash run_reference_audits.sh
+# benchmark batch under a working directory instead of audit_ws:
+PYTHON=/path/to/env/bin/python KEEP_OUTPUT=0 OUT=scratch/reference_audits \
+    bash run_reference_audits.sh
+```
+
+The script needs bash 5.1 or newer. Its peak-memory defaults and worker caps are measured values; adjust
+them for another GPU or dataset set.
 
 A full run writes `index.html` and `<dataset>_alignment.json` under `audit_ws/<dataset>/`. Reference
 audits also support a partial run: set `data.subject` and the matching `data.take`, `data.trial` or
@@ -141,15 +155,16 @@ Details: [`doc/audit_note/`](doc/audit_note/).
 ## Layout
 
 ```text
-cfg/                  one config per audit + train_lr.yaml
-src/run_audit.py      single audit entry
-src/audits/           dataset-specific readers, fitting, pages, reports
-src/audit_core/       shared fitting, signals, reporting, pages, alignment files
-src/train_lr.py       shared L/R model entry
-src/lr_train/         corpus, training, calibration
-src/reconstruct.py    standalone reconstruction
-src/tests/            tests
-doc/audit_note/       per-dataset and method notes
+cfg/                     one config per audit + train_lr.yaml
+run_reference_audits.sh  GPU-memory-budgeted concurrent reference audits
+src/run_audit.py         single audit entry
+src/audits/              dataset-specific readers, fitting, pages, reports
+src/audit_core/          shared fitting, signals, reporting, pages, alignment files
+src/train_lr.py          shared L/R model entry
+src/lr_train/            corpus, training, calibration
+src/reconstruct.py       standalone reconstruction
+src/tests/               tests
+doc/audit_note/          per-dataset and method notes
 ```
 
 ## Tests
