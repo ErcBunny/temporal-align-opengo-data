@@ -1,5 +1,5 @@
-"""Audit GaitVibe's left/right (L/R) insole sync: the L/R alignment encoder and the P(desync) heads of the
-ImbalanSense audit applied to GaitVibe's Stage 2 OpenGo insole text exports (see the gaitvibe package:
+"""Audit GaitVibe's left/right (L/R) insole sync: the shared L/R alignment encoder and P(desync) heads prepared by
+src/train_lr.py, applied to GaitVibe's Stage 2 OpenGo insole text exports (see the gaitvibe package:
 src/audits/gaitvibe/__init__.py; the audit note: doc/audit_note/dataset/gaitvibe.md).
 
 It is dispatched by src/run_audit.py from its config's audit: key; this module holds the audit's main().

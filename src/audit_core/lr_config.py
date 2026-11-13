@@ -11,7 +11,7 @@ from .opengo import CHANNELS
 def inference_spec(dataset):
     """Common schema with the dataset's existing path and correction section names."""
     return {
-        'paths': {'out': 'path', 'model': 'path', 'model_corpus': 'path', dataset: 'path'},
+        'paths': {'out': 'path', 'model': 'path', dataset: 'path'},
         'data': {'grid_ms': int, 'channels': list_of(str), 'window_samples': int, 'min_window': int,
                  'max_gap_frames': int},
         'activity': {'min_force_std_n': float, 'min_onsets': int},

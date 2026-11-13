@@ -1,11 +1,11 @@
 """Sessions of the held-out subjects, the heads that turn a session's sweep into P(desync), and their evaluation.
 
-Sessions: the validation and test subjects' runs cut into evaluation.session_s pieces (ImbalanSense's length), at most
-evaluation.max_sessions_per_dataset per dataset and split. Each is swept once (score.Scorer.curves(), wide_span());
-every injected shift d (evaluation.shifts_ms and, beyond the sweep, evaluation.large_shifts_ms except those within
-negatives.stride_tolerance_ms of a whole or half stride of the session; both signs) is read off that curve
-(score.features()). Label: synced if |d| <= session.synced_max_ms, desynced if |d| >= session.desync_min_ms, else the
-grey zone (kept for the rates by shift, left out of fitting and of the scores).
+Sessions: the validation and test subjects' runs cut into evaluation.session_s pieces, at most
+evaluation.max_sessions_per_dataset per dataset and split. Each is swept once (audit_core.lr_score.Scorer.curves(),
+wide_span()); every injected shift d (evaluation.shifts_ms and, beyond the sweep, evaluation.large_shifts_ms except
+those within negatives.stride_tolerance_ms of a whole or half stride of the session; both signs) is read off that curve
+(audit_core.lr_score.features()). Label: synced if |d| <= session.synced_max_ms, desynced if |d| >=
+session.desync_min_ms, else the grey zone (kept for the rates by shift, left out of fitting and of the scores).
 
 Heads, fitted on the validation sessions with both classes weighted equally (so P(desync) assumes a 50% prior): platt,
 logistic regression on the zero-lag score s0; logit, logistic regression on the standardized s0, best score, |best
@@ -38,8 +38,7 @@ def scorers(cfg):
 
 def wide_span(cfg):
     e = cfg['evaluation']
-    return (cfg['session']['span_ms'] + max(e['shifts_ms'] + e['large_shifts_ms'] + e['imbalansense_inject_ms'])
-            ) // cfg['data']['grid_ms']
+    return (cfg['session']['span_ms'] + max(e['shifts_ms'] + e['large_shifts_ms'])) // cfg['data']['grid_ms']
 
 
 def held_out_sessions(cfg, which):

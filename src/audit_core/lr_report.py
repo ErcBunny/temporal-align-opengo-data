@@ -45,14 +45,15 @@ def quantiles(v, fmt='{:.2f}'):
 
 def model_sections(cfg, model, *, label):
     """The model's own tables: corpus, training, held-out public sessions and rates by shift, copied with it from
-    the ImbalanSense audit (paths.model -> paths.out/model)."""
+    the shared model bundle (src/train_lr.py, paths.model -> paths.out/model)."""
     import yaml
     s = cfg['session']
     settings = yaml.safe_load((model / 'config.yaml').read_text())
     session_s = settings.get('evaluation', {}).get('session_s', 20)
     split = pd.read_csv(model / 'split.csv', dtype={'subject': str})
+    tables = lr_snapshot.tables(model)
     rows = []
-    for d, path in lr_snapshot.tables(model).items():
+    for d, path in tables.items():
         t = pd.read_csv(path, dtype={'subject': str})
         sp = split[split['dataset'] == d]['split'].value_counts()
         rows.append(dict(dataset=d, takes=t['take'].nunique(), runs=len(t),
@@ -67,13 +68,14 @@ def model_sections(cfg, model, *, label):
     rates = pd.read_csv(model / 'rates_by_shift.csv')
     rates['output'] = [label_of(mo, h) for mo, h in zip(rates['model'], rates['head'])]
     rt = rates.pivot_table(index='abs_shift_ms', columns='output', values='flagged')
+    datasets = ', '.join(tables)
     return ['## Model', '', lr_snapshot.availability_description(model), '',
-            'The shared L/R encoder and the two P(desync) heads were trained once, by the ImbalanSense audit\'s '
-            'pipeline, on audited public datasets (hgom, humaps, kedl, prism, underpressure, wgpd; each foot moved '
-            f'onto its reference clock by its audit correction). ImbalanSense and {label} are not part of that '
-            'training corpus or of the calibration below (neither has left/right ground truth): both audits only apply '
-            'the trained model. The tables below are that model\'s, copied with it from paths.model; nothing here is '
-            f'retrained on {label}.', '',
+            'The shared L/R encoder and the two P(desync) heads were trained once, by the standalone trainer '
+            '(src/train_lr.py, cfg/train_lr.yaml), on the audited public datasets selected there '
+            f'({datasets}; each foot moved onto its reference clock by its audit correction). {label} is not part '
+            'of that training corpus or of the calibration below (it has no left/right ground truth): this audit '
+            'only applies the trained model. The tables below are that model\'s, copied with it from paths.model; '
+            f'nothing here is retrained on {label}.', '',
             'Corpus (positives: both feet on the reference clock by their audit corrections):', '',
             table(pd.DataFrame(rows), 1), '', 'Subjects: train / validation / test.', '',
             f'Training: {len(m)} epochs, best validation AUROC (in sync vs 30-200 ms shifts, per window) '

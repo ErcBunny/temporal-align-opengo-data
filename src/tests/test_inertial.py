@@ -183,7 +183,7 @@ def test_masked_error_spikes_never_enter_orientation_or_filter(imu, method):
 
 
 def test_calibration_refuses_missing_cells_in_frozen_rectangle():
-    from audits.imbalansense.calibrate import frozen_curve_mean
+    from lr_train.calibrate import frozen_curve_mean
     values = np.arange(15, dtype=float).reshape(3, 5)
     np.testing.assert_array_equal(frozen_curve_mean(values), values.mean(axis=0))
     values[0, 0] = np.nan

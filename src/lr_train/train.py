@@ -1,6 +1,6 @@
-"""Train the L/R sync encoder (encoder.MoCoV3): AdamW, warmup and cosine learning rate, mixed precision, the key
-encoder's momentum update, early stopping, on the corpus's usable windows of the training subjects
-(windows.ContrastiveWindows).
+"""Train the shared L/R sync encoder (audit_core.lr_model.MoCoV3): AdamW, warmup and cosine learning rate, mixed
+precision, the key encoder's momentum update, early stopping, on the corpus's usable windows of the training
+subjects (audit_core.lr_windows.ContrastiveWindows).
 
 Each epoch is scored on fixed validation windows (the validation subjects): per window the zero-lag score in sync
 against the score at negatives.n_per_item shifts drawn like the training's; val_auc (the AUROC of in-sync against
@@ -9,7 +9,6 @@ metrics.csv, best.pt, last.pt and saved corpus tables/arrays. The saved corpus
 keeps the actual inputs used by later calibration."""
 
 import math
-import shutil
 
 import numpy as np
 import pandas as pd

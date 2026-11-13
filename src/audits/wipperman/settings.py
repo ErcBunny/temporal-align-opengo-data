@@ -12,7 +12,7 @@ resolve = _configspec.resolve
 physical_cores = _runner.physical_cores
 
 # The six channels each foot's reader returns, in their order: the trained L/R encoder's input (the model's
-# config.yaml has the same channels; the corpus readers of the ImbalanSense audit built them on OpenGo's six).
+# config.yaml has the same channels; the trainer's corpus readers built them on OpenGo's six).
 CHANNELS = _lr_config.CHANNELS
 
 

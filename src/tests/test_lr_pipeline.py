@@ -192,11 +192,12 @@ def test_imbalansense_entry_accepts_shared_reader_timing(tmp_path, monkeypatch):
     pd.DataFrame([dict(recording_id='b', user='u1', condition='norm', intensity=1)]).to_csv(
         raw/'metadata.csv', index=False)
     out = tmp_path/'output';out.mkdir()
+    model = tmp_path/'model';model.mkdir()
     head = dict(columns=['s0'], mean=[0.], std=[1.], coef=[-2.], intercept=1.)
-    (out/'heads.json').write_text(json.dumps({'ours':dict(platt=head, logit=head)}))
-    cfg['paths']['out'],cfg['paths']['imbalansense']=str(out),str(raw)
-    monkeypatch.setattr(fit, 'validate_model', lambda *a: None)
-    monkeypatch.setattr(fit, 'scorers', lambda *a: {'ours':Scorer()})
+    (model/'heads.json').write_text(json.dumps({'ours':dict(platt=head, logit=head)}))
+    cfg['paths']['out'],cfg['paths']['imbalansense'],cfg['paths']['model']=str(out),str(raw),str(model)
+    monkeypatch.setattr(fit, 'prepare_model', lambda cfg: model)
+    monkeypatch.setattr(fit, 'Scorer', lambda *a: Scorer())
     monkeypatch.setattr(fit, 'read', lambda *a: read(0))  # includes canonical timing already
     monkeypatch.setattr(lr_score, 'stride_ms', lambda *a: 1000.)
     fit.run(cfg)

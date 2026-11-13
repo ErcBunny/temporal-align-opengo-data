@@ -1,6 +1,6 @@
-# GaitVibe L/R audit: the left/right (L/R) insole sync score of the ImbalanSense audit applied to GaitVibe's Stage 2
-# OpenGo insole text exports (one session per condition text export; the two feet against each other, no reference
-# system). The encoder and the two P(desync) heads are the ImbalanSense audit's (paths.model), not retrained here.
+# GaitVibe L/R audit: the shared learned left/right (L/R) insole sync score applied to GaitVibe's Stage 2 OpenGo
+# insole text exports (one session per condition text export; the two feet against each other, no reference system).
+# The encoder and the two P(desync) heads are trained by src/train_lr.py / cfg/train_lr.yaml (paths.model), not here.
 #   python src/run_audit.py cfg/audit_gaitvibe.yaml [stage ...]
 # Every key is required; relative paths are relative to the repository root.
 
@@ -8,8 +8,7 @@ audit: gaitvibe   # the audit src/run_audit.py runs (its main(): src/audits/gait
 
 paths:
   out: audit_ws/gaitvibe                 # report, alignment file, tables and pages
-  model: audit_ws/imbalansense           # the trained L/R encoder and heads (best.pt, norm.npz, heads.json, ...)
-  model_corpus: data/derived/imbalansense/corpus   # fallback only; bound models supply their own corpus tables
+  model: audit_ws/lr_model               # the shared trained L/R encoder and heads (best.pt, norm.npz, heads.json, ...)
   gaitvibe: data/public/GaitVibe         # as the Zenodo record extracts: Stage 2_.../P*/Pressure Insole/<cond>.txt
 
 data:

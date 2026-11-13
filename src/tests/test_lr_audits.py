@@ -101,7 +101,7 @@ def test_releases():
         assert all(align['model'][key] == value for key, value in ALIGNMENT_MODEL.items())
         keys = set(cfg[name])
         assert keys <= set(align['settings'][name])
-        heads_path = out / ('heads.json' if name == 'imbalansense' else 'model/heads.json')
+        heads_path = out / 'model/heads.json'
         heads = json.loads(heads_path.read_text())['ours']
         for head, spec in heads.items():
             x = (after[spec['columns']].to_numpy(float) - spec['mean']) / spec['std']

@@ -1,14 +1,14 @@
-"""The GaitVibe L/R audit: the left/right (L/R) sync score of the ImbalanSense audit applied to GaitVibe's Stage 2
-OpenGo insole text exports (Dong, Rose & Noh 2026).
+"""The GaitVibe L/R audit: the shared learned left/right (L/R) sync score applied to GaitVibe's Stage 2 OpenGo
+insole text exports (Dong, Rose & Noh 2026).
 
-Method (the model is the ImbalanSense audit's, trained there and not retrained here)
+Method (the model is trained once by src/train_lr.py and is not retrained here)
 --------------------------------------------------------------------------------------
 An L/R alignment encoder (audit_core.lr_model: MoCo v3): a time-resolved encoder whose score for a left and a right window is the
 mean per-timestep cosine of their embeddings, high only when both feet are read at the same instant. Trained
 contrastively on audited public datasets (both feet moved onto the reference clock by their audit corrections: in
 sync by construction; the right foot shifted by 30-200 ms as the negatives). Two heads give P(desync): Platt on the
 zero-lag score and a logistic head on the sweep within +/-200 ms (zero-lag and best score, |best shift|, peak
-sharpness), fitted on held-out subjects (see audits.imbalansense.calibrate). They are copied from that audit into
+sharpness), fitted on held-out subjects (see src/lr_train/calibrate.py). They are copied from paths.model into
 paths.out/model.
 
 GaitVibe's sessions

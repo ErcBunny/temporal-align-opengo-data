@@ -1,10 +1,11 @@
 """The report: paths.out/report.md and paths.out/gaitvibe_alignment.json (audit_core.alignfile), from the fit's
-tables (gaitvibe.csv, gaitvibe_corrected.csv), the model directory it copied (paths.out/model: the ImbalanSense
-audit's encoder, heads and model-level tables) and the sessions' own metadata; the interactive pages: pages.
+tables (gaitvibe.csv, gaitvibe_corrected.csv), the model directory it copied (paths.out/model: the shared encoder,
+heads and model-level tables prepared by src/train_lr.py) and the sessions' own metadata; the interactive pages:
+pages.
 
 The audit aligns only the two insoles of each Stage 2 text export (no Vicon/geophone matching), so the model is the
-ImbalanSense audit's L/R sync score, applied unchanged: the report gives its training and held-out tables, then what
-it reads from GaitVibe as exported, after our correction and with the right foot shifted further."""
+shared L/R sync score, applied unchanged: the report gives its training and held-out tables, then what it reads from
+GaitVibe as exported, after our correction and with the right foot shifted further."""
 
 import shutil
 from pathlib import Path
@@ -46,8 +47,8 @@ ALIGNMENT_MODEL = {
               'omitted_rows: time rows the export file omits.',
     'p_desync': 'the probability that the feet are out of sync by 30 ms or more, as exported and after the '
                 "correction, per head: platt (the zero-lag score) and logit (the score sweep's features); both "
-                'fitted with both classes weighted equally (a 50% prior) on the ImbalanSense audit\'s held-out '
-                'public sessions and applied here unchanged (see report.md).',
+                'fitted with both classes weighted equally (a 50% prior) on the shared model\'s held-out public '
+                'sessions and applied here unchanged (see report.md).',
 }
 
 
@@ -153,7 +154,7 @@ def write(cfg):
     s = cfg['session']
     md = ['# GaitVibe (Dong 2026) L/R sync audit', '',
           'Only the left and the right insole are aligned, one against the other, in every Stage 2 OpenGo insole '
-          'text export; the ImbalanSense audit\'s L/R alignment encoder and two P(desync) heads are applied unchanged '
+          'text export; the shared L/R alignment encoder and two P(desync) heads are applied unchanged '
           f'(no retraining here). Two heads give P(desync): Platt on the zero-lag score, logistic on the sweep within '
           f'±{s["span_ms"]} ms (zero-lag and best score, |best shift|, peak sharpness). The dataset\'s Vicon and '
           'geophone streams are not synced to the insole exports and are left as released.', '']

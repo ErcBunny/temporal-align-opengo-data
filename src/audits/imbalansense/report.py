@@ -1,18 +1,16 @@
-"""The report: paths.out/report.md, from the stages' outputs (the interactive pages: pages)."""
+"""The report: paths.out/report.md, from the fit's tables and the model bundle copied to paths.out/model (the
+interactive pages: pages)."""
 
 import json
-import shutil
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
 from audit_core import lr_report as _lr_report
-from audit_core import lr_snapshot
 
 from audit_core import lr_refine
 
-from .calibrate import OUTPUTS
 from .settings import resolve
 from .data import TIMING, read
 
@@ -20,6 +18,7 @@ LABELS = _lr_report.LABELS
 label_of = _lr_report.label_of
 table = _lr_report.table
 timing_text = _lr_report.timing_text
+OUTPUTS = _lr_report.OUTPUTS
 
 
 ALIGNMENT_FILE = 'imbalansense_alignment.json'
@@ -84,7 +83,7 @@ def write_alignment(cfg):
     takes = {}
     for rid, g in c.groupby('recording', sort=True):
         r = g.iloc[0]
-        _, _, bad, info = read(root / f'{rid}.txt', cfg['corpus']['max_gap_frames'])
+        _, _, bad, info = read(root / f'{rid}.txt', cfg['data']['max_gap_frames'])
         from audit_core.opengo import GRID_VERSION, column_kinds
         p = {w: (g[g['when'] == w].iloc[0] if (g['when'] == w).any() else None) for w in ('before', 'after')}
         takes[rid] = dict(
@@ -117,7 +116,7 @@ def write_alignment(cfg):
         alignfile.caveat('no correction', [k for k, t in takes.items() if t['correction_ms'] is None],
                          'no usable window (both feet moving, no long gap) to score.', 'use it as exported.'),
         alignfile.caveat('long gaps', [k for k, t in takes.items() if t['long_gap_rows']],
-                         'a foot has no data for more than corpus.max_gap_frames rows in a row somewhere inside the '
+                         'a foot has no data for more than data.max_gap_frames rows in a row somewhere inside the '
                          'span both feet cover (long_gap_rows; shorter gaps are bridged): those '
                          'rows were kept out of the score; the correction is one constant shift over the recording.',
                          'leave the gap rows empty.')]
@@ -135,41 +134,13 @@ def write(cfg):
     if config.resolve() != (out / 'config.yaml').resolve():
         from audit_core.runner import copy_config
         copy_config(config, out / 'config.yaml')
-    corpus_tables = lr_snapshot.tables(out, fallback=resolve(cfg['paths']['corpus']))
+    model = out / 'model'
     s = cfg['session']
-    md = ['# ImbalanSense (Liu 2026) L/R sync audit', '', lr_snapshot.availability_description(out), '',
-          'The L/R alignment encoder trained here; two heads give P(desync): Platt on the zero-lag score, logistic on '
+    md = ['# ImbalanSense (Liu 2026) L/R sync audit', '',
+          'The shared L/R encoder and its two P(desync) heads are applied unchanged; this release does not retrain '
+          'them. Two heads give P(desync): Platt on the zero-lag score, logistic on '
           f'the sweep within ±{s["span_ms"]} ms (zero-lag and best score, |best shift|, peak sharpness).', '']
-
-    split = pd.read_csv(out / 'split.csv', dtype={'subject': str})
-    rows = []
-    for d, path in corpus_tables.items():
-        t = pd.read_csv(path, dtype={'subject': str})
-        sp = split[split['dataset'] == d]['split'].value_counts()
-        rows.append(dict(dataset=d, takes=t['take'].nunique(), runs=len(t),
-                         hours=t['length'].sum() * cfg['data']['grid_ms'] / 3.6e6,
-                         subjects=f'{sp.get("train", 0)} / {sp.get("val", 0)} / {sp.get("test", 0)}'))
-    md += ['## Corpus (positives: both feet on the reference clock by their audit corrections)', '',
-           table(pd.DataFrame(rows), 1), '', 'Subjects: train / validation / test.', '']
-    m = pd.read_csv(out / 'metrics.csv')
-    b = m.loc[m['val_auc'].idxmax()]
-    md += [f'Training: {len(m)} epochs, best validation AUROC (in sync vs 30-200 ms shifts, per window) '
-           f'{b["val_auc"]:.4f} at epoch {int(b["epoch"])}.', '']
-
-    ev = pd.read_csv(out / 'evaluation.csv')
-    ev['output'] = [label_of(mo, h) for mo, h in zip(ev['model'], ev['head'])]
-    allr = ev[ev['dataset'] == 'all'][['output', 'n', 'auroc', 'ap', 'brier', 'ece', 'fpr', 'tpr', 'balanced_acc']]
-    md += ['## Held-out public sessions (test subjects, 20 s sessions, right foot shifted)', '',
-           f'Synced: |shift| <= {s["synced_max_ms"]} ms; desynced: >= {s["desync_min_ms"]} ms (up to 2 s); the grey '
-           'zone in between only in the rates by shift. Heads fitted on the validation subjects with both classes '
-           'weighted equally; FPR / TPR: flagged at P(desync) >= 0.5.', '',
-           table(allr), '']
-    by = ev[ev['dataset'] != 'all'].pivot_table(index='dataset', columns='output', values='auroc')
-    md += ['AUROC by dataset:', '', table(by.reset_index()), '']
-    rates = pd.read_csv(out / 'rates_by_shift.csv')
-    rates['output'] = [label_of(mo, h) for mo, h in zip(rates['model'], rates['head'])]
-    rt = rates.pivot_table(index='abs_shift_ms', columns='output', values='flagged')
-    md += ['Share flagged by |shift| (ms):', '', table(rt.reset_index(), 2), '']
+    md += _lr_report.model_sections(cfg, model, label='ImbalanSense')
 
     im = pd.read_csv(out / 'imbalansense.csv')
     d0 = im[im['shift_ms'] == 0]
@@ -252,7 +223,7 @@ def write(cfg):
            f'Flags at P(desync) >= 0.5: logistic {int((after["p_logit"] >= 0.5).sum())}, '
            f'Platt {int((after["p_platt"] >= 0.5).sum())}.', '',
            table(after[['refinement_status']].value_counts().rename('recordings').reset_index()), '']
-    heads = json.load(open(out / 'heads.json'))
+    heads = json.load(open(model / 'heads.json'))
     md += ['## Heads', '', '```', json.dumps({mo: {k: dict(zip(v['columns'], np.round(v['coef'], 3).tolist()))
                                                   for k, v in h.items()} for mo, h in heads.items()}, indent=1),
            '```', '',

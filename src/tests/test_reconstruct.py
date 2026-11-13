@@ -265,14 +265,14 @@ def test_stream_ends():
 
 
 def test_prism_against_corpus():
-    """PRISM: the rebuilt insole force against the ImbalanSense corpus's independent rebuild (N = N/kg x weight)."""
+    """PRISM: the rebuilt insole force against the shared L/R corpus's independent rebuild (N = N/kg x weight)."""
     got = available('prism')
     if not got:
         return
     path, align, data = got
-    from audits.imbalansense import corpus
-    from audits.imbalansense.settings import load_config
-    cfg = load_config(ROOT / 'cfg' / 'audit_imbalansense.yaml')
+    from lr_train import corpus
+    from lr_train.settings import load_config
+    cfg = load_config(ROOT / 'cfg' / 'train_lr.yaml')
     take = next(k for k, t in align['takes'].items() if all(not v['flags'] for v in t['pairs'].values()))
     runs, note = corpus.take_runs(cfg, 'prism', take, align['takes'][take])
     assert runs, note
@@ -319,7 +319,7 @@ def test_gaitvibe_reader():
         return
     path, align, data = got
     from audits.gaitvibe.data import read
-    from audits.imbalansense.corpus import bridge, txt_columns
+    from lr_train.corpus import bridge, txt_columns
     from audits.imbalansense.data import timing_class
     takes = list(align['takes'])
     chosen = [max(takes, key=lambda k: align['takes'][k]['omitted_rows'])]

@@ -144,7 +144,7 @@ def write(cfg):
     s = cfg['session']
     md = ['# Wipperman 2024 L/R sync audit', '',
           'Only the left and the right insole are aligned, one against the other, in every raw OpenGo insole '
-          'text export; the ImbalanSense audit\'s L/R alignment encoder and two P(desync) heads are applied unchanged '
+          'text export; the shared L/R alignment encoder and two P(desync) heads are applied unchanged '
           f'(no retraining here). Two heads give P(desync): Platt on the zero-lag score, logistic on the sweep within '
           f'±{s["span_ms"]} ms (zero-lag and best score, |best shift|, peak sharpness). GaitREC is a separate '
           'force-plate cohort, not a simultaneous timing reference; processed curves and gait summaries stay as released.', '']
@@ -153,7 +153,7 @@ def write(cfg):
     md += ['## Excluded raw exports', '', table(pd.DataFrame(excluded)[['take', 'file', 'reason']]), '',
            'All other raw exports have individual plots, including recordings without a usable moving window. '
            'HC ids and OA ids are separate subjects. HC recording suffix: repeat plus f/n/s speed; OA: D1/D85 visit.',
-           '', 'Inference only: the ImbalanSense L/R model. '
+           '', 'Inference only: the shared learned L/R model. '
            'The encoder, normalization and calibrated heads are copied unchanged; no training or calibration here.',
            '', 'The CoP [%] columns contain fractions, matching the trained model without scaling.', '']
     md += model_sections(cfg, model)

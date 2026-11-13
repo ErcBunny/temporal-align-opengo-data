@@ -38,7 +38,10 @@ The unified audit entry (`test_entry.py`) checks that every `cfg/audit_<dataset>
 names its audit (`audit:`) and dispatches to that package's `run.py`, that every
 config loads through its own strict settings, and that only the audit's own stages
 are accepted (audits without stages reject stage arguments, staged audits reject
-unknown names). It does not run an audit.
+unknown names). It does not run an audit. `test_train_lr.py` checks the separate
+shared-model entry (`src/train_lr.py`, `cfg/train_lr.yaml`): the config lists the
+audited datasets whose alignment files and raw data build the corpus, and missing
+or empty inputs are reported together before any stage runs.
 
 The shared reference pipeline uses each dataset's filter-edge-protected decision window;
 max_shift_s only controls lag candidates and never reserves scoring support. Merge/misfit

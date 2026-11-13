@@ -1,4 +1,4 @@
-"""Apply the existing ImbalanSense L/R model to Wipperman's bilateral raw exports, without retraining.
+"""Apply the shared learned L/R model to Wipperman's bilateral raw exports, without retraining.
 Refine rising candidate boundaries; weak internal peaks get a bounded, window-confirmed fallback.
 The raw-score gain and gait-period guards do not use P(desync) as an optimization target.
 """

@@ -20,7 +20,7 @@ import numpy as np
 import pandas as pd
 
 from audits.gaitvibe.data import insole_files, read, take_of
-from audits.imbalansense.corpus import bridge, txt_columns
+from lr_train.corpus import bridge, txt_columns
 from audits.imbalansense.data import TIMING, timing_class
 
 DATA = ROOT / 'data/public/GaitVibe'

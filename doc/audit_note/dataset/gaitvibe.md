@@ -14,7 +14,7 @@
 | Vicon Nexus（10 台红外相机，100 Hz） | 走道两侧金属架 | 16 个下肢 marker 的轨迹、Plug-in Gait 关节角/力/力矩、步态参数与事件 | `P<k>/Vibe_MoCap/<trial>.csv`，5 段：`Gait Cycle Parameters`、`Events`、`Devices`（4 个 geophone，500 Hz）、`Model Outputs`、`Trajectories`。**本审查不读这些** |
 | SM-24 geophone ×4（500 Hz） | 7 m × 2 m 走道两侧 | 4 通道原始电压（0–5 V，约 2.5 V 偏置，单位行误写 mm/s） | 与 Vicon 同一个 CSV 的 `Devices` 段。**本审查不读这些** |
 
-本审查只使用鞋垫的每脚 6 个通道：`total force`、`acceleration X/Y/Z`、`center of pressure X/Y`，与 ImbalanSense 审计训练 L/R 编码器时的输入通道、单位一致（N、g、−0.5…0.5）。16 个压力格与陀螺仪不参与评分，但**右脚的这些列同样随校正在行方向平移**（见第 3 节的修正数据约定）。
+本审查只使用鞋垫的每脚 6 个通道：`total force`、`acceleration X/Y/Z`、`center of pressure X/Y`，与共享 L/R 模型训练时的输入通道、单位一致（N、g、−0.5…0.5）。16 个压力格与陀螺仪不参与评分，但**右脚的这些列同样随校正在行方向平移**（见第 3 节的修正数据约定）。
 
 ### 文件结构与字段
 
@@ -46,7 +46,7 @@
 - **正样本/负样本**：已审查公开数据集（hgom、humaps、kedl、prism、underpressure、wgpd；各自有参照时钟）按各自审查校正把双脚放到参照时钟后的窗口为正样本；同一窗口右脚平移 30–200 ms 为负样本（避开整步幅/半步幅 ±40 ms）。只用双脚都在动的窗口（每脚力标准差 ≥ 50 N、至少 3 次加载起始）。
 - **一条 session 的评分**：均匀放最多 9 个 7.68 s 窗口，右脚在 ±2.2 s 内逐 10 ms 平移，求各平移的评分并对窗口平均，得到评分曲线；记录放不下宽扫描时使用共享的 400 ms short sweep，未搜索的外侧保持 NaN。P(desync) 由两个判别头给出：Platt（零平移评分的逻辑回归）与 logistic（±200 ms 扫描的零平移评分、最高评分、最佳平移绝对值、峰尖锐度）；同步 ≤ 10 ms、不同步 ≥ 30 ms（10–30 ms 为灰区）。
 - **校正**：候选仍为 0（照导出）、+`start_off`（head）和 +`end_off`（tail），L/R 审计共用 `audit_core.lr_refine`。从各自 ±50 ms 开始，仅在最高点位于仍上升的边界时扩展至 ±100/200 ms，半径同时受估计步幅周期的 25% 限制。相对固定半径选择，原始评分须提高至少 0.02，且额外跳转不能接近整步/半步周期（容差 40 ms）。若选中评分低于 0.1，则在原始候选的受限完整邻域内跨低谷找峰：半径上限为 300 ms 与已知步幅周期的 30% 两者较小值，最低保留初始 50 ms；新峰评分须 ≥0.5，并获至少 3 个窗口、至少 75% 窗口支持（零点评分 ≥0.5、最佳残余平移 ≤30 ms）。P(desync) 不参与选峰；候选超出宽扫描时另做局部扫描，校正后概率只是一致性检查。约定 `R'[i] = R[i + c]`，正 c 表示右脚数据前移。
-- **与 ImbalanSense 的关系**：训练与校准**只用了上述已审查公开数据集**；ImbalanSense 与 GaitVibe 都不在训练语料、也不在校准集里（两者都没有 L/R 真值），它们只是这套模型的**应用对象**。模型由 ImbalanSense 审计训练并持有（`src/audits/imbalansense/`）；本审查在 `model` 阶段把模型包（编码器、归一化、两个判别头的权重、配置与模型级表）原样复制到输出目录的 `model/`，**不重训**。这也是 GaitVibe 页面 `training.html`/`calibration.html` 展示的是那些数据集上的训练/校准、而不是 GaitVibe 自身的原因。
+- **与 ImbalanSense 的关系**：训练与校准**只用了 `cfg/train_lr.yaml` 中列出的已审查公开数据集**；ImbalanSense 与 GaitVibe 都不在训练语料、也不在校准集里（两者都没有 L/R 真值），它们只是这套模型的**应用对象**。模型由独立的训练入口 `src/train_lr.py` 训练并写到 `audit_ws/lr_model`；本审查在 `model` 阶段把模型包（编码器、归一化、两个判别头的权重、配置与模型级表）原样复制到输出目录的 `model/`，**不重训**。这也是 GaitVibe 页面 `training.html`/`calibration.html` 展示的是那些数据集上的训练/校准、而不是 GaitVibe 自身的原因。
 
 ## 3. 具体实施与发布
 
@@ -58,7 +58,7 @@
 python src/run_audit.py cfg/audit_gaitvibe.yaml [stage ...]
 ```
 
-阶段依次为 model（把 ImbalanSense 审计的模型、heads 与模型级表复制到输出目录的 `model/`，含报告用的已审查数据集语料表）、fit、report、pages。本审计只做**推理**，没有训练阶段。
+阶段依次为 model（把 `paths.model` 的模型包、heads 与模型级表复制到输出目录的 `model/`，含报告用的已审查数据集语料表）、fit、report、pages。本审计只做**推理**，没有训练阶段；模型由 `src/train_lr.py cfg/train_lr.yaml` 准备。
 
 输出目录生成：
 
@@ -71,7 +71,7 @@ python src/run_audit.py cfg/audit_gaitvibe.yaml [stage ...]
 
 ### 局限与未做
 
-- **没有真值**：GaitVibe 没有鞋垫的左右参考系统。检验靠留出公开数据（ImbalanSense 审计的训练/评估），以及双支撑比例与 Vicon 步态参数的定性对照；这些是支持性证据，不是 L/R 真值。
+- **没有真值**：GaitVibe 没有鞋垫的左右参考系统。检验靠共享模型的留出公开数据训练/评估（`src/train_lr.py`），以及双支撑比例与 Vicon 步态参数的定性对照；这些是支持性证据，不是 L/R 真值。
 - **周期性歧义**：稳态步行的评分在平移一个步幅或半步幅时也可能高（训练负样本避开了这些平移，但推理时不能排除），单凭评分无法区分“真实偏移”与“周期混叠”。
 - **只检常数平移**：每个 session 只给一个行平移，session 内的时钟漂移、丢样造成的跳变不在判别范围内；长记录中的漂移可能不可忽略，但无法从数据中单独识别。
 - **校正在三个候选的受限邻域取峰，不做全局搜索**：自适应扩展与弱峰回退仍由原始 0/head/tail 锚点、评分增益和步幅周期约束，邻域之外的高峰不会自动成为校正。ImbalanSense、GaitVibe 与 Wipperman 使用同一搜索规则，但端点锚点的可信程度不同：ImbalanSense 的评分支持两脚同时结束的假设，GaitVibe 的起止差还可能来自各自采集范围和缺样，因此不是独立的时钟偏差真值。

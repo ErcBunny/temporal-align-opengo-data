@@ -16,7 +16,8 @@ import pandas as pd
 
 from audit_core.lr_refine import REFINEMENT_COLUMNS, description
 
-from .calibrate import OUTPUTS
+from audit_core.lr_report import OUTPUTS
+
 from .settings import physical_cores, resolve
 from .report import LABELS, label_of, timing_text
 
@@ -41,7 +42,7 @@ def recording_page(args):
     note = (f'P(desync) after: logistic {p_text(info["ours_after"])}, '
             f'Platt {p_text(info["platt_after"])}')
     return _lr_pages.recording_page((cfg, path, recording, curves, row, previous, following, out),
-        read=read, max_gap_frames=cfg['corpus']['max_gap_frames'], unit='recording',
+        read=read, max_gap_frames=cfg['data']['max_gap_frames'], unit='recording',
         figure_title=f'{recording} · {info["condition"]} · block {info["intensity"]}',
         destination=out / subject / f'{recording}.html', after_note=note, mark_outside=True)
 
@@ -53,16 +54,27 @@ def summary_page(fig, path, title, note=''):
     return _lr_pages.summary_page(fig, path, title, dataset='imbalansense', label='ImbalanSense', note=note)
 
 
-def training_page(out):
-    fig, epochs, best = _lr_pages.training_figure(out)
-    summary_page(fig, out / 'training.html', f'Training ({epochs} epochs; best.pt at epoch {best}, dashed)')
+def training_page(out, model):
+    fig, epochs, best = _lr_pages.training_figure(model)
+    summary_page(
+        fig, out / 'training.html',
+        f'Model training: the shared L/R encoder on audited public datasets ({epochs} epochs; best.pt at epoch '
+        f'{best}, dashed); no ImbalanSense data, no retraining here',
+        note='The L/R encoder and the two P(desync) heads were trained once by the standalone L/R trainer '
+             '(src/train_lr.py, cfg/train_lr.yaml). ImbalanSense is not part of that training corpus: this audit '
+             'only applies the trained model. This page shows that training run.')
 
 
-def calibration_page(out, cfg):
-    fig, n = _lr_pages.calibration_figure(out, cfg, OUTPUTS, LABELS, threshold_format='')
-    summary_page(fig, out / 'calibration.html', f'Calibration: held-out test subjects ({n} sessions of '
-                 f'{cfg["evaluation"]["session_s"]} s, the right foot shifted; heads fitted on the validation '
-                 'subjects; grey: the grey zone)')
+def calibration_page(out, model, cfg):
+    fig, n = _lr_pages.calibration_figure(model, cfg, OUTPUTS, LABELS, threshold_format='')
+    summary_page(
+        fig, out / 'calibration.html',
+        f'Model calibration: the audited public datasets\' held-out test subjects ({n} sessions, the right foot '
+        'shifted); no ImbalanSense data',
+        note='These are sessions of the held-out test subjects of the datasets selected in cfg/train_lr.yaml, each '
+             'with the right foot shifted; the heads were fitted on their validation subjects. ImbalanSense has no '
+             'left/right ground truth, so it is not part of this calibration: this audit only scores its recordings '
+             'with it.')
 
 
 def imbalansense_page(out, cfg, table):
@@ -111,19 +123,21 @@ def imbalansense_page(out, cfg, table):
 def index_notes(out, cfg, table):
     from audit_core.indexnotes import coverage_sections, section
     from .report import ALIGNMENT_FILE
-    ev = pd.read_csv(out / 'evaluation.csv')
+    model = out / 'model'
+    ev = pd.read_csv(model / 'evaluation.csv')
     ev = ev[ev['dataset'] == 'all']
     s = cfg['session']
-    m = pd.read_csv(out / 'metrics.csv')
+    m = pd.read_csv(model / 'metrics.csv')
     from audit_core import lr_snapshot
-    tables = lr_snapshot.tables(out, fallback=resolve(cfg['paths']['corpus']))
+    tables = lr_snapshot.tables(model)
     corpus = pd.concat([pd.read_csv(path) for path in tables.values()])
     hours = corpus['length'].sum() * cfg['data']['grid_ms'] / 3.6e6
     held = [f'{label_of(r.model, r.head)}: AUROC {r.auroc:.3f}, false alarms {100 * r.fpr:.1f}%, detected '
             f'{100 * r.tpr:.1f}%' for r in ev.itertuples()]
     n_flag = int((table['ours_before'] >= 0.5).sum())
     sections = coverage_sections(out / ALIGNMENT_FILE) + [
-        section('Model', 'an L/R alignment encoder (MoCo v3) trained on the audited public datasets', [
+        section('Model', 'the shared L/R alignment encoder (MoCo v3), trained by src/train_lr.py on the audited '
+                'public datasets', [
             f'Positives: {hours:.1f} h of {", ".join(tables)} with each foot moved onto its '
             'reference clock by its audit correction: in sync by construction. Only windows where both feet move.',
             'Negatives: the right foot shifted 30-200 ms (never near a whole or half stride).',
@@ -180,8 +194,9 @@ def write(cfg):
     table = table.reset_index().sort_values(['user', 'recording'])
     table['candidate'] = table['candidate'].fillna('')
     table['subj'] = table['user'].astype(str)
-    training_page(out)
-    calibration_page(out, cfg)
+    model = out / 'model'
+    training_page(out, model)
+    calibration_page(out, model, cfg)
     imbalansense_page(out, cfg, table)
     write_index(out, cfg, table)
 

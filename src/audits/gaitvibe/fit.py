@@ -1,4 +1,4 @@
-"""The audit of the GaitVibe sessions (data): the L/R score model trained by the ImbalanSense audit on every Stage 2
+"""The audit of the GaitVibe sessions (data): the shared L/R score model prepared by src/train_lr.py, on every Stage 2
 OpenGo insole text export, and with the right foot shifted further (gaitvibe.inject_ms, both signs).
 
 Correction: audit_core.lr_refine's bounded adaptive search around 0/head/tail, with rising-boundary

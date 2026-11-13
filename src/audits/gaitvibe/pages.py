@@ -48,26 +48,27 @@ def summary_page(fig, path, title, note=''):
 
 def training_page(out, model):
     fig, epochs, best = _lr_pages.training_figure(model)
+    datasets = ', '.join(p.stem for p in sorted((model / 'corpus').glob('*.csv')))
     summary_page(
         fig, out / 'training.html',
         f'Model training: the shared L/R encoder on audited public datasets ({epochs} epochs; best.pt at epoch '
         f'{best}, dashed); no ImbalanSense or GaitVibe data, no retraining here',
-        note='The L/R encoder and the two P(desync) heads were trained once, by the ImbalanSense audit\'s pipeline, on '
-             'hgom, humaps, kedl, prism, underpressure and wgpd (each foot moved onto its reference clock by its audit '
-             'correction). ImbalanSense and GaitVibe are not part of that training corpus: both audits only apply the '
-             'trained model. This page shows that training run.')
+        note='The L/R encoder and the two P(desync) heads were trained once, by the standalone L/R trainer '
+             f'(src/train_lr.py, cfg/train_lr.yaml), on {datasets} (each foot moved onto its reference clock by its '
+             'audit correction). ImbalanSense and GaitVibe are not part of that training corpus: both audits only '
+             'apply the trained model. This page shows that training run.')
 
 
 def calibration_page(out, model, cfg):
     fig, n = _lr_pages.calibration_figure(model, cfg, OUTPUTS, LABELS)
+    datasets = ', '.join(p.stem for p in sorted((model / 'corpus').glob('*.csv')))
     summary_page(
         fig, out / 'calibration.html',
         f'Model calibration: the audited public datasets\' held-out test subjects ({n} sessions, the right foot '
         'shifted); no ImbalanSense or GaitVibe data',
-        note='These are sessions of the held-out test subjects of hgom, humaps, kedl, prism, underpressure and wgpd, '
-             'each with the right foot shifted; the heads were fitted on the validation subjects of those '
-             'datasets. Neither ImbalanSense nor GaitVibe has L/R ground truth, so neither is part of this '
-             'calibration: both audits only score their sessions with it.')
+        note=f'These are sessions of the held-out test subjects of {datasets}, each with the right foot shifted; the '
+             'heads were fitted on the validation subjects of those datasets. Neither ImbalanSense nor GaitVibe has '
+             'L/R ground truth, so neither is part of this calibration: both audits only score their sessions with it.')
 
 
 def gaitvibe_page(out, cfg, table):
@@ -94,7 +95,7 @@ def index_notes(out, cfg, table):
     after_summary, after_notes = after_probability_notes(cfg, out)
     sections = coverage_sections(out / ALIGNMENT_FILE) + [
         section('High after-correction probabilities', after_summary, after_notes),
-        section('Model', 'the ImbalanSense audit\'s L/R alignment encoder (MoCo v3), applied unchanged', [
+        section('Model', 'the shared L/R alignment encoder (MoCo v3), trained by src/train_lr.py, applied unchanged', [
             f'Positives: {hours:.1f} h of {datasets} with each foot moved onto its reference clock by its audit '
             'correction: in sync by construction. Only windows where both feet move.',
             'Negatives: the right foot shifted 30-200 ms (never near a whole or half stride).',

@@ -1,5 +1,8 @@
-"""The positive corpus: per audited dataset its takes with both insoles moved onto the reference clock by their audit
-corrections, resampled onto one 10 ms grid: left and right in sync by construction.
+"""The positive corpus of the shared L/R model: per audited dataset its takes with both insoles moved onto the
+reference clock by their audit corrections, resampled onto one 10 ms grid: left and right in sync by construction.
+
+The trainer reads each dataset's audit deliverables (its alignment file and raw data root) from cfg/train_lr.yaml;
+every selected dataset must contribute usable runs.
 
 Every alignment file shares the correction model: a sample of a foot's insole at frame i (t = i / fps) of segment j
 belongs at t' = t - offset_ms / 1000 - rate_ppm * 1e-6 * (t - centre_s) on the reference clock (rate 0 when null), plus
@@ -257,14 +260,20 @@ def job(args):
 
 
 def build(cfg, datasets=None):
-    """Write <paths.corpus>/<dataset>.npz for every dataset (``datasets``: only these) and return the runs' table."""
+    """Write <paths.corpus>/<dataset>.npz for every dataset (``datasets``: only these) and return the runs' table.
+
+    Every selected dataset must contribute at least one usable run; an empty dataset aborts the build, so an
+    incomplete training corpus never reaches the train/calibrate stages."""
     out = resolve(cfg['paths']['corpus'])
     out.mkdir(parents=True, exist_ok=True)
     tables = []
     for dataset, ds in cfg['corpus']['datasets'].items():
         if datasets and dataset not in datasets:
             continue
-        takes = json.load(open(resolve(ds['alignment'])))['takes']
+        for suffix in ('.npz', '.csv'):
+            (out / f'{dataset}{suffix}').unlink(missing_ok=True)
+        with open(resolve(ds['alignment'])) as stream:
+            takes = json.load(stream)['takes']
         jobs = [(cfg, dataset, name, take) for name, take in takes.items()]
         n_jobs = cfg['corpus']['jobs'] or physical_cores()
         rows, Ls, Rs, notes, at = [], [], [], {}, 0
@@ -279,11 +288,14 @@ def build(cfg, datasets=None):
                     Rs.append(R)
                     at += len(L)
         table = pd.DataFrame(rows, columns=['dataset', 'subject', 'take', 'run', 'start', 'length', 't0_s'])
-        np.savez(out / f'{dataset}.npz', L=np.concatenate(Ls) if Ls else np.zeros((0, 6), np.float32),
-                 R=np.concatenate(Rs) if Rs else np.zeros((0, 6), np.float32))
+        if table.empty:
+            raise SystemExit(
+                f'corpus: {dataset}: no usable runs in {ds["alignment"]} (left out: {notes}). Every selected '
+                'audited dataset must contribute; fix its alignment/corpus inputs before training.')
+        np.savez(out / f'{dataset}.npz', L=np.concatenate(Ls), R=np.concatenate(Rs))
         table.to_csv(out / f'{dataset}.csv', index=False)
-        hours = table['length'].sum() * cfg['data']['grid_ms'] / 3.6e6 if len(table) else 0
-        print(f'{dataset}: {table["take"].nunique() if len(table) else 0}/{len(takes)} takes, {len(table)} runs, '
+        hours = table['length'].sum() * cfg['data']['grid_ms'] / 3.6e6
+        print(f'{dataset}: {table["take"].nunique()}/{len(takes)} takes, {len(table)} runs, '
               f'{hours:.1f} h; left out: {notes}', flush=True)
         tables.append(table)
     return pd.concat(tables, ignore_index=True)

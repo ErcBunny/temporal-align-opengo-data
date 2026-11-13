@@ -26,6 +26,7 @@ def bundle(tmp_path):
     import yaml
     from audit_core.opengo import CHANNELS
     cfg = dict(data=dict(grid_ms=10, channels=CHANNELS, window_samples=768, min_window=256),
+               session=dict(span_ms=200),
                model=dict(backbone='cnn', in_channels=6, hidden=4, depth=1, proj_dim=4, pred_dim=4, momentum=.99, temperature=.2))
     (model/'config.yaml').write_text(yaml.safe_dump(cfg))
     import torch
@@ -54,10 +55,9 @@ def test_reports_use_model_snapshot_when_workspace_changes(bundle):
 
 def test_inference_model_copy_carries_the_same_snapshot(bundle, tmp_path):
     model, corpus = bundle
-    # A conflicting fallback must never replace the model's own corpus tables.
     (corpus / 'example.csv').write_text('subject,take,start,length\ns2,other,0,5\n')
     import yaml
-    cfg = dict(paths=dict(model=str(model), model_corpus=str(corpus), out=str(tmp_path/'release')),
+    cfg = dict(paths=dict(model=str(model), out=str(tmp_path/'release')),
                data=yaml.safe_load((model/'config.yaml').read_text())['data'])
     copied = lr_audit.copy_model(cfg)
     assert lr_snapshot.tables(copied)['example'].read_bytes() == (model / 'corpus/example.csv').read_bytes()
@@ -81,6 +81,16 @@ def test_shared_model_contract_rejects_input_mismatch(bundle, field):
         lr_audit.validate_model(cfg,model)
 
 
+def test_shared_model_contract_rejects_session_span_mismatch(bundle):
+    import copy
+    import yaml
+    model, _ = bundle
+    cfg = copy.deepcopy(yaml.safe_load((model / 'config.yaml').read_text()))
+    cfg['session']['span_ms'] += 20
+    with pytest.raises(SystemExit, match='session.span_ms must match'):
+        lr_audit.validate_model(cfg, model)
+
+
 def test_shared_model_contract_checks_actual_checkpoint(bundle):
     import torch
     import yaml
@@ -100,7 +110,7 @@ def test_frozen_arrays_survive_workspace_rebuild(bundle):
     (corpus/'example.csv').write_text('changed')
     paths=lr_snapshot.frozen_paths(model,['example'])
     assert paths['example']['npz'].read_bytes()==expected
-    from audits.imbalansense import corpus as loader
+    from lr_train import corpus as loader
     cfg=dict(paths=dict(corpus=str(corpus)),corpus=dict(datasets={'example':{}}))
     data=loader.load(cfg,frozen_model=model)
     assert data['example'][0].shape==(300,6)

@@ -56,13 +56,16 @@ def predict(rows, heads):
 
 
 def copy_model(cfg):
-    """Copy inference artifacts and model/corpus report tables without retraining."""
+    """Copy inference artifacts and the model's saved corpus tables without retraining."""
     dst, src = resolve(cfg['paths']['out']) / 'model', resolve(cfg['paths']['model'])
     missing = [name for name in MODEL_FILES if not (src / name).exists()]
     if missing:
-        raise SystemExit(f'{src}: missing {missing} (paths.model: run the ImbalanSense audit first)')
+        raise SystemExit(f'{src}: missing {missing} (paths.model: run src/train_lr.py first)')
     validate_model(cfg, src)
-    tables = lr_snapshot.tables(src, fallback=resolve(cfg['paths']['model_corpus']))
+    try:
+        tables = lr_snapshot.tables(src)
+    except ValueError as exc:
+        raise SystemExit(f'{src}: {exc} (paths.model: run src/train_lr.py first)') from exc
     (dst / 'corpus').mkdir(parents=True, exist_ok=True)
     for name in MODEL_FILES:
         if name == 'config.yaml':
@@ -84,6 +87,10 @@ def validate_model(cfg, model_dir, *, heads=True):
     for key in ('grid_ms', 'channels', 'window_samples'):
         if cfg['data'][key] != model['data'][key]:
             raise SystemExit(f'data.{key} must match the trained model')
+    trained_span = model.get('session', {}).get('span_ms')
+    consumer_span = cfg.get('session', {}).get('span_ms')
+    if trained_span is not None and consumer_span is not None and consumer_span != trained_span:
+        raise SystemExit('session.span_ms must match the trained model')
     channels = len(model['data']['channels'])
     if model['model']['backbone'] != 'cnn' or model['model'].get('in_channels', channels) != channels:
         raise SystemExit('Model architecture/channel count does not match its configuration')

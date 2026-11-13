@@ -20,7 +20,7 @@
 
 ## 模型与校正
 
-**仅推理，不训练、不重新校准**。编码器、归一化与两个判别头来自 ImbalanSense 审计训练并持有的模型包（权重、配置与模型级表），原样复制到本审计输出目录的 `model/`。报告使用随模型保存的训练表；推理沿用既有权重、归一化与分类头。
+**仅推理，不训练、不重新校准**。编码器、归一化与两个判别头来自独立训练入口 `src/train_lr.py` 准备并持有的模型包（权重、配置与模型级表，`paths.model` 配置为 `audit_ws/lr_model`），原样复制到本审计输出目录的 `model/`。报告使用随模型保存的训练表；推理沿用既有权重、归一化与分类头。
 
 方法沿用 ImbalanSense / GaitVibe：最多 9 个 7.68 s 活动窗口，每脚力标准差至少 50 N、至少 3 次加载起始；必要时缩短到至少 2.56 s。右脚以 10 ms 为步长扫描 ±2.2 s，模型评分在窗口间平均。短记录放不下宽扫描时，退到 ±400 ms，仍完整覆盖判别头的 ±200 ms 与所有注入平移；未搜索的外侧保持 NaN。该分支不改变模型或判别阈值。
 
@@ -43,9 +43,9 @@ OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
   python src/run_audit.py cfg/audit_wipperman.yaml [stage ...]
 ```
 
-统一入口为 `src/run_audit.py`，输入 `cfg/audit_wipperman.yaml`（顶层 `audit: wipperman`）即运行本审计；数据集实现在 `src/audits/wipperman/`（`run.py` 为审计流程）。阶段 `model fit report pages` 可单独运行；没有训练阶段。直接使用 ImbalanSense 审计训练的模型与判别头；读取格点、编码器与评分器的共享实现分别位于 `audit_core.opengo`、`audit_core.lr_model` 和 `audit_core.lr_score`，自适应校正位于 `audit_core.lr_refine`。
+统一入口为 `src/run_audit.py`，输入 `cfg/audit_wipperman.yaml`（顶层 `audit: wipperman`）即运行本审计；数据集实现在 `src/audits/wipperman/`（`run.py` 为审计流程）。阶段 `model fit report pages` 可单独运行；没有训练阶段。模型与判别头由独立训练入口 `src/train_lr.py cfg/train_lr.yaml` 准备（`paths.model`），本审计只复制使用；读取格点、编码器与评分器的共享实现分别位于 `audit_core.opengo`、`audit_core.lr_model` 和 `audit_core.lr_score`，自适应校正位于 `audit_core.lr_refine`。
 
-运行后在输出目录生成：`index.html`、每条记录一份 before / after / shift-search 交互图、`wipperman.html` 汇总图、`training.html` 与 `calibration.html`（原模型在参考数据集上的训练与评估结果）、`report.md`、逐记录分数与校正 CSV、评分曲线 NPZ 和 `wipperman_alignment.json`。alignment 包含 sources、coverage、caveats、excluded，以及 `initial_correction_ms`、`refinement_ms`、`refinement_limit_ms`、`refinement_status`、`score_gain`、`stride_ms`、`search_boundary` 和 `periodic_rejected`。index 主表给出校正与概率；邻域半径和搜索状态见说明、单记录页面及 alignment，单记录图同时标出固定半径初始校正与自适应校正。
+运行后在输出目录生成：`index.html`、每条记录一份 before / after / shift-search 交互图、`wipperman.html` 汇总图、`training.html` 与 `calibration.html`（共享模型在已审查数据集上的训练与评估结果）、`report.md`、逐记录分数与校正 CSV、评分曲线 NPZ 和 `wipperman_alignment.json`。alignment 包含 sources、coverage、caveats、excluded，以及 `initial_correction_ms`、`refinement_ms`、`refinement_limit_ms`、`refinement_status`、`score_gain`、`stride_ms`、`search_boundary` 和 `periodic_rejected`。index 主表给出校正与概率；邻域半径和搜索状态见说明、单记录页面及 alignment，单记录图同时标出固定半径初始校正与自适应校正。
 
 ```sh
 python src/reconstruct.py ALIGNMENT_JSON DATA_DIR HC_16/01_s --out corrected.csv

@@ -1,7 +1,7 @@
 """The ImbalanSense recordings (Liu et al. 2026; OpenGo text exports of short walks): reading one and its timing class.
 
 A recording: the export's rows (10 ms, OpenGo's absolute timeline: each foot placed by its own time stamps), trimmed to
-the span both feet have data; gaps up to corpus.max_gap_frames bridged, longer ones marked separately per foot.
+the span both feet have data; gaps up to data.max_gap_frames bridged, longer ones marked separately per foot.
 Each shift excludes windows reading those missing samples. From each foot's first and last row:
 start_off = right start - left start, span_diff = right span - left span,
 end_off = start_off + span_diff (ms). Its timing class (TIMING, at 40 ms): 'both ends agree' (|start_off| and

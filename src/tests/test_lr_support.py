@@ -159,7 +159,7 @@ def test_device_policy_respects_cpu_even_on_a_cuda_host(monkeypatch):
     dict(flags=['known wrong correction (manual negative control; device attribution undetermined)']),
     dict(review_verdict=dict(status='known_wrong_correction', device_attribution='undetermined'))])
 def test_explicit_negative_is_excluded_before_data_read_even_with_high_ncc(monkeypatch, review):
-    from audits.imbalansense import corpus
+    from lr_train import corpus
     pair = dict(segments=[dict(start_frame=0, end_frame=100)], flags=[], ncc=dict(corrected=.999))
     take = dict(review, feet={f: pair for f in ('L_Foot', 'R_Foot')}, status=dict(label='corrected'))
     monkeypatch.setitem(corpus.READERS, 'wgpd', lambda *args: pytest.fail('negative data must not be read'))

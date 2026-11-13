@@ -1,5 +1,5 @@
-"""Audit Wipperman's left/right (L/R) insole sync: the L/R alignment encoder and the P(desync) heads of the
-ImbalanSense audit applied to Wipperman's Moticon_timeseries/raw OpenGo insole exports (see the wipperman package:
+"""Audit Wipperman's left/right (L/R) insole sync: the shared L/R alignment encoder and P(desync) heads prepared by
+src/train_lr.py, applied to Wipperman's Moticon_timeseries/raw OpenGo insole exports (see the wipperman package:
 src/audits/wipperman/__init__.py; the audit note: doc/audit_note/dataset/wipperman.md).
 
 It is dispatched by src/run_audit.py from its config's audit: key; this module holds the audit's main().

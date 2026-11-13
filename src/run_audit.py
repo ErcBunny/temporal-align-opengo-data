@@ -8,16 +8,18 @@ Usage
 -----
     python src/run_audit.py cfg/audit_hgom.yaml
     python src/run_audit.py cfg/audit_gaitvibe.yaml [stage ...]
+    python src/train_lr.py cfg/train_lr.yaml [stage ...]   # the shared model, before the L/R audits
 
 The configs, one per audit: cfg/audit_<dataset>.yaml for castellaz, gaitvibe, hgom, humaps, imbalansense, kedl,
-prism, step2motion, underpressure, wgpd, whip and wipperman. The stages of an audit run in order, all by default: GaitVibe and
-Wipperman take model, fit, report and pages; ImbalanSense takes corpus, train, calibrate, evaluate, readoff,
-imbalansense, report and pages. The other audits have none and run in one go.
+prism, step2motion, underpressure, wgpd, whip and wipperman. The stages of an audit run in order, all by default:
+GaitVibe, ImbalanSense and Wipperman take model, fit, report and pages. The other audits have none and run in one go.
+The learned L/R model these three apply is prepared separately by src/train_lr.py (cfg/train_lr.yaml); the audits
+never train it.
 
 An audit's usage, serving and page details are in its src/audits/<dataset>/run.py (run by this script; its modules
 in reading order) and its audit note doc/audit_note/dataset/<dataset>.md. Run in an environment with the audit's
 dependencies: PyTorch (CUDA), scikit-learn, pandas, h5py and plotly for the learned L/R audits (gaitvibe,
-imbalansense, wipperman), plotly and the dataset readers for the others.
+imbalansense, wipperman) and the trainer (src/train_lr.py), plotly and the dataset readers for the others.
 """
 
 import os

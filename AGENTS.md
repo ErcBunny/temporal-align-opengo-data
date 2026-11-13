@@ -4,6 +4,12 @@
 
 - Keep the audit entry `src/run_audit.py` limited to usage, dispatch and stage selection; put each dataset's
   audit logic in `src/audits/<dataset>/` (its `run.py` and modules) and shared logic in `src/audit_core/`.
+- Keep the shared L/R training entry `src/train_lr.py` limited to usage, stage selection and input preflight; put
+  training logic in `src/lr_train/` (corpus, train, calibrate). The learned L/R audits (imbalansense, gaitvibe,
+  wipperman) are inference-only: they copy the model bundle selected by `cfg/train_lr.yaml`'s `paths.out` and never
+  train or recalibrate it. A selected audited dataset with missing, unreadable or empty inputs must stop the
+  trainer with the complete list before any costly stage. The bundle (`audit_ws/lr_model/` by default) is a build
+  artifact: releases link to their own copied `model/`, never to the shared bundle.
 - Keep `src/reconstruct.py` standalone: it must not import this repository's packages. When readers, frame
   grids or alignment-file fields change, update it alongside the audit implementation and run
   `python src/tests/test_reconstruct.py`. Do not copy it into `audit_ws`; the alignment file points to

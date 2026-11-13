@@ -1,7 +1,8 @@
 """Wipperman et al. (eLife 2024) L/R alignment audit.
 
-One session per bilateral raw OpenGo export under data/Moticon_timeseries/raw. Applies the trained ImbalanSense
-MoCo v3 encoder and calibrated heads unchanged, with GaitVibe-style pages and bounded adaptive candidate refinement (audit_core.lr_refine).
+One session per bilateral raw OpenGo export under data/Moticon_timeseries/raw. Applies the shared trained MoCo v3
+encoder and calibrated heads (src/train_lr.py) unchanged, with GaitVibe-style pages and bounded adaptive candidate
+refinement (audit_core.lr_refine).
 Left is the reference; sampled right columns and stream-bound discrete step-event codes shift together. A correction
 is a constant-shift estimate, without independent timing ground truth. Single-foot exports cannot be scored;
 processed stance-normalized vGRF, gait summaries and the unrelated GaitREC cohort are not corrected.

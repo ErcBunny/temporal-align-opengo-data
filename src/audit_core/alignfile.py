@@ -423,7 +423,7 @@ def portable_settings(settings):
     paths = settings.get('paths', {})
     for key in list(paths):
         paths[key] = ('.' if key == 'out' else 'model' if key == 'model'
-                      else 'CORPUS_DIR' if key in ('corpus', 'model_corpus') else 'DATA_DIR')
+                      else 'CORPUS_DIR' if key == 'corpus' else 'DATA_DIR')
     for source in settings.get('corpus', {}).get('datasets', {}).values():
         if 'data' in source:
             source['data'] = 'DATA_DIR'

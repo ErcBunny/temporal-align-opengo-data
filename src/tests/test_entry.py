@@ -41,8 +41,7 @@ def test_every_config_loads_through_its_audit(name):
 def test_dispatch_returns_the_audits_module_and_stages():
     name, module, stages = run_audit.job(config_path('gaitvibe'))
     assert (name, module.STAGES, stages) == ('gaitvibe', ('model', 'fit', 'report', 'pages'), module.STAGES)
-    assert run_audit.job(config_path('imbalansense'))[2] == (
-        'corpus', 'train', 'calibrate', 'evaluate', 'readoff', 'imbalansense', 'report', 'pages')
+    assert run_audit.job(config_path('imbalansense'))[2] == ('model', 'fit', 'report', 'pages')
     assert run_audit.job(config_path('hgom'))[2] == ()
     assert run_audit.job(config_path('prism'))[2] == ()
 
