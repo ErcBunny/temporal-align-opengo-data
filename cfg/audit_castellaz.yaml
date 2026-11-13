@@ -4,7 +4,7 @@
 audit: castellaz
 
 data:
-  dir: DATA_DIR      # extracted Data/ root: Subject*/raw/{PI,MVN,FS}/dataFiles
+  dir: data/public/castellaz/4TU_repo/Data  # extracted Data/ root: Subject*/raw/{PI,MVN,FS}/dataFiles
   subject: null      # participant directory; null = all
   take: null         # null or AllTrials; a partial run keeps the last full index/alignment
 output:

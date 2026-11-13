@@ -1,12 +1,13 @@
 # STEP2MOTION: python src/run_audit.py cfg/audit_step2motion.yaml
-# Set data.dir to DATA_DIR: <recording>/<take>.bvh with same-name .txt and .json.
+# The shipped default is data/public/step2motion: <recording>/<take>.bvh with same-name .txt and .json.
+# Set data.dir if you extract the dataset elsewhere.
 # Relative paths are relative to the repository root; every key is required.
 # A partial selection writes only its take/search pages, preserving the last full index/alignment.
 
 audit: step2motion   # the audit src/run_audit.py runs (its main(): src/audits/step2motion/run.py)
 
 data:
-  dir: DATA_DIR
+  dir: data/public/step2motion  # <recording>/<take>.bvh with same-name .txt and .json
   subject: null  # recording directory; null = all
   take: null     # filename stem; null = all
 

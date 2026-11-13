@@ -3,7 +3,7 @@
 audit: whip
 
 data:
-  dir: DATA_DIR  # published data/ root: <sequence>/actions/<action>.tar
+  dir: data/public/whip/data  # published data/ root: <sequence>/actions/<action>.tar
   subject: null  # sequence directory; partial runs retain the last full index/config/alignment
   take: null     # action archive stem; null = all, including held-out actors/actions
 output:
