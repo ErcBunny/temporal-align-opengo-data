@@ -106,8 +106,10 @@ def train(cfg, config_path):
 
     tc = cfg['train']
     ds = ContrastiveWindows(tr, cfg, tc['windows_per_epoch'], seed=cfg['data']['seed'])
+    # Pinned staging buffers exist only for CUDA; MPS shares unified memory and ignores them.
     dl = DataLoader(ds, batch_size=tc['batch_size'], num_workers=tc['num_workers'], drop_last=True,
-                    pin_memory=True, persistent_workers=tc['num_workers'] > 0, worker_init_fn=ds.worker_init)
+                    pin_memory=device == 'cuda', persistent_workers=tc['num_workers'] > 0,
+                    worker_init_fn=ds.worker_init)
     bank = val_bank(va, cfg)
     model = MoCoV3(cfg).to(device)
     opt = torch.optim.AdamW([p for p in model.parameters() if p.requires_grad], lr=tc['lr'],
@@ -119,7 +121,9 @@ def train(cfg, config_path):
     rows, best, es_best, wait, gstep = [], -1.0, -1.0, 0, 0
     for ep in range(tc['epochs']):
         model.train()
-        run_loss = run_top1 = 0.0
+        # Accumulate on the device: a per-iteration float() would synchronize the GPU every step.
+        run_loss = torch.zeros((), device=device)
+        run_top1 = torch.zeros((), device=device)
         for it, batch in enumerate(dl):
             lr = lr_at(gstep, total, warmup, tc['lr'])
             for g in opt.param_groups:
@@ -132,16 +136,16 @@ def train(cfg, config_path):
             scaler.step(opt)
             scaler.update()
             model.momentum_update()
-            run_loss += float(stats['loss'])
-            run_top1 += float(stats['top1'])
+            run_loss += stats['loss'].detach()
+            run_top1 += stats['top1'].detach()
             gstep += 1
             if it % tc['log_every'] == 0:
                 print(f'  ep{ep:03d} it{it:04d} loss {float(stats["loss"]):.4f} top1 {float(stats["top1"]):.3f} '
                       f'lr {lr:.2e}', flush=True)
         model.eval()
         auc, top = val_scores(model, bank, device)
-        rows.append(dict(epoch=ep, train_loss=run_loss / steps, train_top1=run_top1 / steps, val_auc=auc,
-                         val_top=top, lr=lr))
+        rows.append(dict(epoch=ep, train_loss=float(run_loss) / steps, train_top1=float(run_top1) / steps,
+                         val_auc=auc, val_top=top, lr=lr))
         pd.DataFrame(rows).to_csv(out / 'metrics.csv', index=False)
         print(f'[epoch {ep:03d}] loss {rows[-1]["train_loss"]:.4f} top1 {rows[-1]["train_top1"]:.3f} | val AUROC '
               f'{auc:.4f}, in-sync beats all shifted {top:.3f}', flush=True)

@@ -35,6 +35,90 @@ def numpy_scores(ref, t_seg, x, xx, rates_ppm, offsets_ms, tc,
     return out
 
 
+def _mps_scores_batch(T, X, coefficients, valid, knots, r, o, tc, fps, origin, end,
+                      lower, upper):
+    """One candidate batch's anchored moments and correlation; compiled as one MPS graph."""
+    import torch
+    from . import accel
+    m = T.shape[0]
+    q = T[None, :] - o[:, None] / 1000. - r[:, None] * 1e-6 * (T[None, :] - tc)
+    i, dt, supported = accel._mps_coordinates(q, valid, knots, fps, origin, end)
+    keep = supported & (q >= lower) & (q <= upper)
+    count = keep.sum(1)
+    n = count.clamp_min(1.)
+    frames = torch.arange(m, device=T.device)
+    first = torch.where(keep, frames, torch.full_like(frames, m)).amin(dim=1)
+    t0 = T[first.clamp(max=m - 1)]
+    q0 = t0 - o / 1000. - r * 1e-6 * (t0 - tc)
+    i0, dt0, _ = accel._mps_coordinates(q0, valid, knots, fps, origin, end)
+    ax = X[:, first]
+    ay = accel._mps_values(coefficients, i0, dt0)
+    y = accel._mps_values(coefficients, i, dt)
+    dx = torch.where(keep[None, :, :], X[:, None, :] - ax[:, :, None], 0.)
+    dy = torch.where(keep[None, :, :], y - ay[:, :, None], 0.)
+    sx, sy = dx.sum(-1), dy.sum(-1)
+    ex = ((dx * dx).sum(-1) - sx * sx / n[None, :]).sum(0)
+    ey = ((dy * dy).sum(-1) - sy * sy / n[None, :]).sum(0)
+    cov = ((dx * dy).sum(-1) - sx * sy / n[None, :]).sum(0)
+    den = (ex.clamp_min(0) * ey.clamp_min(0)).sqrt()
+    rho = cov / torch.where(den > 0, den, torch.ones_like(den))
+    return rho, count, den
+
+
+_mps_scores_impl = None
+
+
+def _mps_scores_run(*args):
+    """torch.compile-fused batch when MPS Inductor supports it, else the same graph eagerly."""
+    global _mps_scores_impl
+    if _mps_scores_impl is None:
+        import os
+        import torch
+        if os.environ.get('AUDIT_MPS_NO_COMPILE') == '1':
+            _mps_scores_impl = _mps_scores_batch
+        else:
+            try:
+                _mps_scores_impl = torch.compile(_mps_scores_batch, dynamic=True)
+            except Exception:
+                _mps_scores_impl = _mps_scores_batch
+    try:
+        return _mps_scores_impl(*args)
+    except Exception:
+        if _mps_scores_impl is _mps_scores_batch:
+            raise
+        _mps_scores_impl = _mps_scores_batch
+        return _mps_scores_impl(*args)
+
+
+def mps_scores(ref, t_seg, x, xx, rates_ppm, offsets_ms, tc,
+               bounds=None, min_count=2, ref_use=None):
+    """Coarse offset/rate proposals in float32 on MPS, anchored on each cell's first kept sample."""
+    import torch
+    from . import accel
+    c, m = x.shape
+    if m == 0 or not len(ref.valid) or not len(rates_ppm):
+        return np.full(len(rates_ppm), -np.inf)
+    lower, upper = (ref.origin_s, ref.end_s) if bounds is None else bounds
+    if ref_use is not None and not isinstance(ref_use, torch.Tensor):
+        ref_use = accel._gpu(ref_use)
+    valid = ref.valid if ref_use is None else ref.valid & ref_use
+    coefficients, knots = ref.coefficients, ref.knots
+    if not isinstance(coefficients, torch.Tensor):
+        coefficients, valid, knots = accel._gpu(coefficients), accel._gpu(valid), accel._gpu(knots)
+    T, X = accel._gpu(t_seg), accel._gpu(x)
+    rates, offs = accel._gpu(np.asarray(rates_ppm)), accel._gpu(np.asarray(offsets_ms))
+    out = np.full(len(rates_ppm), -np.inf)
+    step = max(1, accel.MPS_MOMENT_ELEMENTS // max(m * (6 + c), 1))
+    for a in range(0, len(rates_ppm), step):
+        r, o = rates[a:a + step], offs[a:a + step]
+        rho, count, den = _mps_scores_run(T, X, coefficients, valid, knots, r, o, tc,
+                                         ref.fps, ref.origin_s, ref.end_s, float(lower), float(upper))
+        good = (count >= min_count) & (den > 0) & torch.isfinite(rho)
+        score = torch.where(good, rho.clamp(-1., 1.), torch.full_like(rho, -float('inf')))
+        out[a:a + step] = score.cpu().double().numpy()
+    return out
+
+
 def kernel():
     global _kernel
     if _kernel is None:

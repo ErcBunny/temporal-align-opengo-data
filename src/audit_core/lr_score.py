@@ -71,7 +71,8 @@ class Scorer:
         from .device import resolve
         self.device = resolve(device)
         self.model = MoCoV3(self.cfg).to(self.device)
-        state = torch.load(model_dir / 'best.pt', map_location=self.device)
+        # Load on the host, then copy into the model: MPS has no float64 checkpoint mapping.
+        state = torch.load(model_dir / 'best.pt', map_location='cpu')
         self.model.load_state_dict(state['model'])
         self.model.eval()
         self.T = self.cfg['data']['window_samples']

@@ -34,17 +34,21 @@ class BreakpointCosts:
     # search workspace. One lag is the minimum even if its prefix exceeds this.
     GAPPED_SIDE_BYTES = 64 * 1024 * 1024
 
-    def __init__(self, ins, ref, lo, use=None, ref_use=None, min_count=2, cuda=False):
+    def __init__(self, ins, ref, lo, use=None, ref_use=None, min_count=2, cuda=False, device=None):
         x, y = np.asarray(ins, np.float64), np.asarray(ref, np.float64)
         ux, uy = np.isfinite(x).all(axis=0), np.isfinite(y).all(axis=0)
         if use is not None:
             ux &= np.asarray(use, bool)
         if ref_use is not None:
             uy &= np.asarray(ref_use, bool)
-        self.cuda = cuda
-        if cuda:
+        if device is None and cuda:
+            device = 'cuda'
+        self.device = device
+        self.cuda = device is not None
+        if self.cuda:
             import torch
             self.xp = torch
+            self.dtype = torch.float64 if device == 'cuda' else torch.float32
         else:
             self.xp = np
         self.lo, self.n, self.ny, self.c = lo, x.shape[1], y.shape[1], len(x)
@@ -71,19 +75,39 @@ class BreakpointCosts:
         self._best_cache_bytes = sys.getsizeof(self._best_cache)
 
     def array(self, value):
-        return self.xp.as_tensor(value, device='cuda') if self.cuda else np.asarray(value)
+        if not self.cuda:
+            return np.asarray(value)
+        if isinstance(value, np.ndarray):
+            if value.dtype.kind == 'f':
+                value = value.astype(np.float32 if self.dtype == self.xp.float32 else np.float64)
+            return self.xp.as_tensor(np.ascontiguousarray(value), device=self.device)
+        value = self.xp.as_tensor(value, device=self.device)
+        return value.to(self.dtype) if value.dtype.is_floating_point else value
 
     def numpy(self, value):
         return value.detach().cpu().numpy() if self.cuda else np.asarray(value)
 
-    def zeros(self, shape, dtype='float64'):
+    def searchsorted(self, sorted_values, values):
+        """Insertion indices; MPS versions without searchsorted fall back to the host for this small scan."""
+        if not self.cuda:
+            return np.searchsorted(sorted_values, values)
+        try:
+            return self.xp.searchsorted(sorted_values, values)
+        except (RuntimeError, NotImplementedError):
+            return self.array(np.searchsorted(self.numpy(sorted_values), self.numpy(values)))
+
+    def zeros(self, shape, dtype=None):
         if self.cuda:
-            return self.xp.zeros(shape, dtype=getattr(self.xp, dtype), device='cuda')
-        return np.zeros(shape, dtype=dtype)
+            if dtype is None:
+                dtype = self.dtype
+            elif isinstance(dtype, str):
+                dtype = getattr(self.xp, dtype)
+            return self.xp.zeros(shape, dtype=dtype, device=self.device)
+        return np.zeros(shape, dtype=dtype or 'float64')
 
     def prefix(self, value):
         if self.cuda:
-            return self.xp.cat([self.zeros((*value.shape[:-1], 1), str(value.dtype).split('.')[-1]),
+            return self.xp.cat([self.zeros((*value.shape[:-1], 1), value.dtype),
                                 value.cumsum(-1, dtype=value.dtype)], dim=-1)
         return np.concatenate([np.zeros((*value.shape[:-1], 1), value.dtype),
                                value.cumsum(-1, dtype=value.dtype)], axis=-1)
@@ -301,7 +325,7 @@ class BreakpointCosts:
                 jj = self.array(np.flatnonzero(side == int(ip)))
                 if len(jj) == 0:
                     continue
-                at = self.xp.searchsorted(lost, cuts[jj])
+                at = self.searchsorted(lost, cuts[jj])
                 if is_left:
                     null_error[:, jj] -= weighted[:, at]
                     null_bad[:, jj] -= bad[:, at]

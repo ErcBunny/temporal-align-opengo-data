@@ -29,8 +29,9 @@ Modules
 - breakpoint_costs: real-pair NCC lag proposals and common-sample SSE split gains
 - ncc_costs: fixed-support NCC statistics used by the auxiliary acceleration utilities
 - ncc_best_gpu: fused float64 sufficient statistics for those NCC refits on the GPU
-- accel: the inner loops of the breakpoint search and the correction on the GPU (PyTorch with CUDA, and Triton)
-  where one is available, else NumPy; one process holds the GPU and serves the workers (AUDIT_DEVICE=cpu: NumPy)
+- accel: the inner loops of the breakpoint search and the correction on the accelerator (PyTorch with CUDA and
+  Triton, or Apple MPS in float32 with torch.compile-fused cell batches) where one is available, else NumPy;
+  one process holds the accelerator and serves the workers (AUDIT_DEVICE=cpu: NumPy)
 - figures: colors, curves, notes and subtitles, render_plotly()
 - takefigure: the building blocks of a take's figure (panels, breakpoint-search panels, correction-search rows,
   breakpoint marks, NCC delta curves)

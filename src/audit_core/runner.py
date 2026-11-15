@@ -68,13 +68,15 @@ GPU_SERVER_START_S = 120
 @contextlib.contextmanager
 def gpu_server():
     """Around an audit's worker pool (created inside it): the GPU server (accel.serve()) in a process of its own,
-    its address in the environment the workers inherit, so they share its one CUDA context. Nothing without
-    PyTorch or Triton, or with AUDIT_DEVICE=cpu: the workers use NumPy. Without a GPU, or when the server does not
+    its address in the environment the workers inherit, so they share its one accelerator context. Nothing
+    without PyTorch, or with AUDIT_DEVICE=cpu: the workers use NumPy. Without a GPU, or when the server does not
     start within GPU_SERVER_START_S, AUDIT_DEVICE=cpu for the pool (restored after it): a worker never opens a
-    CUDA context of its own (one per worker could exhaust the GPU's memory)."""
+    CUDA or MPS context of its own (one per worker could exhaust the GPU's memory)."""
     from .device import requested
-    if requested() == 'cpu' or None in (
-            importlib.util.find_spec('torch'), importlib.util.find_spec('triton')):
+    # AUDIT_LOCAL_GPU: each worker uses the accelerator directly (MPS shares unified memory); the default
+    # shares one server process, which is required for CUDA's single context.
+    if (requested() == 'cpu' or importlib.util.find_spec('torch') is None
+            or os.environ.get('AUDIT_LOCAL_GPU') == '1'):
         yield
         return
     ctx = multiprocessing.get_context('spawn')      # a fresh process: this one and its forks keep CUDA uninitialized
