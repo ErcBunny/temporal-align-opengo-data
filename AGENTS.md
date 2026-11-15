@@ -1,5 +1,13 @@
 # Agent notes
 
+## Be transparent & interactive
+
+- When you start thinking, tell me what u are about to reason. During thinking, at key stages inform user about your thoughts.
+- Do not keep user waiting for you to think without info for a long time.
+- Notify user about your decisions, steps, and milestones.
+- Always ask questions if you are unsure or need input from users or making assumptions that are gonna shape your implementation.
+- If you have trouble doing some tasks (stuck for a while), stop searching for walkarounds, ask user to provide more info.
+
 ## Code changes
 
 - Keep the audit entry `src/run_audit.py` limited to usage, dispatch and stage selection; put each dataset's
