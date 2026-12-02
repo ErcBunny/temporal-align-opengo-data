@@ -149,7 +149,7 @@ def test_peak_margin_uses_common_valid_runs():
 
 @patch.dict(os.environ, {'AUDIT_DEVICE': 'cuda'})
 def test_peak_margin_local_and_shared_cuda_with_gaps():
-    if not accel.gpu_available():
+    if not accel.cuda_available():
         pytest.skip('CUDA/Triton unavailable')
     sensor, reference, corr, fps, use, valid, expected = _margin_gap_case()
 

@@ -147,12 +147,19 @@ def test_initial_candidate_uses_common_scores_and_has_no_new_gain_floor():
 def test_device_policy_respects_cpu_even_on_a_cuda_host(monkeypatch):
     from audit_core.device import resolve
     monkeypatch.setenv('AUDIT_DEVICE', 'cpu')
-    assert resolve(cuda_available=True) == 'cpu'
-    assert resolve('cuda', cuda_available=True) == 'cuda'
+    assert resolve(cuda_available=True, mps_available=True) == 'cpu'
+    assert resolve('cuda', cuda_available=True, mps_available=True) == 'cuda'
+    assert resolve('cuda:1', cuda_available=True, mps_available=True) == 'cuda:1'
+    assert resolve('mps', cuda_available=True, mps_available=True) == 'mps'
     monkeypatch.setenv('AUDIT_DEVICE', 'cuda')
-    assert resolve(cuda_available=False) == 'cpu'
+    assert resolve(cuda_available=False, mps_available=True) == 'cpu'
+    monkeypatch.setenv('AUDIT_DEVICE', 'mps')
+    assert resolve(cuda_available=True, mps_available=False) == 'cpu'
+    assert resolve(cuda_available=False, mps_available=True) == 'mps'
     monkeypatch.setenv('AUDIT_DEVICE', 'auto')
-    assert resolve(cuda_available=True) == 'cuda'
+    assert resolve(cuda_available=True, mps_available=True) == 'cuda'
+    assert resolve(cuda_available=False, mps_available=True) == 'mps'
+    assert resolve(cuda_available=False, mps_available=False) == 'cpu'
 
 
 @pytest.mark.parametrize('review', [

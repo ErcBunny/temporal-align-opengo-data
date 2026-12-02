@@ -47,6 +47,29 @@ Verified on an x86_64 machine (AMD Ryzen 9 9950X) with an NVIDIA GeForce RTX 509
 running Ubuntu 26.04.1 LTS. The file is a direct export of that working environment, so it may contain
 more packages than the audit strictly needs.
 
+#### macOS (Apple Silicon)
+
+The audits also run on Apple Silicon through PyTorch's Metal (MPS) backend. `environment.yml` is a
+Linux/CUDA export, so its CUDA and Triton pins do not apply there; use a native `osx-arm64` environment
+with an MPS-enabled PyTorch build and the same audit dependencies. Select the backend explicitly with
+`AUDIT_DEVICE=mps`; `auto` prefers CUDA, then MPS, then the NumPy CPU path.
+
+```bash
+AUDIT_DEVICE=mps python src/run_audit.py cfg/audit_humaps.yaml
+```
+
+MPS fitting is substantially faster than the NumPy CPU path on the same machine. MPS has no float64, so
+the fitting kernels run in float32 and their decisions are checked against the NumPy baseline
+(`AUDIT_DEVICE=cpu`); parameters on flat search plateaus can still differ slightly. The cell objectives
+are fused with `torch.compile` when MPS Inductor supports them, so the first request of a process pays a
+one-time compile cost.
+
+One server process holds the accelerator and serves all workers. For recordings whose fitting buffers are
+very large, lower `run.jobs` or set `AUDIT_LOCAL_GPU=1` to let each worker use the accelerator directly,
+at the cost of concurrency. `run_reference_audits.sh`'s memory budgets are measured for CUDA, so run the
+reference audits sequentially on MPS. The L/R trainer and the learned audits run on MPS as well; automatic
+mixed precision stays off because it is CUDA-only.
+
 ### Data
 
 Extract each dataset at its shipped default. The configs then run as-is; `data/` is ignored by Git.
@@ -174,8 +197,9 @@ AUDIT_DEVICE=cpu python -m pytest src/tests -q
 AUDIT_DEVICE=cpu python src/tests/test_reconstruct.py
 ```
 
-CUDA test selection is in [`src/tests/README.md`](src/tests/README.md). GPU-only tests skip without
-CUDA.
+CUDA and MPS test selection is in [`src/tests/README.md`](src/tests/README.md). GPU-only tests skip without
+CUDA; on Apple Silicon, use `AUDIT_DEVICE=mps` for the float32 Metal path or `AUDIT_DEVICE=cpu` for the exact
+NumPy baseline.
 
 ## Docs
 

@@ -115,7 +115,8 @@ def test_native_origin_cell_scores_match_cpu(device):
             if device != 'shared':
                 accel._mode = device
             got = accel.cell_nccs(accel.reference(ref), q, x, xx, np.array([0.,50.]), np.array([0.,5.]), 3.)
-    np.testing.assert_allclose(got, expected, atol=2e-12)
+    atol = 1e-5 if device != 'cpu' and accel.accelerator() == 'mps' else 2e-12
+    np.testing.assert_allclose(got, expected, atol=atol)
 
 
 def test_native_vector_pair_preserves_physical_axis_weights(state):

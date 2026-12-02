@@ -127,7 +127,7 @@ def _parity_case():
 
 @patch.dict(os.environ, {'AUDIT_DEVICE':'cuda'})
 def test_cpu_local_and_shared_cuda_objectives():
-    if not accel.gpu_available():
+    if not accel.cuda_available():
         pytest.skip('CUDA/Triton unavailable')
     dense,t,x,rr,oo,valid,coarse,ft,fx,xx,fine=_parity_case()
     def check(expected_mode):
@@ -154,7 +154,7 @@ def test_cpu_local_and_shared_cuda_objectives():
 
 @patch.dict(os.environ, {'AUDIT_DEVICE':'cuda'})
 def test_large_dc_and_bounded_gpu_batches():
-    if not accel.gpu_available():
+    if not accel.cuda_available():
         pytest.skip('CUDA/Triton unavailable')
     accel._mode=None
     dense,t,x,rr,oo,valid,coarse,ft,fx,xx,fine=_parity_case()
@@ -414,9 +414,39 @@ def test_invalid_adaptive_rate_configuration(tmp_path, field, value):
         load_config(path)
 
 
+@patch.dict(os.environ, {'AUDIT_DEVICE': 'mps'})
+def test_cpu_local_and_shared_mps_objectives():
+    accel._mode = None
+    if accel.accelerator() != 'mps':
+        pytest.skip('MPS unavailable')
+    dense, t, x, rr, oo, valid, coarse, ft, fx, xx, fine = _parity_case()
+    # Include all-invalid / empty-support candidates to guard index clamping in mps_scores.
+    empty = np.zeros_like(valid)
+    def check(expected_mode):
+        accel._mode = None
+        assert accel.mode() == expected_mode
+        ref = accel.reference(dense)
+        assert np.isneginf(accel.intersection_nccs(ref, t, x, rr, oo, 6.5, empty)).all()
+        got = accel.intersection_nccs(ref, t, x, rr, oo, 6.5, valid)
+        np.testing.assert_allclose(got, coarse, atol=5e-4, rtol=0)
+        rejected = accel.intersection_nccs(ref, t, x, rr, oo, 6.5, valid, len(t) + 1)
+        assert np.isneginf(rejected).all()
+        got = accel.cell_nccs(ref, ft, fx, xx, rr, oo, 6.5)
+        np.testing.assert_allclose(got, fine, atol=5e-4, rtol=0)
+    check('local')
+    with runner.gpu_server():
+        try:
+            check('remote')
+        finally:
+            if accel._client is not None:
+                accel._client.conn.close()
+            accel._client = None
+            accel._mode = None
+
+
 @patch.dict(os.environ, {'AUDIT_DEVICE': 'cuda'})
 def test_adaptive_correction_cpu_local_and_shared_cuda():
-    if not accel.gpu_available():
+    if not accel.cuda_available():
         pytest.skip('CUDA/Triton unavailable')
     settings(adaptive=True)
     fps = 2.

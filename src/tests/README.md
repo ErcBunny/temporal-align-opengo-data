@@ -17,6 +17,10 @@ AUDIT_DEVICE=cuda python -m pytest src/tests/test_reference.py src/tests/test_fi
 AUDIT_DEVICE=cpu python src/tests/test_reconstruct.py
 ```
 
+On Apple Silicon, `AUDIT_DEVICE=mps` runs reference fitting through PyTorch's Metal backend (float32; MPS has no
+float64) and `AUDIT_DEVICE=cpu` remains the exact NumPy baseline for comparisons. CUDA-only checks skip when the
+host has no CUDA.
+
 Use separate processes for the CPU and CUDA commands. For an explicitly requested
 CPU pytest session, `conftest.py` hides CUDA before collection, including from
 tests that request CUDA locally. GPU-only cases then skip. The CUDA command
