@@ -19,14 +19,14 @@ from audits.whip import data, fit, pages, report, settings, signals
 
 
 @pytest.fixture(autouse=True)
-def configure(monkeypatch):
+def configure():
     _, config = settings.load_config(ROOT / 'cfg/audit_whip.yaml')
-    for k, v in config.items():
-        monkeypatch.setattr(settings, k, v, raising=False)
-
-    monkeypatch.setitem(figures.NEWTON_LABELS, 'hips', 'Hips joint')
-    with P.scope(config):
-        yield
+    with pytest.MonkeyPatch.context() as mp:
+        for k, v in config.items():
+            mp.setattr(settings, k, v, raising=False)
+        mp.setitem(figures.NEWTON_LABELS, 'hips', 'Hips joint')
+        with P.scope(config):
+            yield
 
 
 def archive(tmp_path, n=600):

@@ -40,6 +40,7 @@ SERVER_KEEP = 2
 
 _mode = None            # 'remote' (the server's GPU), 'local' (this process's GPU) or 'cpu'
 _accelerator = None     # 'cuda', 'mps' or '' (not available)
+_accelerator_choice = None
 _kernel = None
 _cell_reduce = None
 _client = None
@@ -49,10 +50,11 @@ def accelerator():
     """The usable GPU backend: 'cuda' (PyTorch CUDA with Triton), 'mps' (Apple GPU) or None.
 
     Initializes CUDA when checking it. MPS needs no Triton: its kernels are ordinary PyTorch ops."""
-    global _accelerator
-    if _accelerator is None:
-        from .device import requested
-        choice = requested()
+    global _accelerator, _accelerator_choice
+    from .device import requested
+    choice = requested()
+    if _accelerator is None or _accelerator_choice != choice:
+        _accelerator_choice = choice
         if choice == 'cpu' or importlib.util.find_spec('torch') is None:
             _accelerator = ''
         else:
@@ -62,6 +64,11 @@ def accelerator():
             mps = (choice in ('auto', 'mps') and torch.backends.mps.is_available())
             _accelerator = 'cuda' if cuda else ('mps' if mps else '')
     return _accelerator or None
+
+
+def cuda_available():
+    """Whether this process can use CUDA with Triton."""
+    return accelerator() == 'cuda'
 
 
 def gpu_available():
@@ -88,8 +95,8 @@ def mode():
 
 
 def device():
-    """'cuda' for an accelerated local backend (CUDA or MPS), else 'cpu'."""
-    return 'cpu' if mode() == 'cpu' else 'cuda'
+    """'cuda', 'mps', or 'cpu'."""
+    return 'cpu' if mode() == 'cpu' else (accelerator() or 'cpu')
 
 
 def torch_device():
@@ -310,12 +317,13 @@ def _cell_reduce_kernel():
 
 # --- Apple GPU (MPS): the same anchored moments as float32 PyTorch ops ---
 
-def _mps_coordinates(q, valid, knots, fps, origin, end):
+def _mps_coordinates(q, valid, knots, fps, origin, end, *, tc=0.0, snap_roundoff=False):
     """CubicReference.coordinates() of a query tensor: native interval, local seconds and support."""
     import torch
     n = valid.shape[0]
     finite = torch.isfinite(q)
     start = knots[0]
+    end_knot = knots[-1]
     pos = ((torch.where(finite, q, start) - start) * fps).clamp(0, n - 1)
     i = torch.floor(pos).to(torch.int64)
     i = torch.where((i > 0) & (q < knots[i]), i - 1, i)
@@ -324,8 +332,22 @@ def _mps_coordinates(q, valid, knots, fps, origin, end):
     left = knots[i]
     v0 = valid[i]
     v1 = valid[(i + 1).clamp(max=n - 1)]
-    good = finite & (q >= start) & (q <= end) & v0 & ((q == left) | ((i < n - 1) & v1))
-    return i, q - left, good
+    good = finite & (q >= start) & (q <= end_knot) & v0 & ((q == left) | ((i < n - 1) & v1))
+    dt = q - left
+    if snap_roundoff and n > 1:
+        # box_support() guards boundaries with float64 eps; float32 queries can land 1-2 ULPs outside a valid run.
+        tol = 8.0 * 1.1920929e-7 * (torch.where(finite, q.abs(), 0.0) + abs(float(tc)) + 1.0)
+        prev_i = (i - 1).clamp(min=0)
+        next_i = (i + 1).clamp(max=n - 1)
+        next2_i = (i + 2).clamp(max=n - 1)
+        at_run_end = finite & (~good) & v0 & (i > 0) & valid[prev_i] & (q >= left) & (q - left <= tol)
+        at_run_start = (finite & (~good) & (~v0) & (i < n - 1) & valid[next_i] & valid[next2_i]
+                        & (knots[next_i] >= q) & (knots[next_i] - q <= tol))
+        at_rec_start = finite & (~good) & (i == 0) & valid[0] & valid[1] & (q < start) & (start - q <= tol)
+        i = torch.where(at_run_end, prev_i, torch.where(at_run_start, next_i, i))
+        dt = torch.where(at_run_end, 1.0 / fps, torch.where(at_run_start | at_rec_start, 0.0, dt))
+        good = good | at_run_end | at_run_start | at_rec_start
+    return i, torch.where(good, dt, 0.), good
 
 
 def _mps_value(coefficients, channel, i, dt, n):
@@ -345,14 +367,14 @@ def _mps_cell_batch(t, r, o, X, coefficients, valid, knots, tc, fps, origin, end
     """One candidate batch's fixed-support moments; compiled as one MPS graph and also its eager fallback."""
     import torch
     q = t[None, :] - o[:, None] / 1000. - r[:, None] * 1e-6 * (t[None, :] - tc)
-    i, dt, supported = _mps_coordinates(q, valid, knots, fps, origin, end)
+    i, dt, supported = _mps_coordinates(q, valid, knots, fps, origin, end, tc=tc, snap_roundoff=True)
     q0 = t[0] - o / 1000. - r * 1e-6 * (t[0] - tc)
-    i0, dt0, supported0 = _mps_coordinates(q0, valid, knots, fps, origin, end)
+    i0, dt0, supported0 = _mps_coordinates(q0, valid, knots, fps, origin, end, tc=tc, snap_roundoff=True)
     good = supported & supported0[:, None]
     anchor = _mps_values(coefficients, i0, dt0)
     y = _mps_values(coefficients, i, dt) - anchor[:, :, None]
     y = torch.where(good[None, :, :], y, 0.)
-    return (X[:, None, :] * y).sum(-1).sum(0), (y * y).sum(-1).sum(0), y.sum(-1)
+    return (X[:, None, :] * y).sum(-1).sum(0), (y * y).sum(-1).sum(0), y.sum(-1), good.all(dim=-1)
 
 
 _mps_cell_impl = None
@@ -396,13 +418,14 @@ def _cell_nccs_mps(ref, t_seg, x, xx, rates_ppm, offsets_ms, tc):
     step = max(1, MPS_MOMENT_ELEMENTS // max(m * (6 + c), 1))
     for a in range(0, len(rates_ppm), step):
         r, o = rates[a:a + step], offs[a:a + step]
-        sxy, syy, sy = _mps_cell(t, r, o, X, coefficients, valid, knots,
-                                 tc, ref.fps, ref.origin_s, ref.end_s)
+        sxy, syy, sy, valid_cells = _mps_cell(t, r, o, X, coefficients, valid, knots,
+                                              tc, ref.fps, ref.origin_s, ref.end_s)
         xy, yy = (v.cpu().double().numpy() for v in (sxy, syy))
         sy = sy.cpu().double().numpy()
+        valid_np = valid_cells.cpu().numpy()
         den = xx * (yy - (sy * sy).sum(axis=0) / m)
         score = np.full(len(r), np.nan)
-        ok = den > 0
+        ok = (den > 0) & valid_np
         score[ok] = xy[ok] / np.sqrt(den[ok])
         out[a:a + step] = score
     return out
@@ -501,7 +524,7 @@ def serve(address, authkey, ready):
     torch.set_num_threads(1)
     global _mode
     _mode = 'local'
-    listener = Listener(address, family='AF_UNIX', authkey=authkey)
+    listener = Listener(address, family='AF_UNIX', backlog=128, authkey=authkey)
     ready.send(True)
     lock, keys = threading.Lock(), itertools.count()
 

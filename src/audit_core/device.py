@@ -27,6 +27,9 @@ def resolve(explicit=None, *, cuda_available=None, mps_available=None):
         available = mps_available if mps_available is not None else torch.backends.mps.is_available()
         return 'mps' if available else 'cpu'
     available = cuda_available if cuda_available is not None else torch.cuda.is_available()
-    if value == 'auto' and not available:
-        return 'mps' if torch.backends.mps.is_available() else 'cpu'
-    return 'cuda' if available else 'cpu'
+    if available:
+        return 'cuda' if value == 'auto' else value
+    if value == 'auto':
+        mps = mps_available if mps_available is not None else torch.backends.mps.is_available()
+        return 'mps' if mps else 'cpu'
+    return 'cpu'

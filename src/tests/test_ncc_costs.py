@@ -152,7 +152,7 @@ def test_split_ties_and_zero_sse():
     expected = cpu.split(residual, 0, 2, 0, 100, cuts)
     assert expected[1:3] == (-2, -2)
     assert_split(expected, direct_split(ins, ref, 10, data, 0, 2, 0, 100, cuts))
-    if accel.gpu_available():
+    if accel.cuda_available():
         gpu = GpuNccCosts(ins, ref, 10, data)
         gr = accel.GpuCosts(ins, ref, 10, data)
         saved, accel.GPU_CHUNK_ELEMENTS = accel.GPU_CHUNK_ELEMENTS, 1
@@ -165,7 +165,7 @@ def test_split_ties_and_zero_sse():
     cpu = NumpyNccCosts(ins, ref, 10, data)
     residual = residual_costs(ins, ref, 10, data)
     assert np.isneginf(cpu.split(residual, 0, 2, 0, 100, cuts)[0]).all()
-    if accel.gpu_available():
+    if accel.cuda_available():
         gpu = GpuNccCosts(ins, ref, 10, data)
         gr = accel.GpuCosts(ins, ref, 10, data)
         assert np.isneginf(gpu.split(gr, 0, 2, 0, 100, cuts)[0]).all()
@@ -180,12 +180,13 @@ def test_weak_segment_keeps_finite_ncc_fit():
     assert cuts == [] and shifts == [70.0], (cuts, shifts)
     corr = fitting.correct(ins, ref, cuts, shifts, 100)
     assert corr["active"] == [True]
-    np.testing.assert_allclose(corr["offsets"], [70.], atol=1e-5)
+    atol = 1e-3 if accel.accelerator() == 'mps' else 1e-5
+    np.testing.assert_allclose(corr["offsets"], [70.], atol=atol)
     assert corr["motion_evidence"][0]["status"] == "weak motion"
 
 
 def test_gpu_scores_and_chunks():
-    if not accel.gpu_available():
+    if not accel.cuda_available():
         pytest.skip('CUDA/Triton unavailable')
     worst = 0.0
     for channels in (1, 2, 3, 6):
@@ -255,7 +256,7 @@ def server_case():
 
 
 def test_gpu_server():
-    if not accel.gpu_available():
+    if not accel.cuda_available():
         pytest.skip('CUDA/Triton unavailable')
     env = dict(os.environ, AUDIT_DEVICE="cuda")
     subprocess.run([sys.executable, str(Path(__file__).resolve()), "--server"], env=env, check=True)

@@ -21,7 +21,7 @@ from audit_core.reference import CubicReference
 
 
 def gpu():
-    return accel.gpu_available()
+    return accel.cuda_available()
 
 
 def cells_case(rng, c, m, ref_fps, n_ref=None):
@@ -96,6 +96,34 @@ def test_costs():
     g = accel.GpuCosts(flat, np.ones((2, 600)), 100, None)
     assert g.best(0, 20, 0, 400) == cpu.best(0, 20, 0, 400)
     print('breakpoint costs: the same shifts and splits')
+
+
+def test_mps_cell_nccs_and_unsupported_samples():
+    from unittest.mock import patch
+    with patch.dict(os.environ, {'AUDIT_DEVICE': 'mps'}):
+        accel._mode = None
+        if accel.accelerator() != 'mps':
+            pytest.skip('MPS unavailable')
+        rng = np.random.default_rng(1)
+        worst = 0.0
+        for c in (1, 3):
+            for m in (17, 1025):
+                ref, t, x, xx, rates, offs, tc = cells_case(rng, c, m, 239.76)
+                cpu = accel._cell_nccs_numpy(ref, t, x, xx, rates, offs, tc)
+                mps = accel._cell_nccs_mps(accel._gpu_reference(ref), t, x, xx, rates, offs, tc)
+                finite = np.isfinite(cpu)
+                np.testing.assert_array_equal(finite, np.isfinite(mps))
+                if finite.any():
+                    worst = max(worst, float(np.max(np.abs(cpu[finite] - mps[finite]))))
+        assert worst < 5e-5, worst
+        # Partially supported queries must yield NaN in fixed-support cell_nccs, matching NumPy/CUDA.
+        ref, t, x, xx, _, _, tc = cells_case(rng, 2, 100, 100.0)
+        rates = np.array([0., 0.])
+        offs = np.array([0., (ref.end_s - t[0] + 0.05) * 1000.])
+        cpu = accel._cell_nccs_numpy(ref, t, x, xx, rates, offs, tc)
+        mps = accel._cell_nccs_mps(accel._gpu_reference(ref), t, x, xx, rates, offs, tc)
+        assert np.isfinite(mps[0]) and np.isnan(cpu[1]) and np.isnan(mps[1])
+        accel._mode = None
 
 
 if __name__ == '__main__':

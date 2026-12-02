@@ -219,7 +219,7 @@ def test_coarse_explicit_bounds_match_real_pair_oracle(bounds):
 
 @patch.dict(os.environ, {'AUDIT_DEVICE': 'cuda'})
 def test_cuda_explicit_bounds_and_constant_reference_cells():
-    if not accel.gpu_available():
+    if not accel.cuda_available():
         pytest.skip('CUDA/Triton unavailable')
     for bounds in [(.1, .7), (.25, .25), (2., 3.)]:
         ref, t, x, rates, offsets, expected = bounded_case(bounds)
@@ -243,7 +243,7 @@ def test_cuda_explicit_bounds_and_constant_reference_cells():
 
 @patch.dict(os.environ, {'AUDIT_DEVICE': 'cuda'})
 def test_cuda_knot_neighbors_and_long_record_coordinates():
-    if not accel.gpu_available():
+    if not accel.cuda_available():
         pytest.skip('CUDA/Triton unavailable')
     fps = 59.94
     t = np.arange(41) / fps
@@ -280,7 +280,7 @@ def test_cuda_knot_neighbors_and_long_record_coordinates():
 
 @patch.dict(os.environ, {'AUDIT_DEVICE': 'cuda'})
 def test_cuda_fixed_moments_keep_undefined_blocks_undefined():
-    if not accel.gpu_available():
+    if not accel.cuda_available():
         pytest.skip('CUDA/Triton unavailable')
     fps = 59.94
     t = np.arange(2200) / fps
@@ -304,7 +304,7 @@ def test_cuda_fixed_moments_keep_undefined_blocks_undefined():
 
 @patch.dict(os.environ, {'AUDIT_DEVICE': 'cuda'})
 def test_local_and_shared_cuda_equal_direct_report_queries():
-    if not accel.gpu_available():
+    if not accel.cuda_available():
         pytest.skip('CUDA/Triton unavailable')
     ref, t, sensor, eligible, rates, offs, coarse, ft, x, xx, expected = case(59.94)
     def check(mode):

@@ -131,7 +131,7 @@ def test_search_and_decisions_keep_edge_samples_without_a_lag_margin():
 
 @patch.dict(os.environ, {'AUDIT_DEVICE': 'cuda'})
 def test_cuda_and_shared_server():
-    if not accel.gpu_available():
+    if not accel.cuda_available():
         pytest.skip('CUDA/Triton unavailable')
     accel._mode=None
     for gap in [False,True]:
@@ -157,6 +157,36 @@ def test_cuda_and_shared_server():
         finally:
             if accel._client is not None:accel._client.conn.close()
             accel._client=None;accel._mode=None
+
+
+@patch.dict(os.environ, {'AUDIT_DEVICE': 'mps'})
+def test_mps_and_shared_server():
+    accel._mode = None
+    if accel.accelerator() != 'mps':
+        pytest.skip('MPS unavailable')
+    for gap in [False, True]:
+        x, y, lo, use, valid = case(gap)
+        cuts = np.arange(37, 172, 3)
+        expected = enumerate_split(x, y, lo, use, valid, 7, 0, 12, 11, 201, cuts)
+        c = BreakpointCosts(x, y, lo, use, valid, 7, device='mps')
+        got = c.split(0, 12, 11, 201, cuts)
+        np.testing.assert_allclose(got[0], expected[0], atol=1e-4, rtol=0)
+        assert got[1:] == expected[1:4]
+    with runner.gpu_server():
+        accel._mode = None
+        try:
+            assert os.environ.get('AUDIT_GPU_SERVER'), 'shared MPS server unavailable'
+            assert accel.mode() == 'remote'
+            c = accel.breakpoint_costs(x, y, lo, use, valid, 7)
+            got = c.split(0, 12, 11, 201, cuts)
+            np.testing.assert_allclose(got[0], expected[0], atol=1e-4, rtol=0)
+            assert got[1:] == expected[1:4]
+            c.side_ncc(11, int(cuts[got[3]]), got[1])
+        finally:
+            if accel._client is not None:
+                accel._client.conn.close()
+            accel._client = None
+            accel._mode = None
 
 
 if __name__ == '__main__':

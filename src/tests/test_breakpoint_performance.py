@@ -121,7 +121,7 @@ def test_gapped_side_batch_budget_preserves_all_candidates():
 @patch.dict(os.environ, {'AUDIT_DEVICE':'cuda'})
 def test_cuda_batches_and_shared_cache_in_original_coordinates():
     from audit_core import accel,runner
-    if not accel.gpu_available():
+    if not accel.cuda_available():
         pytest.skip('CUDA/Triton unavailable')
     x,y,lo,use,valid=case();args=(0,13,53,547,np.arange(100,500))
     with patch.object(BreakpointCosts,'GAPPED_SIDE_BYTES',2**60):

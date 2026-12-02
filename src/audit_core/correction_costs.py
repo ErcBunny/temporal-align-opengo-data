@@ -48,10 +48,11 @@ def _mps_scores_batch(T, X, coefficients, valid, knots, r, o, tc, fps, origin, e
     n = count.clamp_min(1.)
     frames = torch.arange(m, device=T.device)
     first = torch.where(keep, frames, torch.full_like(frames, m)).amin(dim=1)
-    t0 = T[first.clamp(max=m - 1)]
+    first_safe = first.clamp(max=m - 1)
+    t0 = T[first_safe]
     q0 = t0 - o / 1000. - r * 1e-6 * (t0 - tc)
     i0, dt0, _ = accel._mps_coordinates(q0, valid, knots, fps, origin, end)
-    ax = X[:, first]
+    ax = X[:, first_safe]
     ay = accel._mps_values(coefficients, i0, dt0)
     y = accel._mps_values(coefficients, i, dt)
     dx = torch.where(keep[None, :, :], X[:, None, :] - ax[:, :, None], 0.)
