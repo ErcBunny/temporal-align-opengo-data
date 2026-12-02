@@ -92,10 +92,13 @@ def write_alignment(cfg):
     for take, result in takes.items():
         result['column_kinds'] = column_kinds(root/files[take])
     flagged = lambda w, h: [k for k, t in takes.items() if t['p_desync'][w] and (t['p_desync'][w][h] or 0) >= 0.5]
+    method_phrase = ('valid 0/head/tail anchor neighbourhoods scored on common windows'
+                     if cfg['wipperman']['selection_mode'] == 'simple'
+                     else 'three bounded adaptive candidate neighbourhoods')
     caveats = [
         alignfile.caveat('no ground truth', list(takes),
-                         'no simultaneous independent reference is released. The correction is the best of three '
-                         'bounded adaptive candidate neighbourhoods by a learned L/R score. Gait periodicity can produce competing '
+                         'no simultaneous independent reference is released. The correction is the best of '
+                         f'{method_phrase} by a learned L/R score. Gait periodicity can produce competing '
                          'peaks; the model has not been calibrated on this cohort.',
                          'treat corrections as estimates and compare the before/after plot and score curve.'),
         alignfile.caveat('single-foot export', [t['take'] for t in excluded],
@@ -126,7 +129,7 @@ def write_alignment(cfg):
                     description='Wipperman 2024: the right insole on the left insole\'s timeline, per insole '
                                 'text session: all it takes to build the left/right aligned data from the raw '
                                 'OpenGo exports (see model).',
-                    model=ALIGNMENT_MODEL,
+                    model=dict(ALIGNMENT_MODEL, **lr_refine.alignment_model(cfg['wipperman'])),
                     excluded=excluded, takes=takes)
     print(f'alignment file: {out / ALIGNMENT_FILE}')
 

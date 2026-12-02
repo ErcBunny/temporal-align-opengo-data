@@ -8,7 +8,7 @@ os.environ.setdefault('OPENBLAS_NUM_THREADS', '1')
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import numpy as np
-from audit_core.lr_refine import adaptive_correction
+from audit_core.lr_refine import adaptive_correction, common_support_correction
 
 OPTIONS = dict(refine_ms=50, max_refine_ms=200, min_score_gain=0.02,
                stride_fraction=0.25, alias_tolerance_ms=40)
@@ -81,9 +81,43 @@ def test_weak_peak_recovery_requires_confirmation():
     assert result['correction_ms'] == 0 and result['rescue_status'] == 'periodic_ambiguity'
 
 
+def test_common_support_filters_invalid_anchors_and_selects_argmax():
+    curve = gaussian(180, 30, 0.9) + gaussian(-400, 20, 0.95)
+    opts = dict(selection_mode='simple', common_support_radius_ms=300)
+    calls = []
+
+    def score_common(shifts):
+        calls.append(tuple(int(s) for s in shifts))
+        return dict(status='ok', scores=np.interp(10 * shifts, SHIFTS, curve).tolist(),
+                    n_windows=5, window_samples=768, score_source='global common windows')
+
+    # tail (-800 ms) has no valid support and must be filtered out before common scoring.
+    has_support = lambda shifts: int(np.min(shifts)) >= -500 // 10
+    result = common_support_correction(score_common, dict(start_off_ms=0, end_off_ms=-800), 10, opts,
+                                       has_support=has_support)
+    assert result['correction_ms'] == 180
+    assert result['initial_correction_ms'] == 180
+    assert result['refinement_ms'] == result['refinement_limit_ms'] == 300
+    assert result['refinement_status'] == 'common_support'
+    assert result['selection_n_windows'] == 5
+    assert all(s >= -30 for s in calls[-1])
+
+    # Flat ties pick the minimal |shift|.
+    flat = common_support_correction(
+        lambda shifts: dict(status='ok', scores=np.ones(len(shifts)).tolist(), n_windows=3, window_samples=768),
+        dict(start_off_ms=40, end_off_ms=-40), 10, dict(selection_mode='simple', common_support_radius_ms=100),
+        has_support=lambda shifts: True)
+    assert flat['correction_ms'] == 0
+
+    # All anchors invalid -> None.
+    assert common_support_correction(score_common, dict(start_off_ms=0, end_off_ms=0), 10, opts,
+                                     has_support=lambda shifts: False) is None
+
+
 if __name__ == '__main__':
     test_boundary_peak_recovery()
     test_period_limit_and_alias_rejection()
     test_small_gain_and_flat_score()
     test_weak_peak_recovery_requires_confirmation()
-    print('adaptive refinement: boundary recovery, fixed peaks, period caps, alias rejection, weak gain and flat scores passed')
+    test_common_support_filters_invalid_anchors_and_selects_argmax()
+    print('adaptive refinement & common support: all checks passed')

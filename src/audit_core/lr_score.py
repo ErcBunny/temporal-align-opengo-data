@@ -210,16 +210,21 @@ def confirm_peak(scorer, L, R, bad, cfg, correction_rows, options):
 
 
 def refinement(scorers, L, R, bad, timing, cfg, options, mean, span, *, diagnostics=None):
-    """Own-support nominations, followed by specific common-window decisions."""
-    from audit_core.lr_refine import adaptive_correction
+    """Select correction according to options['selection_mode'] ('simple' or legacy 'legacy')."""
+    from audit_core.lr_refine import adaptive_correction, common_support_correction
     grid = cfg['data']['grid_ms']
     inner = cfg['session']['span_ms'] // grid
     support = {name: SelectionSupport(scorer, L, R, bad, cfg) for name, scorer in scorers.items()}
-    proposal_half = max(options['max_refine_ms'], options['rescue_max_ms'])//grid+1
-    best = adaptive_correction(lambda center: support['ours'].around(center, proposal_half), timing, grid, options,
-                               stride_ms(L, R, bad, cfg),
-                               compare=support['ours'].compare,
-                               confirm=lambda rows, comparison: support['ours'].confirm(comparison, options))
+    period = stride_ms(L, R, bad, cfg)
+    if options.get('selection_mode', 'simple') == 'simple':
+        best = common_support_correction(support['ours'].evaluate_common, timing, grid, options, period,
+                                         has_support=support['ours'].has_common_support)
+    else:
+        proposal_half = max(options['max_refine_ms'], options['rescue_max_ms'])//grid+1
+        best = adaptive_correction(lambda center: support['ours'].around(center, proposal_half), timing, grid, options,
+                                   period,
+                                   compare=support['ours'].compare,
+                                   confirm=lambda rows, comparison: support['ours'].confirm(comparison, options))
 
     class DiagnosticAccess:
         """Diagnostic curves are not reused to choose any proposal or model."""

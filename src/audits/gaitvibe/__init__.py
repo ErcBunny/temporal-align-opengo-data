@@ -19,8 +19,9 @@ session's two feet's six channels on the common 10 ms grid, trimmed to the span 
 sweeps the right foot over +/- gaitvibe.sweep_ms, or the configured short sweep when that does not fit (the mean over
 its usable windows, where both feet move), P(desync) is
 read from the sweep within +/- session.span_ms, and the correction proposed among as exported (0), head (both feet
-started together: +start_off) and tail (both ended together: +end_off), using audit_core.lr_refine's bounded
-adaptive neighbourhoods, score-gain and period guards, and window-confirmed weak-peak fallback: R'[i] = R[i + correction_rows].
+started together: +start_off) and tail (both ended together: +end_off), using audit_core.lr_refine's
+common-support anchor selection (selection_mode: simple, default) or legacy bounded adaptive refinement
+(selection_mode: legacy): R'[i] = R[i + correction_rows].
 
 Run as python src/run_audit.py cfg/audit_gaitvibe.yaml [stage ...]. Modules in reading order: settings (the config), data
 (the sessions), fit (scores and corrections), report (report.md and the alignment file), pages (index.html, the session

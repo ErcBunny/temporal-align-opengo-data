@@ -150,6 +150,18 @@ class Scores:
     selection_path: object = None
 
 
+def selection_support_notes(selection_mode):
+    if selection_mode == 'simple':
+        return (
+            'Candidate 0/head/tail anchors are filtered to those whose +/-common_support_radius_ms neighbourhood has non-empty common support (longest feasible window down to min_window).',
+            'All remaining shift candidates are scored on their shared common windows at the longest feasible window length.',
+        )
+    return (
+        'Each shift uses its own valid windows; no search-range common crop.',
+        'Only specific competing maps are rescored on pairwise common windows.',
+    )
+
+
 def score_recordings(files, read, cfg, scorers, options, span, shifts, *, id_column='take',
                      metadata=lambda info: info, selection_path=None, progress_every=10):
     """One inference loop; dataset adapters retain readers and metadata.
@@ -170,12 +182,13 @@ def score_recordings(files, read, cfg, scorers, options, span, shifts, *, id_col
     selection = None
     if selection_path is not None:
         from .alignfile import finite
+        coarse_note, cmp_note = selection_support_notes(options.get('selection_mode', 'simple'))
         selection_path = Path(selection_path)
         selection_tmp = selection_path.with_name(f'.{selection_path.name}.tmp')
         selection = selection_tmp.open('w', encoding='utf-8')
         selection.write('{\n "version": 1,\n'
-            ' "coarse_support": "Each shift uses its own valid windows; no search-range common crop.",\n'
-            ' "comparison_support": "Only specific competing maps are rescored on pairwise common windows.",\n'
+            f' "coarse_support": {json.dumps(coarse_note)},\n'
+            f' "comparison_support": {json.dumps(cmp_note)},\n'
             ' "takes": {\n')
         first_evidence = True
     local_centres, started = [], time.time()
@@ -273,9 +286,10 @@ def write_scores(out, name, scores, cfg, heads, span, *, id_column='take', colum
              **{f'counts_{model}': np.stack(values) for model, values in scores.curve_counts.items()})
     if scores.selection_path is None:
         from .alignfile import finite
+        mode = cfg.get(name, {}).get('selection_mode', 'simple') if isinstance(cfg.get(name), dict) else 'simple'
+        coarse_note, cmp_note = selection_support_notes(mode)
         (out/f'{name}_selection.json').write_text(json.dumps(finite(dict(
-            version=1, coarse_support='Each shift uses its own valid windows; no search-range common crop.',
-            comparison_support='Only specific competing maps are rescored on pairwise common windows.',
+            version=1, coarse_support=coarse_note, comparison_support=cmp_note,
             takes={key: evidence for key, evidence in zip(scores.ids, scores.support)})), indent=1)+'\n')
     corrected = table(scores.corrected, corrected_columns)
     corrected.to_csv(out / f'{name}_corrected.csv', index=False)

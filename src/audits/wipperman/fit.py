@@ -1,6 +1,6 @@
 """Apply the shared learned L/R model to Wipperman's bilateral raw exports, without retraining.
-Refine rising candidate boundaries; weak internal peaks get a bounded, window-confirmed fallback.
-The raw-score gain and gait-period guards do not use P(desync) as an optimization target.
+Uses audit_core.lr_refine's common-support anchor selection (selection_mode: simple, default) or legacy
+bounded adaptive refinement (selection_mode: legacy). P(desync) is diagnostic, never the search objective.
 """
 
 import json

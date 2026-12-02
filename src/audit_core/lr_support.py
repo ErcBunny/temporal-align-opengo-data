@@ -77,30 +77,78 @@ class WindowSource:
             good[ids] &= keep
         return good
 
-    def plan(self, shifts, maximum=None):
-        """One shift for proposals; exactly two specific shifts for comparison."""
+    def _starts_for_window(self, shifts, window, lo, tail, limit):
+        hi = self.n - window - tail
+        if hi < lo:
+            return np.array([], np.intp)
+        starts = np.unique(np.linspace(lo, hi, limit).astype(np.intp))
+        valid = lambda s: np.logical_and.reduce([self.eligible(s, window, shift) for shift in shifts])
+        starts = starts[valid(starts)]
+        if not len(starts):
+            candidates = np.arange(lo, hi + 1, CAND_STEP, dtype=np.intp)
+            candidates = candidates[valid(candidates)]
+            starts = (candidates[np.unique(np.linspace(0, len(candidates) - 1, limit).astype(int))]
+                      if len(candidates) > limit else candidates)
+        return starts
+
+    def plan(self, shifts, maximum=None, *, shrink='halve'):
+        """Plan shared valid starts for ``shifts``.
+
+        ``shrink='halve'`` halves the window on failure down to ``min_window`` (legacy
+        proposals and pairwise comparisons). ``shrink='max'`` finds the longest feasible
+        window in ``[min_window, maximum]`` by stepping down from the upper bound and
+        refining upward by binary search (default ``simple`` common-support mode).
+        """
+        if shrink not in ('halve', 'max'):
+            raise ValueError(f'Unknown shrink mode: {shrink!r}')
         shifts = tuple(int(s) for s in shifts)
         lo = max(0, -min(shifts))
         tail = max(0, max(shifts))
-        window = min(self.maximum if maximum is None else int(maximum), self.n-lo-tail)
+        hi_w = min(self.maximum if maximum is None else int(maximum), self.n - lo - tail)
         minimum = self.cfg['data']['min_window']
         limit = self.cfg['session']['n_windows']
-        while window >= minimum:
-            hi = self.n-window-tail
-            starts = np.unique(np.linspace(lo, hi, limit).astype(np.intp))
-            valid = lambda s: np.logical_and.reduce([self.eligible(s, window, shift) for shift in shifts])
-            starts = starts[valid(starts)]
-            if not len(starts):
-                candidates = np.arange(lo, hi+1, CAND_STEP, dtype=np.intp)
-                candidates = candidates[valid(candidates)]
-                starts = (candidates[np.unique(np.linspace(0, len(candidates)-1, limit).astype(int))]
-                          if len(candidates) > limit else candidates)
+        if hi_w < minimum:
+            return 0, np.array([], np.intp)
+        if shrink == 'halve':
+            window = hi_w
+            while window >= minimum:
+                starts = self._starts_for_window(shifts, window, lo, tail, limit)
+                if len(starts):
+                    return window, starts
+                if window == minimum:
+                    break
+                window = max(minimum, window // 2)
+            return 0, np.array([], np.intp)
+
+        starts = self._starts_for_window(shifts, hi_w, lo, tail, limit)
+        if len(starts):
+            return hi_w, starts
+        if hi_w == minimum:
+            return 0, np.array([], np.intp)
+        step = min(16, max(1, (hi_w - minimum) // 8))
+        prev_failed = hi_w
+        w = max(minimum, hi_w - step)
+        found_w, found_starts = 0, np.array([], np.intp)
+        while True:
+            starts = self._starts_for_window(shifts, w, lo, tail, limit)
             if len(starts):
-                return window, starts
-            if window == minimum:
+                found_w, found_starts = w, starts
                 break
-            window = max(minimum, window//2)
-        return 0, np.array([], np.intp)
+            if w == minimum:
+                break
+            prev_failed = w
+            w = max(minimum, w - step)
+        if not found_w:
+            return 0, np.array([], np.intp)
+        lo_b, hi_b = found_w, min(hi_w - 1, prev_failed - 1)
+        while lo_b < hi_b:
+            mid = (lo_b + hi_b + 1) // 2
+            starts = self._starts_for_window(shifts, mid, lo, tail, limit)
+            if len(starts):
+                found_w, found_starts, lo_b = mid, starts, mid
+            else:
+                hi_b = mid - 1
+        return found_w, found_starts
 
 
 class SelectionSupport:
@@ -109,7 +157,7 @@ class SelectionSupport:
     def __init__(self, scorer, left, right, bad, cfg):
         self.scorer, self.cfg = scorer, cfg
         self.source = WindowSource(left, right, bad, cfg, scorer.T)
-        self.cells, self.comparisons = {}, []
+        self.cells, self.comparisons, self.common_evaluations = {}, [], []
 
     def proposals(self, shifts):
         missing = sorted(set(int(s) for s in shifts)-self.cells.keys())
@@ -185,6 +233,30 @@ class SelectionSupport:
             local_cells=valid.sum(axis=1).tolist(),
             reason='accepted' if accepted else 'insufficient_windows' if not enough else 'window_disagreement')
 
+    def has_common_support(self, shifts):
+        """Whether all shifts in ``shifts`` share at least one valid window (longest feasible length)."""
+        _, starts = self.source.plan(shifts, shrink='max')
+        return bool(len(starts))
+
+    def evaluate_common(self, shifts):
+        """Score every shift in ``shifts`` on their shared common windows (longest feasible length)."""
+        shifts = np.asarray([int(s) for s in shifts], np.intp)
+        window, starts = self.source.plan(shifts, shrink='max')
+        result = dict(id=len(self.common_evaluations), shifts=shifts.tolist(),
+                      status='insufficient common support', window_samples=int(window),
+                      starts=starts.tolist(), n_windows=len(starts), scores=None,
+                      score_source='global common windows')
+        if len(starts):
+            scores = self.scorer.score_windows(self.source, window, starts, shifts,
+                                               np.ones((len(starts), len(shifts)), bool))
+            if np.isfinite(scores).all():
+                result.update(status='ok', scores=scores.mean(axis=0).tolist())
+            else:
+                result['status'] = 'undefined common score'
+        self.common_evaluations.append(result)
+        return result
+
     def metadata(self):
         return dict(proposals=[self.cells[s].metadata() for s in sorted(self.cells)],
-                    comparisons=self.comparisons)
+                    comparisons=self.comparisons,
+                    common_evaluations=self.common_evaluations)

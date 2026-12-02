@@ -1,12 +1,16 @@
-"""Bounded adaptive L/R timing refinement for a pre-trained alignment-score curve.
+"""L/R timing selection for a pre-trained alignment-score curve.
 
-Only model scores select a correction. Classifier probabilities are diagnostics, never the search objective.
-The initial 0/head/tail hypotheses remain the anchors; expansion is bounded by gait period and score gain.
+Supports the default common-support selection around valid 0/head/tail anchors (selection_mode: simple)
+and the legacy bounded adaptive refinement (selection_mode: legacy). Only model scores select a
+correction; classifier probabilities are diagnostics, never the search objective.
 """
 
 import numpy as np
 
-DEFAULTS = dict(refine_ms=50, max_refine_ms=200, min_score_gain=.02, stride_fraction=.25,
+from .configspec import one_of
+
+DEFAULTS = dict(selection_mode='simple', common_support_radius_ms=300,
+    refine_ms=50, max_refine_ms=200, min_score_gain=.02, stride_fraction=.25,
     alias_tolerance_ms=40, weak_score_max=.1, rescue_max_ms=300, rescue_stride_fraction=.3,
     rescue_min_score=.5, rescue_min_windows=3, rescue_vote_fraction=.75, rescue_vote_tolerance_ms=30)
 
@@ -19,6 +23,23 @@ REFINEMENT_COLUMNS = ['initial_correction_ms', 'refinement_ms', 'refinement_limi
                       'rescue_prefilter_score', 'rescue_prefilter_status']
 
 ALIGNMENT_MODEL = {
+    'candidates': 'Consider three candidate anchors: 0 (as exported), +start_off_ms (head) and +end_off_ms (tail), '
+                  'each with +/-common_support_radius_ms. Filter out any candidate anchor whose neighbourhood '
+                  'yields no usable common-support windows, then score all remaining shift candidates on their '
+                  'shared common windows (using the longest feasible window length down to data.min_window) and '
+                  'select the shift maximising the mean alignment score (ties broken nearest zero). Probabilities '
+                  'do not select corrections. Candidate names identify anchor peaks within 20 ms of the winner. '
+                  'No global wide-sweep maximum.',
+    'refinement': 'Under selection_mode=simple, correction_ms and initial_correction_ms both record the '
+                  'common-support maximiser, refinement_ms and refinement_limit_ms record common_support_radius_ms, '
+                  'and refinement_status is common_support. score_gain compares the selected shift against zero '
+                  'on the common windows when zero lies in the search set. selection_n_windows and '
+                  'selection_window_samples record the common-support cohort; diagnostic feature n_windows is '
+                  'separate. Full evidence is in the selection-support artifact. Windows may overlap and are not '
+                  'independent timing truth.',
+}
+
+LEGACY_ALIGNMENT_MODEL = {
     'candidates': 'Nominate on each shift own valid windows at +/-refine_ms around 0 (as exported), '
                   '+start_off_ms (head) and +end_off_ms (tail). No search-range common crop. '
                   'Starting from the exported map when computable, accept initial nominations in anchor order '
@@ -50,9 +71,17 @@ ALIGNMENT_MODEL = {
 }
 
 
+def alignment_model(opt=None):
+    """Return the alignment-file model metadata matching the configured selection_mode."""
+    if opt is None or opt.get('selection_mode', 'simple') == 'simple':
+        return ALIGNMENT_MODEL
+    return LEGACY_ALIGNMENT_MODEL
+
+
 def refinement_spec():
     """The same required refinement settings for all learned L/R audits."""
-    return dict(refine_ms=int, max_refine_ms=int, min_score_gain=float, stride_fraction=float,
+    return dict(selection_mode=one_of('simple', 'legacy'), common_support_radius_ms=int,
+                refine_ms=int, max_refine_ms=int, min_score_gain=float, stride_fraction=float,
                 alias_tolerance_ms=float, weak_score_max=float, rescue_max_ms=int,
                 rescue_stride_fraction=float, rescue_min_score=float, rescue_min_windows=int,
                 rescue_vote_fraction=float, rescue_vote_tolerance_ms=float)
@@ -62,6 +91,10 @@ def check_refinement(opt, grid_ms):
     """Validate the grid and bounds shared by the trained-score audits."""
     if grid_ms != 10:
         raise SystemExit('config: data.grid_ms must be 10 (OpenGo grid and trained model)')
+    if opt.get('selection_mode') not in ('simple', 'legacy'):
+        raise SystemExit('config: selection_mode must be simple or legacy')
+    if opt['common_support_radius_ms'] <= 0 or opt['common_support_radius_ms'] % grid_ms != 0:
+        raise SystemExit('config: invalid common_support_radius_ms')
     if not (0 < opt['refine_ms'] <= opt['max_refine_ms'] and opt['min_score_gain'] >= 0
             and 0 < opt['stride_fraction'] < 0.5 and opt['alias_tolerance_ms'] >= 0
             and opt['refine_ms'] % grid_ms == opt['max_refine_ms'] % grid_ms == 0):
@@ -75,6 +108,13 @@ def check_refinement(opt, grid_ms):
 
 def description(opt):
     """Settings-derived method text for reports and index notes."""
+    if opt.get('selection_mode', 'simple') == 'simple':
+        return (f'Common-support search around valid 0/head/tail anchors: radius ±{opt["common_support_radius_ms"]} ms '
+                'around each anchor whose neighbourhood admits usable common-support windows; all remaining shift '
+                'candidates are scored on their shared common windows (using the longest feasible window length '
+                'down to data.min_window) and the highest mean alignment score is selected. Selection uses model '
+                'scores, not P(desync); no global wide-sweep maximization. After-correction scores are consistency '
+                'checks, not independent timing validation.')
     return (f'Bounded adaptive search around 0/head/tail: initial radius ±{opt["refine_ms"]} ms; '
             f'expand rising boundaries up to {opt["max_refine_ms"]} ms and '
             f'{100 * opt["stride_fraction"]:g}% of the estimated stride, never below the initial radius. '
@@ -312,3 +352,66 @@ def adaptive_correction(around, timing, grid_ms, options, period_ms, confirm=Non
                 incomparable_candidate_count=sum(c['status'] != 'ok' for c in comparisons),
                 rescue_prefilter_score=prefilter_score,
                 rescue_prefilter_status='own-support weak nomination' if prefilter_weak else 'own-support not weak')
+
+
+def common_support_correction(score_common, timing, grid_ms, options, period_ms=None, *, has_support=None):
+    """Filter 0/head/tail anchors to those whose r-neighbourhood has non-empty common support,
+    then maximise the mean alignment score on the common support across all remaining shifts."""
+    radius_ms = options['common_support_radius_ms']
+    radius = radius_ms // grid_ms
+    candidates = (('as exported', 0), ('head', timing['start_off_ms']), ('tail', timing['end_off_ms']))
+    valid_anchors = []
+    for name, ms in candidates:
+        anchor = int(round(ms / grid_ms))
+        shifts_a = anchor + np.arange(-radius, radius + 1, dtype=np.intp)
+        if has_support is not None:
+            ok = bool(has_support(shifts_a))
+        else:
+            probe = score_common(shifts_a)
+            ok = probe['status'] == 'ok' and bool(np.isfinite(probe['scores']).all())
+        if ok:
+            valid_anchors.append((name, anchor))
+    if not valid_anchors:
+        return None
+    omega = np.array(sorted({int(s) for _, anchor in valid_anchors for s in range(anchor - radius, anchor + radius + 1)}),
+                     dtype=np.intp)
+    eval_res = score_common(omega)
+    if eval_res is None or eval_res.get('status') != 'ok':
+        return None
+    means = np.asarray(eval_res['scores'], dtype=float)
+    if len(means) != len(omega) or not np.isfinite(means).all():
+        return None
+    highest = float(np.max(means))
+    tied = np.flatnonzero(np.isclose(means, highest, rtol=0, atol=1e-12))
+    j = int(tied[np.argmin(np.abs(omega[tied]))])
+    selected_rows = int(omega[j])
+    selected_score = float(means[j])
+    anchor_peaks = {}
+    for name, anchor in valid_anchors:
+        mask = (omega >= anchor - radius) & (omega <= anchor + radius)
+        sub_omega = omega[mask]
+        sub_means = means[mask]
+        sub_hi = float(np.max(sub_means))
+        sub_tied = np.flatnonzero(np.isclose(sub_means, sub_hi, rtol=0, atol=1e-12))
+        anchor_peaks[name] = int(sub_omega[sub_tied[np.argmin(np.abs(sub_omega[sub_tied] - anchor))]])
+    names = ' = '.join(name for name, p_rows in anchor_peaks.items() if abs(p_rows - selected_rows) * grid_ms <= 20)
+    omega_idx = {int(s): idx for idx, s in enumerate(omega)}
+    has_zero = 0 in omega_idx
+    score_gain = float(selected_score - means[omega_idx[0]]) if has_zero else None
+    gain_status = 'ok' if has_zero else 'baseline_unavailable'
+    return dict(correction_rows=selected_rows, correction_ms=selected_rows * grid_ms, candidate=names,
+                initial_correction_ms=selected_rows * grid_ms, refinement_ms=radius_ms,
+                refinement_limit_ms=radius_ms, refinement_status='common_support',
+                score_gain=score_gain, stride_ms=period_ms,
+                search_boundary=False, periodic_rejected=False,
+                rescue_status='not_needed', rescue_correction_ms=None,
+                rescue_score=None, rescue_vote_fraction=None, rescue_windows=0,
+                comparison_status='ok',
+                score_gain_status=gain_status, selection_n_windows=eval_res.get('n_windows'),
+                selection_window_samples=eval_res.get('window_samples'),
+                score_source=eval_res.get('score_source', 'global common windows'),
+                baseline_unavailable=not has_zero,
+                final_comparison_status=gain_status,
+                incomparable_candidate_count=0,
+                rescue_prefilter_score=selected_score,
+                rescue_prefilter_status='not_applicable')

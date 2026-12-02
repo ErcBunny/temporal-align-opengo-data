@@ -2,8 +2,8 @@
 
 - index.html: the notes (model, training, calibration, ImbalanSense) and the table of the ImbalanSense recordings;
 - <user>/<recording>.html: both feet's total force as exported (before) and with the right foot moved by our model's
-  correction (after; bounded adaptive refinement) on one time axis, and below them the model's curve (the alignment
-  score against the right foot's shift) with the candidates (0, +start_off, +end_off) and the correction;
+  correction (after) on one time axis, and below them the model's curve (the alignment score against the right
+  foot's shift) with the candidates (0, +start_off, +end_off) and the correction;
 - training.html, calibration.html (held-out test sessions) and imbalansense.html (the recordings together)."""
 
 import html

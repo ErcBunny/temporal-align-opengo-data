@@ -104,11 +104,14 @@ def write_alignment(cfg):
     for take, result in takes.items():
         result['column_kinds'] = column_kinds(root/files[take])
     flagged = lambda w, h: [k for k, t in takes.items() if t['p_desync'][w] and (t['p_desync'][w][h] or 0) >= 0.5]
+    method_phrase = ('valid 0/head/tail anchor neighbourhoods scored on common windows'
+                     if cfg['gaitvibe']['selection_mode'] == 'simple'
+                     else 'three bounded adaptive candidate neighbourhoods')
     caveats = [
         alignfile.caveat('no ground truth', list(takes),
                          'the insole exports have no independent reference for the feet\'s relative timing (the '
                          'dataset\'s Vicon and geophone streams are not synced to the insoles): each correction is '
-                         'the best of three bounded adaptive candidate neighbourhoods by a score trained and '
+                         f'the best of {method_phrase} by a score trained and '
                          'validated on other audited datasets, not a measured offset. Endpoint '
                          'differences are hypotheses and may reflect acquisition ranges or missing samples; they '
                          'are not independent timing truth.',
@@ -137,7 +140,7 @@ def write_alignment(cfg):
                     description='GaitVibe (Dong 2026): the right insole on the left insole\'s timeline, per insole '
                                 'text session: all it takes to build the left/right aligned data from the Pressure '
                                 'Insole exports (see model).',
-                    model=ALIGNMENT_MODEL, takes=takes)
+                    model=dict(ALIGNMENT_MODEL, **lr_refine.alignment_model(cfg['gaitvibe'])), takes=takes)
     print(f'alignment file: {out / ALIGNMENT_FILE}')
 
 

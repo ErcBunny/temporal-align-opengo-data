@@ -10,6 +10,7 @@ import pandas as pd
 
 from audit_core import lr_pages as _lr_pages
 from audit_core.lr_pages import apply_display, p_text, write_session_index
+from audit_core.lr_refine import description
 from .report import ALIGNMENT_FILE, LABELS, OUTPUTS, label_of, timing_text
 from .settings import physical_cores, resolve
 
@@ -94,15 +95,13 @@ def index_notes(out, cfg, table):
     n_flag = int((table['logit_before'] >= 0.5).sum())
     align = json.loads((out / ALIGNMENT_FILE).read_text())
     excluded = align['excluded']
-    sections = coverage_sections(out / ALIGNMENT_FILE) + [
-        section('Excluded raw exports', f'{len(excluded)} single-foot recordings; L/R scoring unavailable',
-                [html.escape(f"{t['take']}: {t['reason']} ({t['file']})") for t in excluded]),
-        section('Raw channels and sessions', 'HC repeats and OA visits are scored separately', [
-            'HC_<id>/<repeat>_<f|n|s>: fast, normal, slow; OA_<id>/<D1|D85>: study visit. '
-            'Subject ids include cohort to keep HC and OA distinct.',
-            'CoP headers say [%] but store fractions; no scaling is applied.',
-            'The model was calibrated on other datasets. Endpoint differences are hypotheses, not ground truth. '
-            'After-correction probabilities are a consistency check using the same learned score.']),
+    selection_section = (
+        section('Common-support selection',
+                f'search radius ±{cfg["wipperman"]["common_support_radius_ms"]} ms around valid 0/head/tail anchors', [
+                    description(cfg['wipperman']),
+                    'Selection details and common-support window indices are recorded in the alignment file '
+                    'and selection-support artifact.'])
+        if cfg['wipperman']['selection_mode'] == 'simple' else
         section('Adaptive refinement', 'bounded extension of still-rising candidate boundaries', [
             f'Start at ±{cfg["wipperman"]["refine_ms"]} ms around 0/head/tail. Grow only while the edge score '
             f'continues rising; cap at {cfg["wipperman"]["max_refine_ms"]} ms and '
@@ -119,7 +118,18 @@ def index_notes(out, cfg, table):
             'Refinement status: expanded = accepted extension; initial = fixed-radius choice retained; '
             'small_gain = extension not strong enough; periodic_ambiguity = possible cycle jump rejected; '
             'refinement_limit = still rising at the cap. Details are recorded in the alignment file and '
-            'the individual session pages.']),
+            'the individual session pages.'])
+    )
+    sections = coverage_sections(out / ALIGNMENT_FILE) + [
+        section('Excluded raw exports', f'{len(excluded)} single-foot recordings; L/R scoring unavailable',
+                [html.escape(f"{t['take']}: {t['reason']} ({t['file']})") for t in excluded]),
+        section('Raw channels and sessions', 'HC repeats and OA visits are scored separately', [
+            'HC_<id>/<repeat>_<f|n|s>: fast, normal, slow; OA_<id>/<D1|D85>: study visit. '
+            'Subject ids include cohort to keep HC and OA distinct.',
+            'CoP headers say [%] but store fractions; no scaling is applied.',
+            'The model was calibrated on other datasets. Endpoint differences are hypotheses, not ground truth. '
+            'After-correction probabilities are a consistency check using the same learned score.']),
+        selection_section,
         section('High after-correction probabilities', 'the main after column is logistic; both heads are in the session pages', [
             'Platt uses the absolute zero-lag score; logistic also sees the peak location and shape. A high Platt '
             'value can remain even at the full-sweep maximum. Scores and probabilities are preserved, not forced down.',
@@ -146,9 +156,12 @@ def index_notes(out, cfg, table):
                     'curves and summary features are left as released. No independent timing ground truth.',
                     timing_text() + ' Offsets: when the right foot starts / ends after the left (ms).',
                     'Correction: our model\'s choice among as exported, head (both feet started together: +start '
-                    'offset) and tail (both ended together: +end offset), with bounded adaptive neighbourhoods '
-                    'as described above. After: P(desync) of the corrected session (a consistency '
-                    'check: the correction sits on a peak of the same curve).',
+                    'offset) and tail (both ended together: +end offset), '
+                    + ('using the valid-anchor common-support search described above. '
+                       if cfg['wipperman']['selection_mode'] == 'simple'
+                       else 'with bounded adaptive neighbourhoods as described above. ')
+                    + 'After: P(desync) of the corrected session (a consistency '
+                      'check: the correction sits on a peak of the same curve).',
                     'Click a session for its page: before, after and the shift search.',
                     'Hatched: undecidable (no window where both feet move).'])]
     return (f'<h3>{TITLE} ({len(table)} sessions) <span class="sub">· settings: <a href="config.yaml">'

@@ -14,7 +14,7 @@ Modules
 - geometry: rigid marker rotations, filled marker positions and trusted optical-reference support
 - resampling: segment-local interpolation with explicit missing-sample policies
 - opengo: text-export parsing, timing classes and bounded gap filling; dataset adapters retain their grids
-- lr_refine: bounded adaptive refinement of the learned L/R timing candidates
+- lr_refine: common-support L/R anchor selection (simple) and legacy bounded adaptive refinement (legacy)
 - lr_model, lr_windows, lr_score: shared encoder, training windows and learned L/R score sweeps
 - lr_audit: learned L/R inference, calibrated heads and output tables
 - lr_config: shared inference-only L/R configuration schema and validation

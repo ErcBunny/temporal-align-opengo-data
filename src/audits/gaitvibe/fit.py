@@ -1,9 +1,9 @@
 """The audit of the GaitVibe sessions (data): the shared L/R score model prepared by src/train_lr.py, on every Stage 2
 OpenGo insole text export, and with the right foot shifted further (gaitvibe.inject_ms, both signs).
 
-Correction: audit_core.lr_refine's bounded adaptive search around 0/head/tail, with rising-boundary
-expansion, score-gain and gait-period guards, and a window-confirmed weak-peak fallback. Candidate-centred
-sweeps cover hypotheses outside the wide curve; shorter windows handle long gaps. R'[i] = R[i + c].
+Correction: audit_core.lr_refine's common-support search around valid 0/head/tail anchors (selection_mode: simple,
+default) or legacy bounded adaptive refinement (selection_mode: legacy). Candidate-centred sweeps cover hypotheses
+outside the wide curve; shorter windows handle long gaps. R'[i] = R[i + c].
 The corrected recording is scored again; P(desync) is diagnostic, never the selection objective.
 
 Writes to paths.out: model/ (the encoder and heads copied from paths.model, the model-level tables and the corpus

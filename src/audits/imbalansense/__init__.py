@@ -15,8 +15,8 @@ on the sweep within +/-session.span_ms.
   full span does not fit), the scores averaged over the session's usable windows, where both feet move.
 - ImbalanSense: every recording as exported scored, its timing class from the feet's first and last samples, and a
   correction proposed among as exported, head (both feet started together) and tail (both ended together), using
-  audit_core.lr_refine's bounded adaptive expansion and window-confirmed weak-peak fallback shared with GaitVibe
-  and Wipperman. The initial fixed-radius choice and refinement diagnostics accompany the final correction.
+  audit_core.lr_refine's common-support anchor selection (selection_mode: simple, default) or legacy bounded
+  adaptive refinement (selection_mode: legacy) shared with GaitVibe and Wipperman.
 
 Run as python src/run_audit.py cfg/audit_imbalansense.yaml [stage ...]. Modules in reading order: settings (the
 config), data (the ImbalanSense recordings), fit (the model copy, scores and correction), report, pages. encoder,

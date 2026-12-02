@@ -100,10 +100,13 @@ def write_alignment(cfg):
             p_desync={w: None if v is None else dict(platt=num(v['p_platt']), logit=num(v['p_logit']))
                       for w, v in p.items()})
     flagged = lambda w, h: [k for k, t in takes.items() if t['p_desync'][w] and (t['p_desync'][w][h] or 0) >= 0.5]
+    method_phrase = ('valid 0/head/tail anchor neighbourhoods scored on common windows'
+                     if cfg['imbalansense']['selection_mode'] == 'simple'
+                     else 'three bounded adaptive candidate neighbourhoods')
     caveats = [
         alignfile.caveat('no ground truth', list(takes),
-                         'ImbalanSense has no reference system: each correction is the best of three bounded '
-                         'adaptive candidate neighbourhoods by a score learned and validated on other audited '
+                         'ImbalanSense has no reference system: each correction is the best of '
+                         f'{method_phrase} by a score learned and validated on other audited '
                          "datasets, not a measured offset. That the feet's last samples are simultaneous is a "
                          'hypothesis, not independently verified.',
                          'use the corrected data as the best estimate; compare with the export where it matters.'),
@@ -124,7 +127,7 @@ def write_alignment(cfg):
     alignfile.write(out / ALIGNMENT_FILE, cfg['_path'], sources(), coverage(), caveats,
                     description='ImbalanSense (Liu 2026): the right insole on the left insole\'s timeline, per '
                                 'recording: all it takes to build the left/right aligned data from raw_recordings '
-                                '(see model).', model=ALIGNMENT_MODEL, takes=takes)
+                                '(see model).', model=dict(ALIGNMENT_MODEL, **lr_refine.alignment_model(cfg['imbalansense'])), takes=takes)
     print(f'alignment file: {out / ALIGNMENT_FILE}')
 
 
@@ -218,8 +221,10 @@ def write(cfg):
     corrected = pd.read_csv(out / 'imbalansense_corrected.csv')
     after = corrected[(corrected['model'] == 'ours') & (corrected['when'] == 'after')]
     changed = after[after['correction_ms'] != after['initial_correction_ms']]
+    changed_note = (f'{len(changed)} corrections differ from the fixed-radius choice. '
+                    if cfg['imbalansense']['selection_mode'] == 'legacy' else '')
     md += ['## After our correction', '', lr_refine.description(cfg['imbalansense']), '',
-           f'{len(after)} recordings corrected; {len(changed)} corrections differ from the fixed-radius choice. '
+           f'{len(after)} recordings corrected; {changed_note}'
            f'Flags at P(desync) >= 0.5: logistic {int((after["p_logit"] >= 0.5).sum())}, '
            f'Platt {int((after["p_platt"] >= 0.5).sum())}.', '',
            table(after[['refinement_status']].value_counts().rename('recordings').reset_index()), '']

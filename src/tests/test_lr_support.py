@@ -268,7 +268,7 @@ def test_large_correction_feature_rectangle_keeps_narrow_slice_edges(monkeypatch
     monkeypatch.setattr(lr_refine, 'adaptive_correction', lambda *a, **kw: {'correction_rows': 10})
     monkeypatch.setattr(lr_score, 'stride_ms', lambda *a: None)
     best, access, half = lr_score.refinement({'ours': scorer()}, left, right, None, {}, cfg,
-        dict(max_refine_ms=40, rescue_max_ms=60), {}, 3)
+        dict(selection_mode='legacy', max_refine_ms=40, rescue_max_ms=60), {}, 3)
     matrix = access.matrix('ours', best['correction_rows'])
     assert half == matrix.half == 2
     assert matrix.starts[-1]+matrix.window+10+matrix.half == len(right)
@@ -287,3 +287,29 @@ def test_reader_origin_uses_completed_grid_after_omitted_rows(monkeypatch):
     assert info['omitted_rows'] == 1 and info['trim_frame'] == 3
     assert info['t0_s'] == pytest.approx(1.03)  # raw row 2, completed-grid frame 3
     assert info['duration_s'] == pytest.approx(.05)
+
+
+def test_selection_support_common_filtering_and_evaluation():
+    left, right = arrays(20)
+    cfg = dict(CFG, data=dict(CFG['data'], grid_ms=10))
+    support = SelectionSupport(scorer(8), left, right, None, cfg)
+    assert support.has_common_support(np.array([-2, -1, 0, 1, 2]))
+    assert not support.has_common_support(np.array([25, 26, 27]))
+    ev = support.evaluate_common(np.array([-1, 0, 1]))
+    assert ev['status'] == 'ok' and ev['n_windows'] == 3 and len(ev['scores']) == 3
+    assert len(support.metadata()['common_evaluations']) == 1
+
+
+def test_plan_max_window_finds_longest_feasible_without_halving():
+    left, right = arrays(20)
+    bad = np.zeros((20, 2), bool)
+    bad[6, 1] = True  # leaves [7, 20) = 13 frames, or at shift [-1, 1] leaves [8, 19) = 11 frames (< 12)
+    source = WindowSource(left, right, bad, CFG, 14)
+    w_halve, s_halve = source.plan([-1, 1], shrink='halve')
+    w_max, s_max = source.plan([-1, 1], shrink='max')
+    assert w_halve == 7 and len(s_halve)
+    assert w_max == 11 and len(s_max)
+    support = SelectionSupport(scorer(14), left, right, bad, CFG)
+    ev = support.evaluate_common(np.array([-1, 0, 1]))
+    assert ev['status'] == 'ok' and ev['window_samples'] == 11
+

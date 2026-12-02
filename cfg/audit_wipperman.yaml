@@ -29,6 +29,8 @@ session:                     # how a session is scored
   desync_min_ms: 30          # ... by at least this desynced; between: the grey zone (reported, not fitted)
 
 wipperman:                    # the correction proposed per session (audit_core.lr_refine) and the sweep seen
+  selection_mode: simple     # 'simple' (filtered 0/head/tail anchors, common windows, argmax) or 'legacy' (bounded adaptive)
+  common_support_radius_ms: 300   # search radius r (ms) around each valid anchor in simple mode
   short_sweep: {enabled: true, span_ms: 400}
   refine_ms: 50              # initial radius around 0/head/tail; grow only if its edge score is still rising
   max_refine_ms: 200         # maximum radius; also limited by stride_fraction of the estimated gait period

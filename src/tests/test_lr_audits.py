@@ -56,34 +56,46 @@ def test_shared_selection():
     settings = [{key: cfg[name][key] for key in refinement_spec()} for name, cfg in configurations.items()]
     assert settings[0] == settings[1] == settings[2]
     for name, cfg in configurations.items():
+        assert cfg[name]['selection_mode'] == 'simple'
+        assert cfg[name]['common_support_radius_ms'] == 300
         with patch('audit_core.lr_score.stride_ms', return_value=1000):
+            # Default simple mode: finds peaks across the full +/-common_support_radius_ms directly.
             curve = gaussian(90, 35, .8)
             scorer = Scorer(curve)
             result, around, half = refinement({'ours': scorer}, arrays, arrays, bad, timing,
                                               cfg, cfg[name], {'ours': curve}, span)
-            assert result['initial_correction_ms'] == 50 and result['correction_ms'] == 90
-            assert result['refinement_status'] == 'expanded' and not scorer.calls
-            # An uncovered anchor gets one cached sweep, even when read repeatedly.
+            assert result['initial_correction_ms'] == result['correction_ms'] == 90
+            assert result['refinement_ms'] == result['refinement_limit_ms'] == 300
+            assert result['refinement_status'] == 'common_support' and not scorer.calls
             around('ours', 200)
             around('ours', 200)
             assert scorer.calls == [(200, half)]
+
+            # Legacy adaptive mode via config toggle.
+            legacy_opts = dict(cfg[name], selection_mode='legacy')
+            scorer = Scorer(curve)
+            result, _, _ = refinement({'ours': scorer}, arrays, arrays, bad, timing,
+                                      cfg, legacy_opts, {'ours': curve}, span)
+            assert result['initial_correction_ms'] == 50 and result['correction_ms'] == 90
+            assert result['refinement_status'] == 'expanded' and not scorer.calls
             weak = gaussian(0, 10, .05) + gaussian(180, 20, .8)
             scorer = Scorer(weak)
             result, _, _ = refinement({'ours': scorer}, arrays, arrays, bad, timing,
-                                      cfg, cfg[name], {'ours': weak}, span)
+                                      cfg, legacy_opts, {'ours': weak}, span)
             assert result['correction_ms'] == 180 and result['rescue_status'] == 'accepted'
             assert result['rescue_windows'] == 9 and result['rescue_vote_fraction'] == 1
             assert scorer.calls == []  # Rescue uses its common comparison windows.
     empty = diagnostics(pd.Series({key: np.nan for key in REFINEMENT_COLUMNS}))
     assert all(v is None for v in empty.values())
-    for change in [dict(max_refine_ms=45), dict(rescue_vote_fraction=0), dict(stride_fraction=.5)]:
+    for change in [dict(selection_mode='other'), dict(common_support_radius_ms=0), dict(common_support_radius_ms=25),
+                   dict(max_refine_ms=45), dict(rescue_vote_fraction=0), dict(stride_fraction=.5)]:
         try:
             check_refinement(dict(settings[0], **change), 10)
         except SystemExit:
             pass
         else:
             raise AssertionError(change)
-    print('all three L/R configs: identical options, boundary recovery, cached local sweeps and window-confirmed fallback')
+    print('all three L/R configs: identical options, simple default, legacy toggle, cached local sweeps')
 
 
 def test_releases():
@@ -123,7 +135,8 @@ def test_releases():
                 assert row.score_gain >= cfg[name]['min_score_gain']
         if name == 'gaitvibe':
             row = after.loc['P4/foot_drag']
-            assert row.initial_correction_ms == 70 and row.correction_ms == 90 and row.best_ms == 0
+            expected_init = 90 if cfg[name]['selection_mode'] == 'simple' else 70
+            assert row.initial_correction_ms == expected_init and row.correction_ms == 90 and row.best_ms == 0
             page = (out / 'P4/foot_drag.html').read_text()
             assert 'initial correction' in page and 'raw score gain' in page
         print(f'{name}: {len(after)} corrections, diagnostics and head probabilities agree with alignment')

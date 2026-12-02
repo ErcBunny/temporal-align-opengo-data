@@ -42,9 +42,11 @@ def read(kind):
 
 
 @pytest.mark.parametrize('dataset', ['gaitvibe', 'wipperman', 'imbalansense'])
-def test_shared_sweep_refinement_and_tables(dataset, monkeypatch, tmp_path):
+@pytest.mark.parametrize('selection_mode', ['simple', 'legacy'])
+def test_shared_sweep_refinement_and_tables(dataset, selection_mode, monkeypatch, tmp_path):
     module = importlib.import_module(f'audits.{dataset}.settings')
     cfg = module.load_config(ROOT / f'cfg/audit_{dataset}.yaml')
+    cfg[dataset]['selection_mode'] = selection_mode
     monkeypatch.setattr(lr_score, 'stride_ms', lambda *args: 1000.)
     scorer = Scorer()
     scores = lr_audit.score_recordings([0, 1, 2], read, cfg, {'ours': scorer}, cfg[dataset],
@@ -54,9 +56,13 @@ def test_shared_sweep_refinement_and_tables(dataset, monkeypatch, tmp_path):
     after = [row for row in scores.corrected if row['when'] == 'after']
     assert [row['take'] for row in after] == expected_ids
     for row in after:
-        assert row['initial_correction_ms'] == 50
+        if selection_mode == 'simple':
+            assert row['initial_correction_ms'] == 90
+            assert row['refinement_status'] == 'common_support'
+        else:
+            assert row['initial_correction_ms'] == 50
+            assert row['refinement_status'] == 'expanded'
         assert row['correction_ms'] == 90 and row['correction_rows'] == 9
-        assert row['refinement_status'] == 'expanded'
         assert row['n_windows'] == (1 if row['take'] == 'synthetic/0' else 9)
         assert row['selection_n_windows'] == 9  # Different, truthfully reported cohorts.
     curve = scores.curves['ours'][1]

@@ -22,19 +22,19 @@
 
 **仅推理，不训练、不重新校准**。编码器、归一化与两个判别头来自独立训练入口 `src/train_lr.py` 准备并持有的模型包（权重、配置与模型级表，`paths.model` 配置为 `audit_ws/lr_model`），原样复制到本审计输出目录的 `model/`。报告使用随模型保存的训练表；推理沿用既有权重、归一化与分类头。
 
-方法沿用 ImbalanSense / GaitVibe：最多 9 个 7.68 s 活动窗口，每脚力标准差至少 50 N、至少 3 次加载起始；必要时缩短到至少 2.56 s。右脚以 10 ms 为步长扫描 ±2.2 s，模型评分在窗口间平均。短记录放不下宽扫描时，退到 ±400 ms，仍完整覆盖判别头的 ±200 ms 与所有注入平移；未搜索的外侧保持 NaN。该分支不改变模型或判别阈值。
+方法沿用 ImbalanSense / GaitVibe：最多 9 个 7.68 s 活动窗口，每脚力标准差至少 50 N、至少 3 次加载起始；必要时缩短到至少 2.56 s（`simple` 选偏移阶段取最大可行窗长，诊断宽扫与 `legacy` 阶段保留折半缩窗）。右脚以 10 ms 为步长扫描 ±2.2 s，模型评分在窗口间平均。短记录放不下宽扫描时，退到 ±400 ms，仍完整覆盖判别头的 ±200 ms 与所有注入平移；未搜索的外侧保持 NaN。该分支不改变模型或判别阈值。
 
-校正从 0（as exported）、`+start_off`（head）、`+end_off`（tail）三个候选各自 ±50 ms 开始。只有最高分落在边界、且边界外仍在上升时才扩大邻域（50→100→200 ms）；半径也受估计步幅周期的 25% 限制。新候选必须比初始校正的原始评分提高至少 0.02；与初始校正的差若落在整步/半步周期 ±40 ms 内则拒绝。不是在整条宽曲线上取全局最大值，也不以最小化 P(desync) 为目标。越界的候选另做局部扫描。定义 `R'[i] = R[i + correction_rows]`，`correction_ms = 10 × correction_rows`；正值表示右脚数据前移。左脚保持原值；右脚全部波形通道一起移，包括压力、加速度、角速度、力与 CoP。稀疏 `steps[]` 事件代码随所属脚准确平移且不插值（HC_04/04_f 有此列）；未带类型的 alignment 按行号重建。
+默认策略（`selection_mode: simple`）针对 0（as exported）、`+start_off`（head）、`+end_off`（tail）三个候选锚点，先过滤掉各自 `±common_support_radius_ms`（默认 ±300 ms）邻域内无可用共同窗口的无效锚点，再在剩余所有候选平移的共同支撑窗口上（在 2.56–7.68 s 内取最大可行窗长）统一评分并取平均分最高者（完全并列时取绝对位移最小者）。如需切回旧版受限自适应扩展与弱峰回退，可在配置中设置 `selection_mode: legacy`。不以最小化 P(desync) 为目标；越界的候选另做局部扫描。定义 `R'[i] = R[i + correction_rows]`，`correction_ms = 10 × correction_rows`；正值表示右脚数据前移。左脚保持原值；右脚全部波形通道一起移，包括压力、加速度、角速度、力与 CoP。稀疏 `steps[]` 事件代码随所属脚准确平移且不插值（HC_04/04_f 有此列）；未带类型的 alignment 按行号重建。
 
-### 弱内部峰的回退条件
+### 旧版（`legacy`）自适应与弱内部峰回退
 
-仅当选中原始评分 <0.1，才在原始 0/head/tail 候选的完整邻域中搜索（允许越过局部低谷），上限 `min(300 ms, 估计步幅周期 ×30%)`，仍拒绝整步/半步跳转和仍在上升的边界。新峰须达到 0.5；再重新逐窗口扫描，至少 3 个窗口，至少 75% 窗口同时满足“新零点评分 ≥0.5、最佳残差 ≤30 ms”才接受。窗口可能重叠，这是一致性证据，不是独立时间真值。
+当配置 `selection_mode: legacy` 时，搜索从各锚点 ±50 ms 开始，仅在最高分落在仍在上升的边界时扩大邻域（50→100→200 ms，受 25% 步幅周期限制，最小原始增益 0.02，拒绝整半步 ±40 ms 跳转）；仅当选中原始评分 <0.1 时，才在原始 0/head/tail 候选完整邻域中跨低谷搜索（上限 `min(300 ms, 估计步幅周期 ×30%)`，新峰须 ≥0.5 并获至少 3 个窗口、至少 75% 窗口支持“新零点评分 ≥0.5、最佳残差 ≤30 ms”）。窗口可能重叠，这是一致性证据，不是独立时间真值。
 
-alignment JSON 中的 `rescue_status`、`rescue_correction_ms`、`rescue_score`、`rescue_vote_fraction` 和 `rescue_windows` 记录回退候选及窗口确认结果。index 主表的 after 列表示 logistic，两个判别头的完整结果在单记录页面、诊断报告和 alignment 中。
+alignment JSON 中的 `rescue_*` 字段保留与既有发布表格兼容的格式（`simple` 模式下均标记为未启用回退）。index 主表的 after 列表示 logistic，两个判别头的完整结果在单记录页面、诊断报告和 alignment 中。
 
-### 自适应搜索实现
+### 共享选择实现
 
-L/R 审计（ImbalanSense、GaitVibe、Wipperman）共用同一受限自适应搜索：以固定 ±50 ms 搜索为方法基线，增加上升边界扩展和受限弱峰回退，曲线覆盖不足时补算候选局部扫描。实现见 [lr_refine.py](../../../src/audit_core/lr_refine.py)；窗口确认和候选局部扫描共用 [lr_score.py](../../../src/audit_core/lr_score.py)。各 L/R 审计使用的编码器、归一化和判别头相同。
+L/R 审计（ImbalanSense、GaitVibe、Wipperman）共用同一套候选选择实现（[lr_refine.py](../../../src/audit_core/lr_refine.py)），支持 `selection_mode: simple`（默认共同支撑选择）与 `selection_mode: legacy`（受限自适应搜索）；窗口评估和候选局部扫描共用 [lr_score.py](../../../src/audit_core/lr_score.py) 与 [lr_support.py](../../../src/audit_core/lr_support.py)。各 L/R 审计使用的编码器、归一化和判别头相同。
 
 ## 运行与产物
 
@@ -43,9 +43,9 @@ OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
   python src/run_audit.py cfg/audit_wipperman.yaml [stage ...]
 ```
 
-统一入口为 `src/run_audit.py`，输入 `cfg/audit_wipperman.yaml`（顶层 `audit: wipperman`）即运行本审计；数据集实现在 `src/audits/wipperman/`（`run.py` 为审计流程）。阶段 `model fit report pages` 可单独运行；没有训练阶段。模型与判别头由独立训练入口 `src/train_lr.py cfg/train_lr.yaml` 准备（`paths.model`），本审计只复制使用；读取格点、编码器与评分器的共享实现分别位于 `audit_core.opengo`、`audit_core.lr_model` 和 `audit_core.lr_score`，自适应校正位于 `audit_core.lr_refine`。
+统一入口为 `src/run_audit.py`，输入 `cfg/audit_wipperman.yaml`（顶层 `audit: wipperman`）即运行本审计；数据集实现在 `src/audits/wipperman/`（`run.py` 为审计流程）。阶段 `model fit report pages` 可单独运行；没有训练阶段。模型与判别头由独立训练入口 `src/train_lr.py cfg/train_lr.yaml` 准备（`paths.model`），本审计只复制使用；读取格点、编码器与评分器的共享实现分别位于 `audit_core.opengo`、`audit_core.lr_model` 和 `audit_core.lr_score`，候选选择位于 `audit_core.lr_refine`。
 
-运行后在输出目录生成：`index.html`、每条记录一份 before / after / shift-search 交互图、`wipperman.html` 汇总图、`training.html` 与 `calibration.html`（共享模型在已审查数据集上的训练与评估结果）、`report.md`、逐记录分数与校正 CSV、评分曲线 NPZ 和 `wipperman_alignment.json`。alignment 包含 sources、coverage、caveats、excluded，以及 `initial_correction_ms`、`refinement_ms`、`refinement_limit_ms`、`refinement_status`、`score_gain`、`stride_ms`、`search_boundary` 和 `periodic_rejected`。index 主表给出校正与概率；邻域半径和搜索状态见说明、单记录页面及 alignment，单记录图同时标出固定半径初始校正与自适应校正。
+运行后在输出目录生成：`index.html`、每条记录一份 before / after / shift-search 交互图、`wipperman.html` 汇总图、`training.html` 与 `calibration.html`（共享模型在已审查数据集上的训练与评估结果）、`report.md`、逐记录分数与校正 CSV、评分曲线 NPZ 和 `wipperman_alignment.json`。alignment 包含 sources、coverage、caveats、excluded，以及 `initial_correction_ms`、`refinement_ms`、`refinement_limit_ms`、`refinement_status`、`score_gain`、`stride_ms`、`search_boundary` 和 `periodic_rejected`。index 主表给出校正与概率；邻域半径和搜索状态见说明、单记录页面及 alignment。
 
 ```sh
 python src/reconstruct.py ALIGNMENT_JSON DATA_DIR HC_16/01_s --out corrected.csv

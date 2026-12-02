@@ -98,7 +98,7 @@ ImbalanSense 在 `grid_version: 2` 时这样重建，未带版本的 ImbalanSens
 L/R alignment 明确保存每列 `column_kinds`：采样值、随流移动的离散事件码、随流变换的事件时间值（秒）或全局标注。
 [OpenGo 官方手册](https://moticon.com/documentation/opengo-software-documentation) 的 Calculated Events 将 gait report 的 steps 定义为自动检测事件，事件值无量纲。带类型的 alignment 将 `left steps[]`、`right steps[]` 标为所属脚的事件码，按准确行号平移且不插值；真正的事件时间值还会施加秒单位的时间矫正。未带类型的 alignment 按行号重建。
 
-L/R 缺样与候选比较：允许的内部短缺口插补后，左右脚分别保留不可用掩码；一脚缺样不替换另一脚的真实值。粗搜每个 shift 独立选择自己的有效窗口、窗口长度与活动资格；扩大搜索范围不会让已有 shift 丢掉有效边缘。只有初始、扩展和救援的具体候选接受判断才在必要的共同窗口上重算双方。无法比较时保留进入该比较的映射；有限但少窗口的结果保留并标明支持数量，普通比较没有三窗口否决门槛，三窗口门槛只用于救援确认。
+L/R 缺样与候选比较：允许的内部短缺口插补后，左右脚分别保留不可用掩码；一脚缺样不替换另一脚的真实值。在默认 `selection_mode: simple` 下，先过滤掉 `±common_support_radius_ms` 邻域内无共同可用窗口的无效 0/head/tail 锚点，再在剩余所有候选平移的共同支撑窗口上（在 `min_window` 至 `window_samples` 间取最大可行窗长，而非折半缩窗）统一评分并取最优；在 `selection_mode: legacy` 下，粗搜每个 shift 独立选择自己的有效窗口、窗口长度与活动资格，只有初始、扩展和救援的具体候选接受判断才在必要的共同窗口上重算双方。
 
 宽 sweep 为独立诊断，不约束粗搜。无效窗口/shift 单元留空，整条图的窗口数可以随 shift 变化。冻结分类头的特征只取实际读取的小范围内共同有效的同一批窗口；不足则概率留空。CSV 报告真实特征窗口数，selection 字段另报选择支持；完整 starts、窗口长度、逐 shift 分数和比较记录随 release 的 `<dataset>_selection.json` 发布，alignment 引用同包文件。模型权重、norm 与分类头均保持冻结。
 
