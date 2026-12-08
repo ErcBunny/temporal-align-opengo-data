@@ -215,6 +215,7 @@ BREAKPOINTS = {
     'merge_max_step_ms': ('MERGE_MAX_STEP_MS', float),
     'merge_max_ncc_loss': ('MERGE_MAX_NCC_LOSS', float),
     'min_misfit_removed': ('MIN_MISFIT_REMOVED', float),
+    'reaccept_window_s': ('REACCEPT_WINDOW_S', float),
 }
 # correction without site_rate_ppm (SITE_RATE, for an audit with sites besides the feet)
 CORRECTION = {
@@ -318,7 +319,8 @@ def load(path, settings_spec, run_spec):
                 'NCC_LP_HZ', 'NCC_LP_ORDER', 'IMU_LOWPASS_ORDER', 'G', 'NCC_WIN_S', 'NCC_STEP_S',
                 'RATE_PLATEAU_TOL', 'ELLIPSE_FIT_DROP')
     nonnegative = ('EDGE_S', 'MIN_ACTIVE_S', 'GLITCH_WINDOW_S', 'GLITCH_SIGMAS', 'IMU_LOWPASS_HZ',
-                   'PEAK_TIE_TOL', 'MERGE_MAX_STEP_MS', 'MERGE_MAX_NCC_LOSS', 'NCC_MAXLAG_S', 'DROPOUT_MARGIN_S')
+                   'PEAK_TIE_TOL', 'MERGE_MAX_STEP_MS', 'MERGE_MAX_NCC_LOSS', 'REACCEPT_WINDOW_S',
+                   'NCC_MAXLAG_S', 'DROPOUT_MARGIN_S')
     for key in positive + nonnegative:
         if key in settings and (not np.isfinite(settings[key]) or
                 (settings[key] <= 0 if key in positive else settings[key] < 0)):

@@ -1,8 +1,8 @@
 """The audit of one KEDL take: per foot the insole IMU against the OMC foot, and the Xsens suit against the OMC
-segments (audit_core's breakpoint search, drift merge, identifiability gate, misfit check and correction: per segment an offset and a rate,
-corrections of the authors' placement; each Xsens sensor also on its own, the suit's internal timeline), then the two
-validations, nothing fitted: the Newton check (the force sum vs the OMC de Leva centre of mass and pelvis) and the
-treadmill check (each foot's force vs its belt)."""
+segments (audit_core's breakpoint search, drift merge, identifiability gate, misfit check, cross-foot re-acceptance
+and correction: per segment an offset and a rate, corrections of the authors' placement; each Xsens sensor also on
+its own, the suit's internal timeline), then the two validations, nothing fitted: the Newton check (the force sum vs
+the OMC de Leva centre of mass and pelvis) and the treadmill check (each foot's force vs its belt)."""
 
 import numpy as np
 
@@ -13,7 +13,8 @@ from .settings import FEET, OMC_FPS
 from .signals import on_qtm
 
 
-def fit_channels(fps, rel, delta, sensor, refs, stack, *, observed=None, before_kind='author', sensor_motion=None):
+def fit_channels(fps, rel, delta, sensor, refs, stack, *, observed=None, before_kind='author',
+                 sensor_motion=None, selection_only=False):
     """A sensor stream on its own frames (fps; released: per frame its time at the starting placement on the QTM clock,
     delta the shift that placement applies) aligned to the QTM clock on several channels at once. ``sensor``: per
     channel (shown, aligned, data): the series as displayed and as used for alignment and the frames holding data;
@@ -25,7 +26,9 @@ def fit_channels(fps, rel, delta, sensor, refs, stack, *, observed=None, before_
     of the sensor's frames, positive: the sensor is late) with its tests and breakpoints (QTM time), tau (per frame its
     corrected QTM time), the NCC and residual RMS released / corrected, the NCC peak margin, each channel's own NCC,
     the check (the breakpoint search once more as corrected) and the series to draw (ins: the stacked channels, ref0 /
-    ref_at: the stacked reference at the released / corrected times); None with too little to fit."""
+    ref_at: the stacked reference at the released / corrected times); None with too little to fit.
+    With ``selection_only``, returns ``(selection, build)``: a cross-foot re-accept can refit before the result
+    is built."""
     n = len(rel)
     names = list(S.FOOT_CHANNELS) if stack is sigproc.foot_channels else list(sensor)
     validity = {c: np.asarray(sensor[c][2], bool) &
@@ -44,31 +47,36 @@ def fit_channels(fps, rel, delta, sensor, refs, stack, *, observed=None, before_
     scored &= search_data
     use0 = scored & search_reference
     selected = pipeline.fit_pair(ins, ref, fps, scored, use=search_data, ref_use=search_reference,
-        prepared_reference=prepared['prepared_reference'], motion=prepared['motion'])
-    corr, ncc, tau, ref_at, use = selected.best
-    to_q = lambda v: np.interp(v, t, tau)-delta
-    aligned = {c: sensor[c][1] for c in sensor}
-    on_frames = {c: r.at(t) for c, r in prepared['raw_references'].items()}
-    channels = sigproc.channel_nccs(aligned, prepared['raw_references'], tau, fps, use0, use)
-    out = pipeline.pair_result(selected, ins, ref, fps, use0, margin_use=scored,
-        prepared_reference=prepared['prepared_reference'], normalization=prepared['normalization'], to_time=to_q)
-    out.update(tests=[[d, tk-delta, g, tb-delta, gb, ok]
-                      for d, tk, g, tb, gb, ok in selected.tests],
-        tau=tau-delta, ncc_channels=channels,
-        centres_q=[c-delta for c in corr['centres']], ins=ins, shown=shown, ref0=ref, ref_at=ref_at,
-        use0=use0, use=use, fps=fps, normalization=prepared['normalization'],
-        raw_references=prepared['raw_references'])
-    out['breakpoints'] = [(float(to_q(c)), step) for c, step in
-                         zip(corr['cut_times'], fitting.breakpoint_steps(corr))]
-    out['ncc_sensor_valid'] = search_data.copy()
-    out['ncc_ref_valid0'] = search_reference.copy()
-    out['ncc_ref_valid'] = prepared['prepared_reference'].query_valid(tau)
-    from .metrics import fit_report
-    return fit_report(out, fps, rel, delta, sensor, refs, aligned, on_frames, tau,
-                      search_reference, observed, before_kind=before_kind, names=names)
+        prepared_reference=prepared['prepared_reference'], motion=prepared['motion'],
+        clock=lambda value: value - delta)
+
+    def build(selected):
+        corr, ncc, tau, ref_at, use = selected.best
+        to_q = lambda v: np.interp(v, t, tau)-delta
+        aligned = {c: sensor[c][1] for c in sensor}
+        on_frames = {c: r.at(t) for c, r in prepared['raw_references'].items()}
+        channels = sigproc.channel_nccs(aligned, prepared['raw_references'], tau, fps, use0, use)
+        out = pipeline.pair_result(selected, ins, ref, fps, use0, margin_use=scored,
+            prepared_reference=prepared['prepared_reference'], normalization=prepared['normalization'], to_time=to_q)
+        out.update(tests=[[d, tk-delta, g, tb-delta, gb, ok]
+                          for d, tk, g, tb, gb, ok in selected.tests],
+            tau=tau-delta, ncc_channels=channels,
+            centres_q=[c-delta for c in corr['centres']], ins=ins, shown=shown, ref0=ref, ref_at=ref_at,
+            use0=use0, use=use, fps=fps, normalization=prepared['normalization'],
+            raw_references=prepared['raw_references'])
+        out['breakpoints'] = [(float(to_q(c)), step) for c, step in
+                             zip(corr['cut_times'], fitting.breakpoint_steps(corr))]
+        out['ncc_sensor_valid'] = search_data.copy()
+        out['ncc_ref_valid0'] = search_reference.copy()
+        out['ncc_ref_valid'] = prepared['prepared_reference'].query_valid(tau)
+        from .metrics import fit_report
+        return fit_report(out, fps, rel, delta, sensor, refs, aligned, on_frames, tau,
+                          search_reference, observed, before_kind=before_kind, names=names)
+
+    return (selected, build) if selection_only else build(selected)
 
 
-def fit_foot(pr, *, before_kind='author'):
+def fit_foot(pr, *, before_kind='author', selection_only=False):
     """One foot (signals.extract()'s sig['feet'][foot]) aligned to the QTM clock by fit_channels(): the insole |acc| and
     |angular velocity| against the OMC foot's (the frames holding data and not clipped), stacked by
     sigproc.foot_channels() (methods.foot_channels; each channel standardized and scaled to the OMC acc's standard
@@ -77,7 +85,7 @@ def fit_foot(pr, *, before_kind='author'):
     sensor = {c: (pr['ch'][c], pr['ch'][f'{c}_m'], pr['data']) for c in sigproc.FOOT_CHANNEL_NAMES}
     refs = {c: (omc[c], omc['valid']) for c in sigproc.FOOT_CHANNEL_NAMES}
     return fit_channels(pr['fps'], pr['released'], pr['delta'], sensor, refs, sigproc.foot_channels,
-                        observed=pr['observed'], before_kind=before_kind)
+                        observed=pr['observed'], before_kind=before_kind, selection_only=selection_only)
 
 
 def standardized(shown, aligned, refs):

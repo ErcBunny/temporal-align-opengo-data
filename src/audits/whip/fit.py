@@ -1,6 +1,6 @@
-"""Independent per-foot fitting using the shared reference-pair pipeline."""
+"""Independent per-foot fitting using the shared reference-pair pipeline, reconciled across the feet."""
 
-from audit_core import pipeline, sigproc, newton
+from audit_core import pipeline, sigproc, newton, params as P
 from .metrics import foot_report
 from .signals import extract_signals
 
@@ -13,7 +13,10 @@ def newton_check(data, sig, res):
 def audit(data):
     sig = extract_signals(data)
     fps = data['fps']
-    res = {foot: foot_report(sig[foot], pipeline.fit_sensor_pair(sig[foot], fps), fps)
+    selections = {foot: pipeline.sensor_pair_selection(sig[foot], fps) for foot in sigproc.FEET}
+    selections = pipeline.reaccept_groups(selections, groups=[tuple(sigproc.FEET)],
+                                          window_s=P.REACCEPT_WINDOW_S)
+    res = {foot: foot_report(sig[foot], pipeline.sensor_pair_result(sig[foot], fps, selections[foot]), fps)
            for foot in sigproc.FEET}
     res['Newton'] = newton_check(data, sig, res)
     return sig, res

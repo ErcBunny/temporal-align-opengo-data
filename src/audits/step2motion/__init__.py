@@ -4,7 +4,8 @@ Reading order: settings, data, signals, fit, results, pages, report. The run mod
 (src/audits/step2motion/run.py, dispatched by src/run_audit.py) only runs these dataset
 adapters on audit_core's existing algorithms and page components.
 Each foot jointly fits acceleration and angular-speed magnitudes; pressure, total
-force and CoP follow that foot's map. The acceleration reference is the configured
+force and CoP follow that foot's map. After both feet are selected, a rejected candidate
+beside the other foot's unpaired confirmed breakpoint is re-accepted and that foot is refitted. The acceleration reference is the configured
 ToeBase + R @ omc.foot_offset_m (default (-0.035, 0, -0.035) m), using the shared
 Leg/Foot/ToeBase frame: x forward, y = unit((Leg - Foot) cross x), z = x cross y.
 Reference angular speed still uses Foot world rotations directly from BVH forward

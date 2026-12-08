@@ -65,6 +65,7 @@ breakpoints:
   merge_max_step_ms: 10
   merge_max_ncc_loss: 0.002
   min_misfit_removed: 0.1
+  reaccept_window_s: 1.0     # after the gates, accept a rejected candidate of the other foot this close to an unpaired confirmed breakpoint
 
 correction:
   rate_ppm: {min: -2000, max: 2000, coarse_step: 100, fine_step: 5}

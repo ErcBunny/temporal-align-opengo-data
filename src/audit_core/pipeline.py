@@ -3,6 +3,10 @@
 The estimator, identifiability, and merge/misfit rules live in fitting. Model
 selection compares candidates on the intersection of their original decision masks.
 Reporting support and each candidate's estimation samples remain independent.
+After both members of a complementary pair are selected, reaccept_groups() may
+re-open a rejected search candidate near an unpaired confirmed breakpoint of the
+other member; the confirmed cut is the evidence, so the selection gates are not
+re-run.
 """
 
 from typing import NamedTuple
@@ -24,9 +28,15 @@ class Selection(NamedTuple):
     tests: list
     breakpoints: list
     shifts: list
-    best: tuple
+    best: PairEvaluation
     check: dict | None
     merged_breakpoints: list
+    candidate_shifts: list | None = None
+    clock: object = None
+    refit: object = None
+    compare: object = None
+    finalize: object = None
+    fps: float | None = None
 
 
 def evaluator(sensor, reference, fps, decision_use, *, use=None, ref_use=None,
@@ -80,11 +90,13 @@ def compare_candidates(sensor, fps, first, second, *, native_frame_origin=0):
                 own_support_ncc=[float(first[1]), float(second[1])], ncc=scores)
 
 
-def select_candidates(tests, breakpoints, shifts, fit, *, sensor, fps, native_frame_origin=0):
+def select_candidates(tests, breakpoints, shifts, fit, *, sensor, fps, native_frame_origin=0,
+                      compare=None, candidate_shifts=None):
     """Merge drift candidates, drop unidentified boundaries, and compare one-vs-many on common decision support."""
+    if compare is None:
+        compare = lambda first, second: compare_candidates(sensor, fps, first, second,
+                                                           native_frame_origin=native_frame_origin)
     comparisons = []
-    compare = lambda first, second: compare_candidates(sensor, fps, first, second,
-                                                       native_frame_origin=native_frame_origin)
     breakpoints, shifts, best = fitting.merge_drift(tests, breakpoints, shifts, fit,
                                                   compare=compare, comparisons=comparisons)
     # merged_breakpoints keeps its drift-merge meaning; identifiability vetoes
@@ -96,34 +108,121 @@ def select_candidates(tests, breakpoints, shifts, fit, *, sensor, fps, native_fr
                                                          compare=compare, comparisons=comparisons)
     if comparisons:
         best = PairEvaluation(dict(best[0], selection_comparisons=comparisons), *best[1:])
-    return Selection(tests, breakpoints, shifts, best, check, merged)
+    return Selection(tests, breakpoints, shifts, best, check, merged,
+                     candidate_shifts=candidate_shifts)
 
 
 def fit_pair(sensor, reference, fps, decision_use, *, use=None, ref_use=None,
              rates=None, search_sl=None, fit_sl=None, decision_valid=None,
              sensor_motion=None, prepared_reference=None, motion=None,
-             proposals=None, native_frame_origin=0):
+             proposals=None, native_frame_origin=0, clock=None):
     """Shared reference-pair estimation and final candidate comparison.
 
     Dataset adapters supply clock conversions and original validity masks.
     Coarse proposals keep each candidate's own support. Identifiability vetoes
     use each fitted candidate's own diagnostics; only concrete map comparisons
     use their common decision samples.
-    ``proposals`` permits an adapter to retain proposals for clock-specific output.
+    ``proposals`` permits an adapter to retain proposals for clock-specific output;
+    a fourth item supplies the candidates' side lags. ``clock`` maps this pair's
+    search time to the common time of its complementary pair (default identity).
     """
     fit = evaluator(sensor, reference, fps, decision_use, use=use, ref_use=ref_use,
                     rates=rates, sl=fit_sl, decision_valid=decision_valid,
                     sensor_motion=sensor_motion, prepared_reference=prepared_reference, motion=motion,
                     locations=False)
+    details = []
     if proposals is None:
         proposals = fitting.find_breakpoints(sensor, reference, fps, sl=search_sl,
-                                              use=use, ref_use=ref_use)
+                                              use=use, ref_use=ref_use, details=details)
+    else:
+        proposals = tuple(proposals)
+        if len(proposals) == 4:
+            *proposals, details = proposals
+        else:
+            details = None
+    compare = lambda first, second: compare_candidates(sensor, fps, first, second,
+                                                       native_frame_origin=native_frame_origin)
     selected = select_candidates(*proposals, fit, sensor=sensor, fps=fps,
-                                 native_frame_origin=native_frame_origin)
-    selected.best.correction['breakpoint_locations'] = fitting.breakpoint_locations(
-        sensor, reference, fps, selected.best.correction, sl=fit_sl, use=use,
-        ref_use=ref_use, reference=prepared_reference)
-    return selected
+                                 native_frame_origin=native_frame_origin, compare=compare,
+                                 candidate_shifts=details)
+
+    def finalize(selection):
+        selection.best.correction['breakpoint_locations'] = fitting.breakpoint_locations(
+            sensor, reference, fps, selection.best.correction, sl=fit_sl, use=use,
+            ref_use=ref_use, reference=prepared_reference)
+        return selection
+
+    selected = selected._replace(clock=clock, refit=fit, compare=compare, finalize=finalize,
+                                 fps=float(fps))
+    return finalize(selected)
+
+
+def reaccept_groups(selections, *, groups, window_s):
+    """Re-open rejected candidates beside an unpaired confirmed breakpoint of a paired member.
+
+    ``selections`` maps a pair name to its Selection. Each group is a complementary
+    pair (for example the left and right foot). In both directions, every confirmed
+    breakpoint without a confirmed partner within ``window_s`` on the other member
+    looks at the other member's final rejected tests in that window; the one with
+    the largest residual removed is re-accepted. A pair without retained candidate
+    shifts or refit callables is left unchanged. Returns a new mapping; inputs are
+    not mutated.
+    """
+    out = dict(selections)
+    window_s = float(window_s)
+    if window_s <= 0:
+        return out
+    for group in groups:
+        group = tuple(group)
+        if len(group) != 2:
+            raise ValueError('a reaccept group pairs exactly two names')
+        for target, companion in (group, group[::-1]):
+            if target not in out or companion not in out:
+                continue
+            selected, other = out[target], out[companion]
+            if (selected.refit is None or selected.candidate_shifts is None
+                    or selected.finalize is None or selected.fps is None):
+                continue
+            clock = selected.clock or (lambda t: t)
+            companion_clock = other.clock or (lambda t: t)
+            own = [clock(float(t)) for t, *_ in selected.breakpoints]
+            forced, used = [], set()
+            for ctime in (companion_clock(float(t)) for t, *_ in other.breakpoints):
+                if any(abs(ctime - t) <= window_s for t in own):
+                    continue
+                options = []
+                for i, (_, _, _, tb, gain, ok) in enumerate(selected.tests):
+                    if gain is None or tb is None:
+                        continue
+                    gain = float(gain)
+                    if ok or i in used or not np.isfinite(gain):
+                        continue
+                    distance = abs(clock(float(tb)) - ctime)
+                    if distance <= window_s:
+                        options.append((gain, distance, i))
+                if not options:
+                    continue
+                _, _, i = min(options, key=lambda o: (-o[0], o[1], o[2]))
+                used.add(i)
+                forced.append(dict(test=i, companion_time_s=ctime, companion=companion))
+                own.append(clock(float(selected.tests[i][3])))
+            if not forced:
+                continue
+            comparisons = list(selected.best.correction.get('selection_comparisons', []))
+            tests = [list(test) for test in selected.tests]
+            tests, bps, shifts, best, check = fitting.reaccept(
+                tests, selected.breakpoints, selected.shifts,
+                selected.candidate_shifts, forced, selected.refit, selected.fps,
+                compare=selected.compare, comparisons=comparisons)
+            if best is None:
+                continue
+            accepted = {float(c['candidate_time_s']) for c in comparisons if c.get('stage') == 'reaccept'}
+            merged = [m for m in selected.merged_breakpoints
+                      if not any(abs(float(m[0]) - t) < 0.5 / selected.fps for t in accepted)]
+            selected = selected._replace(tests=tests, breakpoints=bps, shifts=shifts,
+                                         best=best, check=check, merged_breakpoints=merged)
+            out[target] = selected.finalize(selected)
+    return out
 
 
 def pair_result(selection, sensor, reference, fps, before_use, *, margin_use=None,
@@ -145,24 +244,41 @@ def pair_result(selection, sensor, reference, fps, before_use, *, margin_use=Non
                 check=fitting.residual_breakpoints(sensor, ref_at, use, fps, to_time))
 
 
-def fit_sensor_pair(s, fps):
-    """Fit a per-foot pair on sensor frames with independent reference validity."""
+def sensor_pair_masks(s, fps):
+    """A sensor signal group's shared pair inputs: sensor, reference, decision and before masks."""
     sensor, reference = s['fitted'], s['fit_ref']
     scored = np.zeros(len(sensor), bool)
     scored[sigproc.scored(len(sensor), fps)] = True
     scored &= s['valid']
     before = scored & s['ref_valid']
+    return sensor, reference, scored, before
+
+
+def sensor_pair_selection(s, fps, *, clock=None):
+    """The shared sensor-signal group's selection, before its result is built."""
+    sensor, reference, scored, _ = sensor_pair_masks(s, fps)
+    return fit_pair(sensor, reference, fps, scored, use=s['valid'], ref_use=s['ref_valid'],
+                    prepared_reference=s.get('prepared_reference'), motion=s.get('motion'),
+                    clock=clock)
+
+
+def sensor_pair_result(s, fps, selection):
+    """A sensor-signal group's diagnostics from an existing selection."""
+    sensor, reference, scored, before = sensor_pair_masks(s, fps)
     prepared = s.get('prepared_reference')
-    selected = fit_pair(sensor, reference, fps, scored, use=s['valid'], ref_use=s['ref_valid'],
-                        prepared_reference=prepared, motion=s.get('motion'))
-    result = pair_result(selected, sensor, reference, fps, before,
+    result = pair_result(selection, sensor, reference, fps, before,
                          margin_use=scored, ref_use=s['ref_valid'], prepared_reference=prepared,
                          normalization=s.get('normalization'))
     if 'raw_references' in s:
         result['ncc_channels'] = sigproc.channel_nccs(
-            s['aligned'], s['raw_references'], selected.best.times, fps, before, selected.best.use)
+            s['aligned'], s['raw_references'], selection.best.times, fps, before, selection.best.use)
     else:
         result['ncc_channels'] = sigproc.channel_nccs(
-            s['aligned'], s['reference'], selected.best.times, fps, before, selected.best.use,
+            s['aligned'], s['reference'], selection.best.times, fps, before, selection.best.use,
             ref_use=s['ref_valid'])
     return result
+
+
+def fit_sensor_pair(s, fps):
+    """Fit a per-foot pair on sensor frames with independent reference validity."""
+    return sensor_pair_result(s, fps, sensor_pair_selection(s, fps))

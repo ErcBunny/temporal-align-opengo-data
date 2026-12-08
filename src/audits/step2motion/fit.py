@@ -1,6 +1,6 @@
-"""Existing shared per-foot breakpoint/correction pipeline and independent Newton check."""
+"""Existing shared per-foot breakpoint/correction pipeline, cross-foot re-acceptance and independent Newton check."""
 
-from audit_core import pipeline, sigproc, newton
+from audit_core import pipeline, sigproc, newton, params as P
 from .signals import extract_signals, finite_filter
 
 
@@ -17,7 +17,13 @@ def newton_check(data, sig, res):
 
 
 def audit(data):
+    from .metrics import foot_report
     sig = extract_signals(data)
-    res = {foot: fit_pair(sig[foot], data['fps']) for foot in sigproc.FEET}
+    fps = data['fps']
+    selections = {foot: pipeline.sensor_pair_selection(sig[foot], fps) for foot in sigproc.FEET}
+    selections = pipeline.reaccept_groups(selections, groups=[tuple(sigproc.FEET)],
+                                          window_s=P.REACCEPT_WINDOW_S)
+    res = {foot: foot_report(sig[foot], pipeline.sensor_pair_result(sig[foot], fps, selections[foot]), fps)
+           for foot in sigproc.FEET}
     res['Newton'] = newton_check(data, sig, res)
     return sig, res

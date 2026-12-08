@@ -49,6 +49,7 @@ CP_MIN_SIDE_NCC: float
 MERGE_MAX_STEP_MS: float
 MERGE_MAX_NCC_LOSS: float
 MIN_MISFIT_REMOVED: float
+REACCEPT_WINDOW_S: float
 CORR_RATES_PPM: tuple    # configspec.Grid
 SITE_RATES_PPM: tuple    # configspec.Grid
 CORR_OFFSETS_MS: tuple   # configspec.Grid

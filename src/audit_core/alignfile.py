@@ -132,7 +132,10 @@ def model(reference, sensor='sensor', covered='the take'):
                              'support in the adjacent min_common_s-long window, so a sampling gap does not '
                              'place it. Side '
                              'NCC is checked on those common samples. Different cuts can have different '
-                             'common samples. Public reporting support is defined in model.metrics.',
+                             'common samples. After both members of a complementary pair are selected, a '
+                             'confirmed breakpoint without a partner within breakpoints.reaccept_window_s '
+                             're-accepts the other member\'s strongest rejected candidate in that window. '
+                             'Public reporting support is defined in model.metrics.',
         'fine_search': 'Coarse real-pair NCC nominates a box containing all near-top proposals. Fine cells, '
                        'the refined parameters, plateaus and ellipse use one fixed sensor sample set valid '
                        'throughout the box. Every query interval must remain in one valid reference run; '

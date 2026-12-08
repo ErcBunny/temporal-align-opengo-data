@@ -215,6 +215,7 @@ def validate_defaults(settings, native_reference_fps=None):
     assert settings['breakpoints']['max_shift_s'] == _expected(name, 'breakpoints.max_shift_s', MAX_SHIFT_S)
     assert settings['breakpoints']['local_support_fraction'] == _expected(
         name, 'breakpoints.local_support_fraction', LOCAL_SUPPORT_FRACTION)
+    assert settings['breakpoints']['reaccept_window_s'] == 1.
     assert settings['correction']['rate_ppm'] == _expected(name, 'correction.rate_ppm', RATE_GRID)
     assert settings['correction'].get('site_rate_ppm', RATE_GRID) == RATE_GRID
     assert settings['correction']['offset_ms'] == OFFSET_GRID

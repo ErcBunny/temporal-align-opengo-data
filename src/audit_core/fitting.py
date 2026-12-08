@@ -22,7 +22,11 @@ SELECTION_POLICY = (
     'retain their estimation samples; reporting guards are not used for selection. A boundary is '
     'dropped when either adjacent fitted segment is inactive, has weak motion, or, if active, has a '
     'rate plateau at a search-grid end; a higher corrected NCC cannot make an unidentified fit evidence '
-    'of a timing change. decision_metrics records selection_comparisons: both scores, own-support scores, frame counts, '
+    'of a timing change. After both members of a complementary pair are selected, a confirmed boundary '
+    'without a partner within breakpoints.reaccept_window_s on the other member re-accepts that member\'s '
+    'strongest rejected candidate in the same window; the confirmed boundary is the evidence, so the gates '
+    'are not re-run and the misfit verdict is recorded without removing it. '
+    'decision_metrics records selection_comparisons: both scores, own-support scores, frame counts, '
     'half-open support_runs on the sensor evaluation grid, native_frame_origin for padded grids, '
     'and the accept/retain decision.')
 
@@ -44,7 +48,7 @@ def breakpoint_costs(ins, omc, fps, sl=None, use=None, ref_use=None):
                                  P.CP_LOCAL_SUPPORT_FRACTION)
 
 
-def find_breakpoints(ins, omc, fps, sl=None, use=None, ref_use=None):
+def find_breakpoints(ins, omc, fps, sl=None, use=None, ref_use=None, details=None):
     """NCC lag proposals on real pairs, accepted by common-sample SSE gain.
 
     Search samples omit filter edges only; sensor and reference masks are
@@ -56,6 +60,8 @@ def find_breakpoints(ins, omc, fps, sl=None, use=None, ref_use=None):
     so the location is not placed inside a sampling gap.
     The side-NCC checks use the same common samples. Correction freezes support in each fine box;
     metrics use their separately documented reporting windows.
+    ``details`` (an optional list) receives, for every test in order, the two side lags its best
+    cut nominated: they materialise a rejected candidate after selection.
     """
     sl = sigproc.breakpoint_scored(len(ins), fps) if sl is None else sl
     lo, hi = sl.start, sl.stop
@@ -66,7 +72,7 @@ def find_breakpoints(ins, omc, fps, sl=None, use=None, ref_use=None):
         return [], [], [0.0]
     costs = breakpoint_costs(ins, omc, fps, sl, use, ref_use)
     return binary_segmentation(costs, costs.side_ncc, hi - lo,
-                               (lo + np.arange(hi - lo + 1)) / fps, fps)
+                               (lo + np.arange(hi - lo + 1)) / fps, fps, details=details)
 
 
 def best_constant_shift(ins, omc, fps, sl=None, use=None, ref_use=None):
@@ -76,7 +82,7 @@ def best_constant_shift(ins, omc, fps, sl=None, use=None, ref_use=None):
         0, int(round(P.CP_MAX_SHIFT_S * fps)), 0, sl.stop - sl.start) * 1000 / fps
 
 
-def binary_segmentation(costs, side_ncc, L, t, fps):
+def binary_segmentation(costs, side_ncc, L, t, fps, details=None):
     """Any number of breakpoints; ``costs`` supplies common-sample split gains and final lags (BreakpointCosts)
     over the L frames (at times ``t``, L + 1 values),
     ``side_ncc(a, b, s)`` the selected side NCC on its common evaluation samples.
@@ -95,7 +101,8 @@ def binary_segmentation(costs, side_ncc, L, t, fps):
     by < CP_MIN_SHIFT_MS are dropped (a merged segment is refitted around its longer part's shift).
     Returns the tests (depth, times, removed fraction over the segment, best time, its removed
     fraction, accepted), the breakpoints (time s, shift before ms, shift after ms, removed fraction) and
-    the best shift (ms) of each final segment, also when there is no breakpoint."""
+    the best shift (ms) of each final segment, also when there is no breakpoint. ``details`` receives,
+    parallel to ``tests``, each test's nominated side lags (before, after)."""
     m = int(round(P.CP_MAX_SHIFT_S * fps))
     seg = int(round(P.CP_MIN_SPLIT_S * fps))
     ms = lambda s: s * 1000 / fps
@@ -107,6 +114,8 @@ def binary_segmentation(costs, side_ncc, L, t, fps):
             continue
         k = np.arange(a + seg, b - seg + 1)
         gain, s1, s2, j = costs.split(center, m, a, b, k)
+        if details is not None:
+            details.append((int(s1), int(s2)))
         cut = int(k[j])
         ok = gain[j] >= P.CP_MIN_GAIN and abs(ms(s2 - s1)) >= P.CP_MIN_SHIFT_MS \
             and min(side_ncc(a, cut, s1), side_ncc(cut, b, s2)) >= P.CP_MIN_SIDE_NCC
@@ -843,12 +852,14 @@ def identifiability_gate(tests, breakpoints, shifts, best, fit, *, compare=None,
     return breakpoints, shifts, best
 
 
-def misfit_check(tests, breakpoints, shifts, best, fit, *, compare=None, comparisons=None):
+def misfit_check(tests, breakpoints, shifts, best, fit, *, compare=None, comparisons=None, force=False):
     """The breakpoints left after merge_drift() and identifiability_gate() (``best``: their fit) against none:
     the pair as one segment, searched around the longest segment's line at the take's centre. They are kept when they remove at least
     MIN_MISFIT_REMOVED of the misfit 1 - NCC of the one segment (a drift is taken up by the rate in either, a step
     only by the segments); otherwise the one segment is used and their tests are marked as not accepted.
     A perfect one-segment fit has no misfit to remove and rejects the breakpoints.
+    ``force`` keeps the segmented model even when this rule rejects it (a re-accepted candidate); the check
+    records the rule's own verdict as ``rule_kept`` and marks the applied model.
     ``fit`` as in merge_drift(). Returns the breakpoints, shifts and fit used, and the check: the NCC of the one
     segment and of the segments on common support, the misfit removed and whether they are kept
     (None without breakpoints). An insufficient/undefined common comparison keeps the current segmented model.
@@ -872,12 +883,64 @@ def misfit_check(tests, breakpoints, shifts, best, fit, *, compare=None, compari
     if comparisons is not None:
         comparisons.append(dict(comparison, stage='misfit', order=['single', 'segmented'],
                                 min_misfit_removed=float(P.MIN_MISFIT_REMOVED),
-                                removed=check['removed'], kept=check['kept']))
+                                removed=check['removed'], kept=check['kept'], forced=bool(force)))
     if check['kept']:
+        return breakpoints, shifts, best, check
+    if force:
+        check['rule_kept'], check['kept'], check['forced'] = False, True, True
+        if comparisons is not None:
+            comparisons[-1].update(kept=True, rule_kept=False)
         return breakpoints, shifts, best, check
     for test in tests:
         test[5] = False
     return [], one_shift, one, check
+
+
+def reaccept(tests, breakpoints, shifts, candidate_shifts, forced, fit, fps, *, compare=None,
+             comparisons=None):
+    """Insert rejected search candidates into the selected model and refit it.
+
+    A pair search nominates side lags for every test, but selection only keeps some cuts. ``forced``
+    names other tests to apply: their cut times, from the candidate's own best split, are inserted with
+    the nominated side lags as the two entering shifts, and the correction is fitted again. The three
+    selection gates are deliberately not re-run: the confirmed breakpoint of the companion pair is the
+    evidence. The misfit rule is still evaluated and recorded, but its rejection cannot remove the cut.
+    ``candidate_shifts`` is parallel to ``tests`` (find_breakpoints(..., details=...)). Duplicate frame
+    cuts and tests already accepted are skipped. Returns the tests, breakpoints, shifts, fit and check.
+    """
+    if candidate_shifts is None or len(candidate_shifts) != len(tests):
+        raise ValueError('reaccept needs one candidate shift pair per test')
+    bps, sh = list(breakpoints), list(shifts)
+    records = list(comparisons) if comparisons is not None else []
+    added = False
+    for item in sorted(forced, key=lambda c: float(tests[int(c['test'])][3])):
+        i = int(item['test'])
+        if not 0 <= i < len(tests) or tests[i][5]:
+            continue
+        tb = float(tests[i][3])
+        cut = int(round(tb * fps))
+        if any(int(round(float(b[0]) * fps)) == cut for b in bps):
+            continue
+        s1, s2 = candidate_shifts[i]
+        d1, d2 = float(s1) * 1000 / fps, float(s2) * 1000 / fps
+        k = sum(float(b[0]) < tb for b in bps)
+        bps.insert(k, (tb, d1, d2, float(tests[i][4])))
+        sh = sh[:k] + [d1, d2] + sh[k + 1:]
+        tests[i][5] = True
+        added = True
+        records.append(dict(stage='reaccept', accepted=True, candidate_time_s=tb,
+                            companion_time_s=None if item.get('companion_time_s') is None
+                            else float(item['companion_time_s']),
+                            companion=item.get('companion'), residual_removed=float(tests[i][4]),
+                            shifts_ms=[d1, d2], test=i))
+    if not added:
+        return tests, bps, sh, None, None
+    best = fit(bps, sh)
+    bps, sh, best, check = misfit_check(tests, bps, sh, best, fit, compare=compare,
+                                       comparisons=records, force=True)
+    if records:
+        best = best._replace(correction=dict(best.correction, selection_comparisons=records))
+    return tests, bps, sh, best, check
 
 
 def residual_breakpoints(ins, ref_at, use, fps, to_time):

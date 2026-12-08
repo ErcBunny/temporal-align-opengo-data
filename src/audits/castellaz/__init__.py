@@ -8,7 +8,8 @@ author-synchronized MVN foot, both on |acc| and |angular velocity|:
 - Moticon insole, at UnderPressure's heel-to-toe sole point;
 - posterior ForceShoe IMU, at pHeelCenter extended along jAnkle -> pHeelCenter.
 
-Both reference points are the record's own MVNX pos_b offsets. ForceShoe is no longer a fixed
+Both reference points are the record's own MVNX pos_b offsets. The two insole feet are reconciled after
+selection (pipeline.reaccept_groups()); ForceShoe pairs are not paired with each other. ForceShoe is no longer a fixed
 reference for timing; its residual correction is applied to its columns. Newton checks for both
 force streams and a per-foot insole-vs-ForceShoe force check validate the result. Force never
 selects a timing correction. MVN is an inertial model, not optical ground truth. Page curves are

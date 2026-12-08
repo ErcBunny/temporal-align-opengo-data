@@ -94,7 +94,12 @@ max(2, ceil(min_common_s * fps)) frames, and channel demeaning on that same samp
 An insufficient or undefined comparison keeps the current model. Its sample identities, counts,
 own-support/common NCCs and decision are recorded in decision_metrics.selection_comparisons
 within each pair's namespace. These comparisons do not refit candidates or use reporting guards.
-Thresholds are in the config's breakpoints section.
+After both members of a complementary pair are selected, a confirmed breakpoint without a partner
+within reaccept_window_s on the other member re-accepts that member's rejected candidate with the
+largest residual removed in the same window (pipeline.reaccept_groups()). The confirmed cut is the
+evidence, so merge_drift(), identifiability_gate() and misfit_check() do not run again; the misfit
+verdict is still recorded and cannot remove the re-accepted cut.
+Thresholds, including reaccept_window_s, are in the config's breakpoints section.
 
 Correction
 ----------

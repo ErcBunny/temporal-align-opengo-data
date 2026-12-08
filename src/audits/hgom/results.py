@@ -1,6 +1,6 @@
 """Fit a HGOM session and project its results before constructing any page."""
 
-from audit_core import fitting, reporting
+from audit_core import fitting, reporting, pipeline, params as P
 from . import settings as S
 from .settings import FEET, FOOT_SITE, INSOLE_FPS, SIDE
 from .data import load_masters, load_session, qtm_recordings, session_files
@@ -70,15 +70,21 @@ def audit_session(session, data_dir, tz, prior=None):
                     rec['crop'] = c['crop'] if c['crop'] is not None else c['likely']
                     rec['crop_found'] = c['crop'] is not None
             qtm['cluster_ncc'] = cluster_ncc(recordings, physilogs, on_master, master_start, qtm)
-    fits = {foot: None for foot in FEET}
+    pending = {}
     for foot, site in FOOT_SITE.items():
         if insoles and site in physilogs:
-            fits[foot] = insole_master_fit(insoles[foot], physilogs[site], (sync[site]['a'], sync[site]['b']),
-                                           master_start)
-            if fits[foot] is None:
+            pair = insole_master_fit(insoles[foot], physilogs[site], (sync[site]['a'], sync[site]['b']),
+                                     master_start, selection_only=True)
+            if pair is None:
                 out['reason'] = out['reason'] or f'the {SIDE[foot]} insole does not overlap its foot Physilog'
                 continue
-            out['insoles'][foot] = dict(insole_summary(fits[foot]), file=files['go'].name)
+            pending[foot] = pair
+    selections = pipeline.reaccept_groups({foot: pair[0] for foot, pair in pending.items()},
+                                          groups=[tuple(FEET)], window_s=P.REACCEPT_WINDOW_S)
+    fits = {foot: None for foot in FEET}
+    for foot, (_, build) in pending.items():
+        fits[foot] = build(selections[foot])
+        out['insoles'][foot] = dict(insole_summary(fits[foot]), file=files['go'].name)
     if not insoles:
         out['reason'] = 'no insole recording'
     site = S.NEWTON_SITE

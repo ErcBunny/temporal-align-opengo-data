@@ -58,7 +58,8 @@ min_common_s of finite samples. Insufficient or undefined common support keeps t
 comparisons are serialized in selection_comparisons within each pair's
 decision_metrics namespace. Reporting support remains separate.
 test_selection_support.py covers misleading own-support gains, conservative
-fallback and perfect-single fits. KEDL's MVC coarse search excludes missing sensor samples using joint
+fallback, perfect-single fits and cross-pair re-acceptance of a rejected candidate
+near an unpaired confirmed breakpoint. KEDL's MVC coarse search excludes missing sensor samples using joint
 channel validity, retains per-channel standardization, and requires at least half
 of the joint-valid sensor frames at each lag. `test_kedl_coarse.py` checks these
 scores and the overlap rule against explicit real-pair NCC calculations.

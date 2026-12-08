@@ -138,21 +138,30 @@ def audit(data):
     foot's correction applied to its force).
 
     A frame counts as released (``use0``) where it is scored, insole data and error-free Xsens, and as
-    corrected (``use``) where the Xsens is error-free at its corrected time."""
+    corrected (``use``) where the Xsens is error-free at its corrected time. After both feet are selected,
+    a rejected candidate beside the other foot's unpaired confirmed breakpoint is re-accepted
+    (pipeline.reaccept_groups()); the correction and every dependent check are then recomputed."""
     sig = extract(data)
     n = data['n']
     scored = np.zeros(n, bool)
     scored[sigproc.scored(n, FPS)] = True
     res = {}
+    inputs, selections = {}, {}
     for foot in FEET:
         s = sig[foot]
         ins, ref = s['fit'], s['fit_ref']
         use0 = scored & s['data'] & s['xsens_ok']
         sensor_valid = s.get('valid', s['data'])
-        selected = pipeline.fit_pair(ins, ref, FPS, scored & sensor_valid,
+        selections[foot] = pipeline.fit_pair(ins, ref, FPS, scored & sensor_valid,
             use=sensor_valid, ref_use=s['xsens_ok'],
             prepared_reference=s.get('prepared_reference'), motion=s.get('motion'),
-            decision_valid=lambda tau: sigproc.valid_at(s['xsens_ok'], tau, FPS))
+            decision_valid=lambda tau, ok=s['xsens_ok']: sigproc.valid_at(ok, tau, FPS))
+        inputs[foot] = (s, ins, ref, use0, sensor_valid)
+    selections = pipeline.reaccept_groups(selections, groups=[tuple(FEET)],
+                                          window_s=P.REACCEPT_WINDOW_S)
+    for foot in FEET:
+        s, ins, ref, use0, sensor_valid = inputs[foot]
+        selected = selections[foot]
         _, _, tau, _, use = selected.best
         res[foot] = pipeline.pair_result(selected, ins, ref, FPS, use0, margin_use=scored & sensor_valid,
             ref_use=s['xsens_ok'], prepared_reference=s.get('prepared_reference'), normalization=s.get('normalization'))

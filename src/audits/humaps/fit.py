@@ -3,7 +3,7 @@ checks."""
 
 import numpy as np
 
-from audit_core import fitting, pipeline, sigproc
+from audit_core import fitting, pipeline, sigproc, params as P
 
 from . import settings as S
 from .settings import FEET
@@ -23,10 +23,13 @@ def audit(data):
     is end-held and interpolated elsewhere only for the filters' sake. The Newton check compares the
     force sums as released and corrected over the same OMC frames: scored, trusted for the reference,
     and reached by both.
-    ``feet_difference_ms``: the left minus the right insole's d(t), median over the frames both feet score."""
+    ``feet_difference_ms``: the left minus the right insole's d(t), median over the frames both feet score.
+    After both feet are selected, a rejected candidate beside the other foot's unpaired confirmed breakpoint
+    is re-accepted (pipeline.reaccept_groups()); the result and every dependent check are then rebuilt."""
     sig = extract_signals(data)
     fps_o = sig['fps']['omc']
     res = {}
+    context, selections = {}, {}
     for name in fitting.pairs():
         fps = sensor_fps(data, name)
         ins = sig[f'{name}_fit']
@@ -49,11 +52,19 @@ def audit(data):
         ref_use = np.isfinite(ref_raw).all(axis=1) & sigproc.valid_on_grid(ref_valid, native_t, np.arange(n) / fps)
         use0 &= ref_use
 
-        selected = pipeline.fit_pair(ins, ref, fps, scored, rates=fitting.rates_of(name),
+        selections[name] = pipeline.fit_pair(ins, ref, fps, scored, rates=fitting.rates_of(name),
             use=sensor_valid, ref_use=ref_use,
             prepared_reference=None if prepared is None else prepared['prepared_reference'],
             motion=None if prepared is None else prepared['motion'],
-            decision_valid=lambda tau: sigproc.valid_on_grid(ref_valid, native_t, tau))
+            decision_valid=lambda tau, mask=ref_valid, times=native_t: sigproc.valid_on_grid(mask, times, tau))
+        context[name] = dict(fps=fps, ins=ins, ref=ref, use0=use0, scored=scored,
+                             ref_use=ref_use, prepared=prepared)
+    selections = pipeline.reaccept_groups(selections, groups=[tuple(FEET)],
+                                          window_s=P.REACCEPT_WINDOW_S)
+    for name in fitting.pairs():
+        selected, ctx = selections[name], context[name]
+        fps, ins, ref = ctx['fps'], ctx['ins'], ctx['ref']
+        use0, scored, ref_use, prepared = ctx['use0'], ctx['scored'], ctx['ref_use'], ctx['prepared']
         _, _, tau, _, use = selected.best
         res[name] = pipeline.pair_result(selected, ins, ref, fps, use0, margin_use=scored, ref_use=ref_use,
             prepared_reference=None if prepared is None else prepared['prepared_reference'],

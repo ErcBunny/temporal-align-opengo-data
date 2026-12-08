@@ -80,7 +80,9 @@ support at both placements, without a search-radius crop. Original official pars
 fills remain part of the estimation pipeline but are not promoted to report
 observations. The breakpoints found by the search are candidates:
 after the drift merge and identifiability gate, the foot is aligned without and with the candidates left, and they are kept when they
-remove at least breakpoints.min_misfit_removed of the misfit 1 - NCC without them. The Newton check moves each
+remove at least breakpoints.min_misfit_removed of the misfit 1 - NCC without them. After both feet are selected,
+a rejected candidate beside the other foot's unpaired confirmed breakpoint is re-accepted; the confirmed cut is
+the evidence, so the misfit rule is recomputed and recorded but cannot remove it. The Newton check moves each
 foot's low-passed force by that foot's correction (nothing fitted).
 
 Figure (top to bottom)
@@ -89,7 +91,8 @@ Figure (top to bottom)
    its foot's correction), then | insole - Xsens | of |acc| of both feet as officially aligned (light)
    and corrected (dark)
 2. Feet breakpoint search: per foot, the residual removed by a split at each row, one curve per
-   split test over its segment (lighter = later); filled dot: candidate, hollow: best split rejected;
+   split test over its segment (lighter = later); filled dot: breakpoint (including one re-accepted across the
+   feet), hollow: best split rejected;
    right below, on the same tint, the same search on the feet as corrected (each insole sample against
    Xsens at its corrected time, drawn at the corrected times): a breakpoint it still finds is a step the
    correction did not take up

@@ -1,12 +1,13 @@
 """Residual per-pair timing after author synchronization; fixed-reference force checks.
 
 Both the insole and the posterior ForceShoe IMU are fitted independently to the
-author-synchronized MVN foot. Force never selects a timing correction.
+author-synchronized MVN foot; the two insole feet are then reconciled across the
+pair (pipeline.reaccept_groups()). Force never selects a timing correction.
 """
 
 import numpy as np
 
-from audit_core import fitting, newton, pipeline, reporting as R, sigproc
+from audit_core import fitting, newton, pipeline, reporting as R, sigproc, params as P
 from . import settings as S
 from .metrics import foot_report
 from .signals import extract_signals
@@ -98,7 +99,11 @@ def force_checks(data, sig, res):
 def audit(data):
     """Signals and the four pair fits, then the two Newton checks and the cross-check."""
     sig = extract_signals(data)
-    res = {key: foot_report(sig[key], pipeline.fit_sensor_pair(sig[key], data['fps']), data['fps'])
+    fps = data['fps']
+    selections = {key: pipeline.sensor_pair_selection(sig[key], fps) for key in S.PAIRS}
+    selections = pipeline.reaccept_groups(selections, groups=[tuple(sigproc.FEET)],
+                                          window_s=P.REACCEPT_WINDOW_S)
+    res = {key: foot_report(sig[key], pipeline.sensor_pair_result(sig[key], fps, selections[key]), fps)
            for key in S.PAIRS}
     res['Newton'], res['Newton_ForceShoe'], res['InsoleForceShoe'] = force_checks(data, sig, res)
     return sig, res

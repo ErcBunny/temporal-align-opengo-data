@@ -549,7 +549,7 @@ def insole_frames(ins):
     return T0, j, np.abs(t[j] - T) <= 0.5 / INSOLE_FPS
 
 
-def insole_master_fit(ins, phy, sync, master_start):
+def insole_master_fit(ins, phy, sync, master_start, *, selection_only=False):
     """One insole (data.load_insoles() of a foot) on the master Physilog's clock, against its foot Physilog
     (data.load_physilog(); on the master clock by ``sync``, its (a, b) of sync_map()). The insole's samples on the
     frames of insole_frames(), the Physilog placed on them by the absolute times (its master clock from the master's
@@ -567,7 +567,9 @@ def insole_master_fit(ins, phy, sync, master_start):
     header start, both) = (d - 1000 lag) ms + rate (t - centre), t the insole's time from T0 (``offsets_abs_ms``);
     and the curves to draw (``shown``: both sides' magnitudes low-passed and, '_raw', as recorded, the
     insole's per frame, NaN where not compared, the Physilog's per sample at ``physilog_x``, s on the master
-    clock). None where no lag compares enough of the two (masked_ncc_curve()): no coarse lag, no fit."""
+    clock). None where no lag compares enough of the two (masked_ncc_curve()): no coarse lag, no fit.
+    With ``selection_only``, returns ``(selection, build)`` so a cross-foot re-accept can refit before the
+    result is built."""
     from audit_core import fitting, sigproc
     a, b = sync
     T0, j, held = insole_frames(ins)
@@ -620,18 +622,22 @@ def insole_master_fit(ins, phy, sync, master_start):
     use0 &= ref_use
 
     selected = pipeline.fit_pair(ins_ch, ref, INSOLE_FPS, scored & keep, use=keep, ref_use=ref_use,
-        prepared_reference=reference, motion=prepared['motion'])
-    corr, ncc, tau, ref_at, use = selected.best
-    out = pipeline.pair_result(selected, ins_ch, ref, INSOLE_FPS, use0,
-        margin_use=scored & keep, prepared_reference=reference,
-        normalization=prepared['normalization'])
-    out.update(T0=float(T0), lag=lag, coarse_ncc=coarse_ncc, coarse_margin=coarse_margin, coarse_curve=(lags, lc),
-                normalization=prepared['normalization'], raw_references=raw_references,
-                offsets_abs_ms=[d - 1000 * lag for d in corr['offsets']],
-                shown=dict(master_start=master_start, physilog_x=pt - master_start,
-                           **{f'{side}_{c}{v}': src[c + k] for side, src in (('insole', m), ('physilog', mp))
-                              for c in ('acc', 'angvel') for v, k in (('', '_m'), ('_raw', ''))}))
+        prepared_reference=reference, motion=prepared['motion'], clock=lambda value: T0 + value)
 
-    from .metrics import foot_report
-    return foot_report(out, ins_ch, ref, ref_raw, m, keep, pok, pt, Tr, ref_use,
-                       np.isfinite(phy['acc']).all(axis=1) & np.isfinite(phy['gyr']).all(axis=1), phy['fps'], held)
+    def build(selected):
+        corr, ncc, tau, ref_at, use = selected.best
+        out = pipeline.pair_result(selected, ins_ch, ref, INSOLE_FPS, use0,
+            margin_use=scored & keep, prepared_reference=reference,
+            normalization=prepared['normalization'])
+        out.update(T0=float(T0), lag=lag, coarse_ncc=coarse_ncc, coarse_margin=coarse_margin, coarse_curve=(lags, lc),
+                    normalization=prepared['normalization'], raw_references=raw_references,
+                    offsets_abs_ms=[d - 1000 * lag for d in corr['offsets']],
+                    shown=dict(master_start=master_start, physilog_x=pt - master_start,
+                               **{f'{side}_{c}{v}': src[c + k] for side, src in (('insole', m), ('physilog', mp))
+                                  for c in ('acc', 'angvel') for v, k in (('', '_m'), ('_raw', ''))}))
+
+        from .metrics import foot_report
+        return foot_report(out, ins_ch, ref, ref_raw, m, keep, pok, pt, Tr, ref_use,
+                           np.isfinite(phy['acc']).all(axis=1) & np.isfinite(phy['gyr']).all(axis=1), phy['fps'], held)
+
+    return (selected, build) if selection_only else build(selected)

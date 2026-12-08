@@ -183,3 +183,95 @@ def test_underpressure_explains_incomparable_misfit(reason, capsys, monkeypatch)
     released = alignfile.finite(foot)
     assert released['misfit_removed'] is None
     assert released['decision_metrics']['selection_comparisons'][0]['status'] == reason
+
+
+def _selection(tests, breakpoints, shifts, candidate_shifts, *, fps=100., n=1000, clock=None):
+    """A Selection with the closures fit_pair() supplies, without running a fit."""
+    calls = []
+
+    def refit(cuts, entering):
+        calls.append((list(cuts), list(entering)))
+        edges = [0] + [int(round(float(t) * fps)) for t, *_ in cuts] + [n]
+        segs = list(zip(edges[:-1], edges[1:]))
+        corr = dict(segs=segs, cut_times=[float(t) for t, *_ in cuts],
+                    offsets=[0.] * len(segs), rates=[0.] * len(segs),
+                    centres=[(a + b - 1) / (2 * fps) for a, b in segs],
+                    active=[True] * len(segs),
+                    motion_evidence=[dict(status='ok') for _ in segs],
+                    rate_spans=[(0., 1., False) for _ in segs])
+        return pipeline.PairEvaluation(corr, 1., np.arange(n) / fps,
+                                       np.zeros((n, 1)), np.ones(n, bool))
+
+    best = refit(breakpoints, shifts)
+    compare = lambda first, second: dict(status='ok', ncc=[1., 1.])
+    return pipeline.Selection(tests, breakpoints, shifts, best, None, [],
+                              candidate_shifts, clock, refit, compare,
+                              lambda selected: selected, fps), calls
+
+
+def _confirmed(t, *, fps=100.):
+    return pipeline.Selection([], [(float(t), 0., 0., 1.)], [0.], None, None, [],
+                              None, None, None, None, None, fps), []
+
+
+def test_reaccept_accepts_the_strongest_rejected_candidate_within_window():
+    tests = [[0, None, None, 3.2, .4, False], [0, None, None, 5.2, .6, False]]
+    selected, calls = _selection(tests, [], [0.], [(0, 10), (2, 3)])
+    companion, _ = _confirmed(5.0)
+    out = pipeline.reaccept_groups({'L_Foot': selected, 'R_Foot': companion},
+                                   groups=[('L_Foot', 'R_Foot')], window_s=1.)
+    target = out['L_Foot']
+    assert [b[0] for b in target.breakpoints] == [5.2]
+    assert target.shifts == [20., 30.]
+    assert target.breakpoints[0][3] == .6
+    assert target.tests[1][5] and not target.tests[0][5]
+    assert not tests[1][5]
+    assert any(call[0] == target.breakpoints for call in calls)
+    assert target.best.correction['selection_comparisons'][0]['stage'] == 'reaccept'
+    assert target.best.correction['selection_comparisons'][0]['companion'] == 'R_Foot'
+    assert target.best.correction['selection_comparisons'][-1]['forced']
+    assert target.check['kept'] and target.check.get('forced')
+
+
+def test_reaccept_selects_largest_residual_removed_then_nearest():
+    tests = [[0, None, None, 5.1, .2, False], [0, None, None, 5.4, .7, False],
+             [0, None, None, 5.45, .7, False]]
+    selected, _ = _selection(tests, [], [0.], [(0, 1), (2, 3), (4, 5)])
+    companion, _ = _confirmed(5.0)
+    out = pipeline.reaccept_groups({'L_Foot': selected, 'R_Foot': companion},
+                                   groups=[('L_Foot', 'R_Foot')], window_s=1.)
+    assert [b[0] for b in out['L_Foot'].breakpoints] == [5.4]
+    assert out['L_Foot'].tests[1][5] and not out['L_Foot'].tests[0][5] and not out['L_Foot'].tests[2][5]
+
+
+def test_reaccept_ignores_candidates_outside_the_window_and_paired_cuts():
+    tests = [[0, None, None, 5.2, .6, False]]
+    selected, calls = _selection(tests, [], [0.], [(0, 1)])
+    far, _ = _confirmed(8.0)
+    out = pipeline.reaccept_groups({'L_Foot': selected, 'R_Foot': far},
+                                   groups=[('L_Foot', 'R_Foot')], window_s=1.)
+    assert out['L_Foot'].breakpoints == [] and not tests[0][5]
+    paired, calls = _selection(tests, [(4.5, 0., 0., .1)], [0., 0.], [(0, 1)])
+    near, _ = _confirmed(5.0)
+    out = pipeline.reaccept_groups({'L_Foot': paired, 'R_Foot': near},
+                                   groups=[('L_Foot', 'R_Foot')], window_s=1.)
+    assert out['L_Foot'].breakpoints == [(4.5, 0., 0., .1)] and not tests[0][5]
+
+
+def test_reaccept_maps_each_pair_onto_the_common_clock():
+    tests = [[0, None, None, 105.2, .6, False]]
+    selected, _ = _selection(tests, [], [0.], [(0, 1)], clock=lambda t: t - 100.)
+    companion, _ = _confirmed(5.0)
+    out = pipeline.reaccept_groups({'L_Foot': selected, 'R_Foot': companion},
+                                   groups=[('L_Foot', 'R_Foot')], window_s=1.)
+    assert [b[0] for b in out['L_Foot'].breakpoints] == [105.2]
+
+
+def test_reaccept_does_not_insert_one_candidate_twice():
+    tests = [[0, None, None, 5.2, .6, False]]
+    selected, _ = _selection(tests, [], [0.], [(0, 1)])
+    companion = pipeline.Selection([], [(5.0, 0., 0., 1.), (5.6, 0., 0., 1.)], [0., 0., 0.],
+                                   None, None, [], None, None, None, None, None, 100.)
+    out = pipeline.reaccept_groups({'L_Foot': selected, 'R_Foot': companion},
+                                   groups=[('L_Foot', 'R_Foot')], window_s=1.)
+    assert len(out['L_Foot'].breakpoints) == 1

@@ -3,7 +3,7 @@ checks."""
 
 import numpy as np
 
-from audit_core import fitting, pipeline, sigproc
+from audit_core import fitting, pipeline, sigproc, params as P
 
 from .data import check_fps
 from .signals import extract_signals, pair_signals
@@ -14,7 +14,7 @@ def fit_pair(ins, omc, fps, rates, sl, *, prepared=None):
     Boundaries next to an unidentified segment and those splitting only a rate drift are dropped
     (identifiability_gate(), merge_drift(); the latter uses the NCC over both candidates' common valid
     frames within ``sl``); those left are kept only if they remove enough of the misfit
-    (misfit_check(): ``check``)."""
+    (misfit_check(): ``check``). Cross-foot re-acceptance runs after both feet are selected (audit())."""
     decision_use = np.zeros(len(ins), bool)
     decision_use[sl] = True
     options = {} if prepared is None else dict(use=prepared['valid'], ref_use=prepared['ref_valid'])
@@ -35,19 +35,28 @@ def audit(data):
     and its common original-observation support. The forces of the two feet must share frames to be summed: each is
     low-passed (NCC_LP_HZ, the Newton NCC's own low-pass) on its own frames first, then interpolated
     onto the OMC frames (force_lp: for the NCC, and drawn). The NCC peak margin, too, keeps the
-    sensor samples at their corrected times and interpolates the reference."""
+    sensor samples at their corrected times and interpolates the reference. After both feet are selected,
+    a rejected candidate beside the other foot's unpaired confirmed breakpoint is re-accepted
+    (pipeline.reaccept_groups()); the correction and every metric are then recomputed."""
     fps = data['info']['data_info']['fps']
     fps_check = check_fps(data)
     sig = extract_signals(data)
     sl = sigproc.scored(len(sig['force_sum']), fps)
     res = {}
+    context, selections = {}, {}
     for name in fitting.pairs():
         _, ins, omc = pair_signals(sig, name)
         prepared = sig.get(f'{name}_pair')
-        selected = fit_pair(ins, omc, fps, fitting.rates_of(name), sl, prepared=prepared)
-        _, _, tau, _, use = selected.best
+        selections[name] = fit_pair(ins, omc, fps, fitting.rates_of(name), sl, prepared=prepared)
         use0 = np.zeros(len(ins), bool)
         use0[sl] = True
+        context[name] = dict(ins=ins, omc=omc, prepared=prepared, use0=use0)
+    selections = pipeline.reaccept_groups(selections, groups=[tuple(sigproc.FEET)],
+                                          window_s=P.REACCEPT_WINDOW_S)
+    for name in fitting.pairs():
+        selected, ctx = selections[name], context[name]
+        ins, omc, prepared, use0 = ctx['ins'], ctx['omc'], ctx['prepared'], ctx['use0']
+        _, _, tau, _, use = selected.best
         res[name] = pipeline.pair_result(selected, ins, omc, fps, use0,
             prepared_reference=None if prepared is None else prepared['prepared_reference'],
             normalization=None if prepared is None else prepared['normalization'])
@@ -56,10 +65,10 @@ def audit(data):
                 res[name]['ncc_channels'] = sigproc.channel_nccs(
                     {c: sig[f'{name}_insole_{c}_matched'] for c in sigproc.FOOT_CHANNEL_NAMES},
                     {c: sig[f'{name}_smpl_{c}'] for c in sigproc.FOOT_CHANNEL_NAMES}, tau, fps, use0, use)
-                continue
-            res[name]['ncc_channels'] = sigproc.channel_nccs(
-                {c: sig[f'{name}_insole_{c}_matched'] for c in prepared['raw_references']},
-                prepared['raw_references'], tau, fps, use0, use)
+            else:
+                res[name]['ncc_channels'] = sigproc.channel_nccs(
+                    {c: sig[f'{name}_insole_{c}_matched'] for c in prepared['raw_references']},
+                    prepared['raw_references'], tau, fps, use0, use)
     force_lp = sum(fitting.warp(sigproc.lowpass(sig[f'{foot}_force'], fps), fps, res[foot]) for foot in sigproc.FEET)
     force_sum_lp = sigproc.lowpass(sig['force_sum'], fps)
     ncc, refs_lp = {}, {}

@@ -36,7 +36,7 @@ Pairs and checks
   origin M is the 1MT/5MT midpoint,
   x = unit(M-CAL_proj), z dorsal (up in natural stance), y = z cross x. Acceleration uses
   P = M + R @ omc.foot_offset_m (metres), alongside this frame's |angular velocity|,
-  with audit_core's breakpoint search, drift merge, identifiability gate, misfit check and correction. Implausible one-frame
+  with audit_core's breakpoint search, drift merge, identifiability gate, misfit check, cross-foot re-acceptance and correction. Implausible one-frame
   rotations and LM/MM switches receive the dropout guard. Vector deglitching uses rotation-invariant geometric medians by default.
   Physical-unit insole activity is diagnostic; finite weak-motion segments remain applied and flagged, but adjacent breakpoints are not retained.
 - Xsens (fitted): one correction for the suit on every segment's |angular velocity| vs its OMC segment's rigid marker

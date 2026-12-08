@@ -5,7 +5,7 @@ import numpy as np
 
 from .results import summarize
 
-from audit_core import figures, pageshell, sigproc, takefigure
+from audit_core import figures, pageshell, sigproc, takefigure, pipeline, params as P
 
 from . import settings as S
 from .settings import FEET, NEWTON_REFS, OMC_FPS, SIDE, XSENS, apply_settings
@@ -224,7 +224,11 @@ def page_job(job):
         if result is not None:
             start[XSENS] = result
     before_kind = 'coarse_start_from_subject_median' if start is not None else 'author'
-    fits = {f: fit_foot(sig['feet'][f], before_kind=before_kind) if sig['feet'][f]['omc'] is not None else None for f in FEET}
+    built = {f: fit_foot(sig['feet'][f], before_kind=before_kind, selection_only=True)
+             for f in FEET if sig['feet'][f]['omc'] is not None}
+    selections = pipeline.reaccept_groups({f: built[f][0] for f in built},
+                                          groups=[tuple(FEET)], window_s=P.REACCEPT_WINDOW_S)
+    fits = {f: built[f][1](selections[f]) if f in built else None for f in FEET}
     xr = fit_xsens(xs, before_kind=before_kind) if xs is not None and xs['segments'] else None
     xfits = {k: fit_segment(seg, k, before_kind=before_kind) for k, seg in xs['segments'].items()} if xs is not None else {}
     panels, summary = build_panels(sig, fits, validations(sig, fits, before_kind=before_kind), start, xr, xfits)

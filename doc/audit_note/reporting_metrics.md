@@ -86,6 +86,7 @@ HUMAPS `ball_ncc` 是仅排除滤波边缘的评分窗上的单侧诊断，不�
 分段精搜后，若相邻任一段不可计算、标记 weak motion，或 active rate 平台触及搜索网格边界，则该断点在可辨识性门槛中无条件删除；共同样本 NCC 更高不能抵消不可辨识的拟合。该否决不改变有限单段的应用，只决定断点边界是否保留。
 merge/misfit 比较两个候选仅排除滤波边缘和实际无效样本的 decision 掩码的交集，并排除 sensor 和两侧参照的非有限值。两个 NCC 在同一组 sensor 帧上逐通道去均值后计算；候选本身的估计样本、优化过程和阈值不变，不借用 reporting 的边缘保护。共同样本至少为 `max(2, ceil(breakpoints.min_common_s * fps))` 帧；不足或任一 NCC 未定义时，保留当前模型，跳过本次合并或整段替换。
 
-每对信号的 `decision_metrics` 中，`selection_comparisons` 记录原各自支持上的 NCC、共同支持上的两个 NCC、候选样本数、共同样本数、最小样本数、状态和实际决定。`support_runs` 是该 sensor 评价网格的半开帧区间，配合 `n_frames` 和 `fps` 可还原共同样本身份；网格索引加 `native_frame_origin` 得到原始 sensor 帧索引，用于 UnderPressure 的前后扩展网格。质量阈值继续使用选中模型自己的 decision 评分；公开的前后 NCC/RMS 仍使用独立的 paired reporting 支持。
+每对信号的 `decision_metrics` 中，`selection_comparisons` 记录原各自支持上的 NCC、共同支持上的两个 NCC、候选样本数、共同样本数、最小样本数、状态和实际决定。
+重新接受的候选另记 `stage: reaccept`，包含候选时间、对侧已确认断点时间、residual removed 和两侧移位；其后的 misfit 记录标记 `forced`，表示规则拒绝但由对侧证据保留。`support_runs` 是该 sensor 评价网格的半开帧区间，配合 `n_frames` 和 `fps` 可还原共同样本身份；网格索引加 `native_frame_origin` 得到原始 sensor 帧索引，用于 UnderPressure 的前后扩展网格。质量阈值继续使用选中模型自己的 decision 评分；公开的前后 NCC/RMS 仍使用独立的 paired reporting 支持。
 
 质量字段不使用 `quality.shift_edge_s` 或 `offset near search edge`：绝对 offset 不能表示继承中心附近的实际搜索边界。`offset at grid end` 标记实际精搜 offset 平台达到边界的情况。WGPD 的 walkway 搜索范围独立配置，粗搜逐 lag 检查真实有效配对，不按最大 lag 预裁 passes；设备归因检查拟合状态及实际 offset 平台边界。

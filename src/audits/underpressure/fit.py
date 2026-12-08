@@ -67,7 +67,7 @@ def foot_pair(s, tx, fps, *, return_prepared=False):
     return (*result, prepared) if return_prepared else result
 
 
-def segmentation(s, tx, fps):
+def segmentation(s, tx, fps, *, selection_only=False):
     """Breakpoints and correction of one foot (``s``: sig[foot]), the breakpoints decided by the alignment
     they lead to.
 
@@ -91,7 +91,9 @@ def segmentation(s, tx, fps):
     reaching into the file) with the index of each in corr (seg_index) and its corrected Xsens time as
     intercept + slope * frame (maps); its segment centres and bounds in Xsens time; the stretch each
     breakpoint's step leaves without (or with doubled) data; and the breakpoint search once more on the foot
-    as corrected (check: fitting.residual_breakpoints(), at corrected Xsens times)."""
+    as corrected (check: fitting.residual_breakpoints(), at corrected Xsens times).
+    With ``selection_only``, returns ``(selection, build)``: the other foot's confirmed breakpoint may
+    re-accept one of this foot's rejected candidates before the result is built."""
     f0, ins, omc, sl, data, ins_c, omc_c, prepared = foot_pair(s, tx, fps, return_prepared=True)
     n_ins, dt = len(s['t']), s['t'][1] - s['t'][0]   # the official map is linear in the frame
     xs = lambda u: s['t'][0] + (f0 + np.asarray(u) * fps) * dt                          # frame time -> Xsens time
@@ -102,66 +104,72 @@ def segmentation(s, tx, fps):
     search_data = data & (frames >= edge) & (frames < n_ins - edge)
     search_reference = (frames >= fx0 + edge) & (frames <= fx1 - edge)
     search_reference &= prepared['ref_valid']
+    details = []
     tests, candidates, shifts = fitting.find_breakpoints(
-        ins, omc, fps, sl=search_sl, use=search_data, ref_use=search_reference)
+        ins, omc, fps, sl=search_sl, use=search_data, ref_use=search_reference, details=details)
     scored = np.zeros(len(ins), bool)
     scored[search_sl] = True
     scored &= search_data
     selected = pipeline.fit_pair(ins, omc, fps, scored, use=search_data,
         ref_use=search_reference, fit_sl=search_sl,
         prepared_reference=prepared['prepared_reference'], motion=prepared['motion'],
-        proposals=(tests, list(candidates), list(shifts)), native_frame_origin=f0)
-    corr = selected.best.correction
-    check, left = selected.check, selected.breakpoints
-    out = dict(candidates=[(float(xs(ts)), d2-d1) for ts, d1, d2, _ in candidates],
-        merged=[float(xs(c[0])) for c in candidates if c not in selected.merged_breakpoints],
-        tests=[[depth, xs(tk), gain, float(xs(tb)), gb, ok] for depth, tk, gain, tb, gb, ok in tests],
-        ncc=dict(official=sigproc.ncc0(ins[sl][data[sl]], omc[sl][data[sl]]),
-                 single=selected.best.ncc if check is None else check['single'],
-                 segmented=None if check is None else check['segmented']),
-        misfit_removed=None if check is None else check['removed'],
-        keep=False if check is None else check['kept'],
-        normalization=prepared['normalization'], raw_references=prepared['raw_references'])
-    if 'selection_comparisons' in corr:
-        out['selection_comparisons'] = corr['selection_comparisons']
-    cuts = [int(round(ts*fps)) for ts, *_ in left]
-    out['breakpoints'] = [(float(xs(c / fps)), step) for c, step in zip(cuts, fitting.breakpoint_steps(corr))]
-    tau_u = fitting.corrected_times(len(ins), fps, corr)
-    ref_at = prepared['prepared_reference'].at(tau_u)
-    use0 = np.zeros(len(ins), bool)
-    use0[sl] = True
-    use0 &= data
-    use = use0 & np.isfinite(ref_at).all(axis=1)
-    use &= prepared['prepared_reference'].query_valid(tau_u)
-    # per insole frame (r0 = 0: all of them): its corrected Xsens time and Xsens there (NaN beyond the recording)
-    tau = xs(tau_u)[-f0:-f0 + n_ins]
-    seg_index = [k for k, (a, b) in enumerate(corr['segs']) if b + f0 > 0 and a + f0 < n_ins]
-    # Every cut lies in the sensor estimation window ``search_sl``, inside the insole file, so each segment reaches it:
-    # report.write_alignment() pairs the breakpoints with the file's segments on that.
-    if seg_index != list(range(len(corr['segs']))):
-        raise ValueError(f'Every correction segment must overlap the insole file: '
-                         f'{seg_index=}, segments={corr["segs"]}, {f0=}, {n_ins=}')
-    segs = [(max(corr['segs'][k][0] + f0, 0), min(corr['segs'][k][1] + f0, n_ins)) for k in seg_index]
-    maps = []
-    for a, b in segs:
-        slope = (tau[b - 1] - tau[a]) / (b - 1 - a) if b - 1 > a else dt
-        maps.append((float(tau[a] - slope * a), float(slope)))
-    out.update(corr=corr, r0=0, tau=tau, ref_at=at_times(s['xsens_acc'], tx, tau), segs=segs, seg_index=seg_index,
-               breakpoint_locations=[dict(p, frame_origin=int(f0)) for p in corr.get('breakpoint_locations', [])],
-               maps=maps, midpoints=segment_midpoints(segs, fps, f0),
-               ncc_corr=sigproc.ncc0(ins[use], ref_at[use]),
-               rms=(sigproc.rms(ins[sl][data[sl]], omc[sl][data[sl]]), sigproc.rms(ins[use], ref_at[use])),
-               margin=fitting.peak_margin(ins, omc, corr, fps, sl=sl, use=data, reference=prepared['prepared_reference']),
-               ncc_channels={c: (sigproc.ncc0(ins_c[c][use0], r.at(np.arange(len(ins))/fps)[use0]),
-                   sigproc.ncc0(ins_c[c][use], r.at(tau_u)[use]))
-                   for c, r in prepared['raw_references'].items()},
-               centres_x=[float(xs(c)) for c in corr['centres']],
-               segs_x=[(float(xs(a / fps)), float(xs(b / fps))) for a, b in corr['segs']],
-               gaps=[tuple(sorted((float(tau[a - 1]), float(tau[a])))) for a, _ in segs[1:]],
-               check=fitting.residual_breakpoints(ins, ref_at, use, fps,
-                                                  lambda v: xs(np.interp(v, np.arange(len(ins)) / fps, tau_u))))
-    foot_report(out, s, tx, fps, f0, ins, omc, ins_c, omc_c, tau_u, ref_at)
-    return out
+        proposals=(tests, list(candidates), list(shifts), details), native_frame_origin=f0,
+        clock=lambda value: xs(value))
+
+    def build(selected):
+        corr = selected.best.correction
+        check, left = selected.check, selected.breakpoints
+        out = dict(candidates=[(float(xs(ts)), d2-d1) for ts, d1, d2, _ in candidates],
+            merged=[float(xs(c[0])) for c in candidates if c not in selected.merged_breakpoints],
+            tests=[[depth, xs(tk), gain, float(xs(tb)), gb, ok] for depth, tk, gain, tb, gb, ok in selected.tests],
+            ncc=dict(official=sigproc.ncc0(ins[sl][data[sl]], omc[sl][data[sl]]),
+                     single=selected.best.ncc if check is None else check['single'],
+                     segmented=None if check is None else check['segmented']),
+            misfit_removed=None if check is None else check['removed'],
+            keep=False if check is None else check['kept'],
+            normalization=prepared['normalization'], raw_references=prepared['raw_references'])
+        if 'selection_comparisons' in corr:
+            out['selection_comparisons'] = corr['selection_comparisons']
+        cuts = [int(round(ts*fps)) for ts, *_ in left]
+        out['breakpoints'] = [(float(xs(c / fps)), step) for c, step in zip(cuts, fitting.breakpoint_steps(corr))]
+        tau_u = fitting.corrected_times(len(ins), fps, corr)
+        ref_at = prepared['prepared_reference'].at(tau_u)
+        use0 = np.zeros(len(ins), bool)
+        use0[sl] = True
+        use0 &= data
+        use = use0 & np.isfinite(ref_at).all(axis=1)
+        use &= prepared['prepared_reference'].query_valid(tau_u)
+        # per insole frame (r0 = 0: all of them): its corrected Xsens time and Xsens there (NaN beyond the recording)
+        tau = xs(tau_u)[-f0:-f0 + n_ins]
+        seg_index = [k for k, (a, b) in enumerate(corr['segs']) if b + f0 > 0 and a + f0 < n_ins]
+        # Every cut lies in the sensor estimation window ``search_sl``, inside the insole file, so each segment reaches it:
+        # report.write_alignment() pairs the breakpoints with the file's segments on that.
+        if seg_index != list(range(len(corr['segs']))):
+            raise ValueError(f'Every correction segment must overlap the insole file: '
+                             f'{seg_index=}, segments={corr["segs"]}, {f0=}, {n_ins=}')
+        segs = [(max(corr['segs'][k][0] + f0, 0), min(corr['segs'][k][1] + f0, n_ins)) for k in seg_index]
+        maps = []
+        for a, b in segs:
+            slope = (tau[b - 1] - tau[a]) / (b - 1 - a) if b - 1 > a else dt
+            maps.append((float(tau[a] - slope * a), float(slope)))
+        out.update(corr=corr, r0=0, tau=tau, ref_at=at_times(s['xsens_acc'], tx, tau), segs=segs, seg_index=seg_index,
+                   breakpoint_locations=[dict(p, frame_origin=int(f0)) for p in corr.get('breakpoint_locations', [])],
+                   maps=maps, midpoints=segment_midpoints(segs, fps, f0),
+                   ncc_corr=sigproc.ncc0(ins[use], ref_at[use]),
+                   rms=(sigproc.rms(ins[sl][data[sl]], omc[sl][data[sl]]), sigproc.rms(ins[use], ref_at[use])),
+                   margin=fitting.peak_margin(ins, omc, corr, fps, sl=sl, use=data, reference=prepared['prepared_reference']),
+                   ncc_channels={c: (sigproc.ncc0(ins_c[c][use0], r.at(np.arange(len(ins))/fps)[use0]),
+                       sigproc.ncc0(ins_c[c][use], r.at(tau_u)[use]))
+                       for c, r in prepared['raw_references'].items()},
+                   centres_x=[float(xs(c)) for c in corr['centres']],
+                   segs_x=[(float(xs(a / fps)), float(xs(b / fps))) for a, b in corr['segs']],
+                   gaps=[tuple(sorted((float(tau[a - 1]), float(tau[a])))) for a, _ in segs[1:]],
+                   check=fitting.residual_breakpoints(ins, ref_at, use, fps,
+                                                      lambda v: xs(np.interp(v, np.arange(len(ins)) / fps, tau_u))))
+        foot_report(out, s, tx, fps, f0, ins, omc, ins_c, omc_c, tau_u, ref_at)
+        return out
+
+    return (selected, build) if selection_only else build(selected)
 
 
 def correction(sig):

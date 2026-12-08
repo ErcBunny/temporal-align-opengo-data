@@ -3,7 +3,7 @@ one worker process."""
 
 import numpy as np
 
-from audit_core import reporting, figures, pageshell, sigproc, takefigure
+from audit_core import reporting, figures, pageshell, sigproc, takefigure, pipeline, params as P
 from audit_core.inertial import acceleration_description
 
 from . import settings as S
@@ -183,8 +183,12 @@ def page_job(job):
     apply_settings(settings)
     weight = float(subject['Weight'])
     sig = extract(files, weight, subject['Gender'])
+    built = {foot: segmentation(sig[foot], sig['t_xsens'], sig['fps_insole'], selection_only=True)
+             for foot in FEET}
+    selections = pipeline.reaccept_groups({foot: built[foot][0] for foot in FEET},
+                                          groups=[tuple(FEET)], window_s=P.REACCEPT_WINDOW_S)
     for foot in FEET:
-        sig[foot]['seg'] = segmentation(sig[foot], sig['t_xsens'], sig['fps_insole'])
+        sig[foot]['seg'] = built[foot][1](selections[foot])
     panels, summary = build_panels(sig, metrics(sig), correction(sig))
     summary.update(weight_kg=weight, sex=subject['Gender'])
     pageshell.write_pages(out_dir, subj, take, panels, f'{subj}/{take}  ({weight:g} kg)',
