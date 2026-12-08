@@ -10,9 +10,11 @@ from .signals import extract_signals, pair_signals
 
 
 def fit_pair(ins, omc, fps, rates, sl, *, prepared=None):
-    """One pair's breakpoint search (tests, breakpoints, shifts) and its correction (corr) over ``rates``,
-    the breakpoints that are a change of rate only merged (merge_drift(), the NCC over both candidates' common valid frames
-    within ``sl``) and those left kept only if they remove enough of the misfit (misfit_check(): ``check``)."""
+    """One pair's breakpoint search (tests, breakpoints, shifts) and its correction (corr) over ``rates``.
+    Boundaries next to an unidentified segment and those splitting only a rate drift are dropped
+    (identifiability_gate(), merge_drift(); the latter uses the NCC over both candidates' common valid
+    frames within ``sl``); those left are kept only if they remove enough of the misfit
+    (misfit_check(): ``check``)."""
     decision_use = np.zeros(len(ins), bool)
     decision_use[sl] = True
     options = {} if prepared is None else dict(use=prepared['valid'], ref_use=prepared['ref_valid'])

@@ -25,6 +25,9 @@
 - Don't always rely on full runs to test your code, they can be time consuming and expensive. Plan wisely.
   Actually, prefer not running full audit when there are other ways to verify changes. Only run full audits
   if asked or when necessary.
+- Do not run full tests, unless u are doing a final check before commit.
+  Running the full test suite is before finalizing is strictly forbidden.
+  However, u could run specific tests directly related to your implementation, for smoke tests only.
 
 ## Repository cleanliness and path boundaries
 

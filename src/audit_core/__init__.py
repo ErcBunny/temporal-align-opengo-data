@@ -69,7 +69,9 @@ but not reserving max_shift_s. Sensor and reference validity are independent; re
 the numeric sensor-side boundary and never score endpoint copies. Each candidate side and the whole node
 nominate integer shifts by maximum multichannel NCC within +/- max_shift_s of the inherited shift (zero
 at the root). The whole nomination and piecewise nomination define a frozen set of common sensor samples,
-with at least min_common_s on each side. The constant-shift null is refitted by minimum SSE among shifts
+with at least min_common_s on each side. A candidate cut is eligible only when each side's nominated shift
+has local_support_fraction of its min_common_s-long window adjacent to the cut as common samples, so a
+cut inside a sampling gap is not nominated. The constant-shift null is refitted by minimum SSE among shifts
 covering every common sample. Gain is one minus the split SSE divided by that null SSE, on the same samples;
 the largest gain is tested against min_gain. Both sides must span min_split_s, their common-sample NCC
 must reach min_side_ncc and their shift difference must reach min_shift_ms. Recursion may accumulate shifts
@@ -81,6 +83,9 @@ The shifts are constant
 per segment, so a long take's steady drift alone can split it: after the correction, a breakpoint whose step
 is below merge_max_step_ms and without which the corrected NCC drops by no more than merge_max_ncc_loss is
 merged (smallest step first, the merged segment searched around its longer part's line; fitting.merge_drift()).
+A boundary next to an inactive segment, a weak-motion segment, or a segment whose active rate plateau reaches
+its search-grid end is dropped unconditionally (fitting.identifiability_gate()): corrected NCC cannot make an
+unidentified fit evidence of a timing change.
 The breakpoints left are kept only if they remove at least min_misfit_removed of the misfit 1 - NCC of the pair
 as one segment (fitting.misfit_check()): splitting must explain clearly more than a drift does. A perfect
 one-segment fit has no misfit to remove and keeps no breakpoints. Each candidate pair is scored on
@@ -145,7 +150,8 @@ maximum (correction.peak_tie_tolerance), each end of that top is refined so, and
 that is taken at its middle. Activity differences and RMS windows stay within valid reference runs;
 invalid frames and isolated samples contribute no activity. Physical motion evidence uses selected
 channels in their original units and observation runs, with correction.motion_thresholds and min_active_s.
-Weak finite candidates remain applied with flags. Uncomputable normalization, insufficient samples or
+Weak finite segments remain applied with flags, but their adjacent breakpoints are dropped by the
+identifiability gate. Uncomputable normalization, insufficient samples or
 undefined NCC retains the local entering coarse shift, composed with the dataset's starting mapping.
 The NCC peak margin (the peak over the best NCC at least
 correction.margin_exclude_ms away) flags segments a lag a gait cycle off would fit almost as well. Each segment's

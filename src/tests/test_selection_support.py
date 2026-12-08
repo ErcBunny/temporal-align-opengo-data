@@ -21,12 +21,16 @@ def settings():
         yield
 
 
-def evaluation(sensor, reference, use, split):
+def evaluation(sensor, reference, use, split, *, weak=(), rate_end=(), inactive=()):
     n, fps = len(sensor), 100.
     edges = [0, n // 2, n] if split else [0, n]
     segs = list(zip(edges[:-1], edges[1:]))
     corr = dict(segs=segs, centres=[(a + b - 1) / (2 * fps) for a, b in segs],
-                offsets=[0.] * len(segs), rates=[0.] * len(segs), cut_times=[n / (2 * fps)] if split else [])
+                offsets=[0.] * len(segs), rates=[0.] * len(segs), cut_times=[n / (2 * fps)] if split else [],
+                active=[k not in inactive for k in range(len(segs))],
+                motion_evidence=[dict(status='weak motion' if k in weak else 'ok')
+                                 for k in range(len(segs))],
+                rate_spans=[(0., 1., k in rate_end) for k in range(len(segs))])
     with np.errstate(divide='ignore', invalid='ignore'):
         ncc = sigproc.ncc0(sensor[use], reference[use])
     return pipeline.PairEvaluation(corr, ncc,
@@ -51,6 +55,57 @@ def test_misfit_rejects_sample_deletion_disguised_as_improvement():
     assert check['single'] == 1. and check['segmented'] < 1.
     assert events[0]['support_frames'] == 700 and events[0]['support_runs'] == [[0, 700]]
     assert events[0]['candidate_frames'] == [1000, 700]
+
+
+@pytest.mark.parametrize('flags,reason', [
+    ({'weak': (0,)}, 'weak motion'),
+    ({'rate_end': (1,)}, 'rate plateau at grid end'),
+    ({'inactive': (0,)}, 'inactive segment'),
+])
+def test_identifiability_rejects_a_boundary_with_an_unidentified_side(flags, reason):
+    rng = np.random.default_rng(11)
+    x = rng.normal(size=(1000, 2))
+    use = np.ones(len(x), bool)
+    best = evaluation(x, x.copy(), use, True, **flags)
+    one = evaluation(x, x.copy(), use, False)
+    tests = [[0, None, None, 5., None, True]]
+    events = []
+    cuts, _, chosen = fitting.identifiability_gate(
+        tests, [(5.,)], [0., 0.], best, lambda *_: one,
+        compare=lambda a, b: pipeline.compare_candidates(x, 100., a, b), comparisons=events)
+    assert cuts == [] and chosen is one and not tests[0][5]
+    assert events[-1]['stage'] == 'identifiability' and events[-1]['accepted']
+    assert reason in events[-1]['reasons']['left'] + events[-1]['reasons']['right']
+
+
+def test_identifiability_keeps_a_boundary_between_identified_segments():
+    rng = np.random.default_rng(13)
+    x = rng.normal(size=(1000, 2))
+    use = np.ones(len(x), bool)
+    best = evaluation(x, x.copy(), use, True)
+    events = []
+    cuts, _, chosen = fitting.identifiability_gate(
+        [[0, None, None, 5., None, True]], [(5.,)], [0., 0.], best, lambda *_: None,
+        comparisons=events)
+    assert cuts == [(5.,)] and chosen is best and events == []
+
+
+def test_select_candidates_runs_the_identifiability_gate():
+    rng = np.random.default_rng(15)
+    x = rng.normal(size=(1000, 2))
+    use = np.ones(len(x), bool)
+    best = evaluation(x, x.copy(), use, True, weak=(0,))
+    best.correction['offsets'] = [0., -50.]
+    one = evaluation(x, x.copy(), use, False)
+    tests = [[0, None, None, 5., None, True]]
+    selected = pipeline.select_candidates(tests, [(5.,)], [0., 0.],
+        lambda cuts, shifts: best if cuts else one, sensor=x, fps=100.)
+    assert selected.breakpoints == []
+    assert selected.best.correction['segs'] == one.correction['segs']
+    assert selected.best.ncc == one.ncc
+    assert selected.merged_breakpoints == [(5.,)]
+    assert [c['stage'] for c in selected.best.correction['selection_comparisons']] == ['identifiability']
+    assert not tests[0][5]
 
 
 def test_merge_does_not_reward_a_candidate_for_dropping_hard_samples():

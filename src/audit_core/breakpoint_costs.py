@@ -2,7 +2,10 @@
 
 A node nominates its whole lag and each candidate's two side lags by NCC on their
 own valid pairs. For that candidate, the whole nomination and the piecewise model
-must both cover every evaluation sample. The null is then refitted by minimum SSE
+must both cover every evaluation sample. A cut is eligible only when each side's
+nominated lag has enough common support in the window adjacent to the cut
+(local_fraction of min_count), so a cut inside a sampling gap is not nominated.
+The null is then refitted by minimum SSE
 among constant lags covering that entire frozen set. Reference times need not stay
 inside the sensor side's numeric time interval. NumPy and the shared CUDA server
 use the same calculations; the reference and sensor retain independent masks.
@@ -18,7 +21,9 @@ class BreakpointCosts:
     """Vectorized interval moments and common-sample gains, on CPU or CUDA.
 
     ``ins`` / ``ref`` are channel-major; sensor column zero is reference frame
-    ``lo``. ``min_count`` applies to each side's real pairs and common samples.
+    ``lo``. ``min_count`` applies to each side's real pairs and common samples;
+    ``local_fraction`` of it must lie in the ``min_count``-long window adjacent
+    to a cut on each side (0 disables that gate).
     The contiguous-reference path uses interval queries only. Gapped references
     batch nominated side lags on the whole nomination's support, then correct
     null SSE/validity only at samples each side loses. Node views share immutable
@@ -34,7 +39,10 @@ class BreakpointCosts:
     # search workspace. One lag is the minimum even if its prefix exceeds this.
     GAPPED_SIDE_BYTES = 64 * 1024 * 1024
 
-    def __init__(self, ins, ref, lo, use=None, ref_use=None, min_count=2, cuda=False, device=None):
+    def __init__(self, ins, ref, lo, use=None, ref_use=None, min_count=2, local_fraction=0.,
+                 cuda=False, device=None):
+        if not (0. <= local_fraction <= 1.):
+            raise ValueError('local_fraction must be within [0, 1]')
         x, y = np.asarray(ins, np.float64), np.asarray(ref, np.float64)
         ux, uy = np.isfinite(x).all(axis=0), np.isfinite(y).all(axis=0)
         if use is not None:
@@ -53,6 +61,7 @@ class BreakpointCosts:
             self.xp = np
         self.lo, self.n, self.ny, self.c = lo, x.shape[1], y.shape[1], len(x)
         self.min_count = max(2, int(min_count))
+        self.local_fraction = float(local_fraction)
         mx = x[:, ux].mean(axis=1, keepdims=True) if ux.any() else 0.
         my = y[:, uy].mean(axis=1, keepdims=True) if uy.any() else 0.
         self.raw_x = self.array(np.where(ux, x, 0.))
@@ -363,6 +372,19 @@ class BreakpointCosts:
         i0 = int(whole.argmax())
         s0 = int(shifts[i0]) if bool(self.xp.isfinite(whole[i0])) else int(center)
         del left, right
+        if self.local_fraction > 0:
+            # A cut is eligible only where both nominated side shifts have
+            # enough common support in the window adjacent to it: a cut inside
+            # a long sampling gap cannot locate the change.
+            window = self.min_count
+            need = max(2, int(np.ceil(self.local_fraction * window)))
+            start = self.maximum(cuts - window, 0)
+            stop = self.minimum(cuts + window, self.n)
+            counts = pre[:, 0, :]
+            near = (counts[il, cuts] - counts[il, start] >= need) \
+                & (counts[ir, stop] - counts[ir, cuts] >= need)
+        else:
+            near = None
         if self.ref_span is not None:
             null, split, lc, rc, ln, rn = self._contiguous(shifts, pre, shifts[i0], il, ir, a, b, cuts)
         else:
@@ -374,6 +396,8 @@ class BreakpointCosts:
         good = self.xp.isfinite(whole[i0]) & self.xp.isfinite(lc) & self.xp.isfinite(rc) \
             & (ln >= self.min_count) & (rn >= self.min_count) & self.xp.isfinite(null) \
             & self.xp.isfinite(split) & (null > 0)
+        if near is not None:
+            good = good & near
         gain = self.xp.where(good, 1. - split / self.xp.where(good, null, 1.), -float('inf'))
         j = int(gain.argmax())
         s1, s2, cut = int(shifts[il[j]]), int(shifts[ir[j]]), int(k[j])

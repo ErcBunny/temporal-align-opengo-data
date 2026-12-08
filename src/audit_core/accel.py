@@ -183,10 +183,11 @@ def correlation_for_residual(residual):
     return GpuNccCosts.from_residual(residual)
 
 
-def breakpoint_costs(ins_ch, omc_ch, lo, data, ref_use, min_count):
-    """Real-pair proposals and common-sample SSE checks, on CPU or the one shared GPU."""
+def breakpoint_costs(ins_ch, omc_ch, lo, data, ref_use, min_count, local_fraction=0.):
+    """Real-pair proposals and common-sample SSE checks, on CPU or the one shared GPU.
+    ``local_fraction`` gates each cut by the common support beside it; 0 disables the gate."""
     from .breakpoint_costs import BreakpointCosts
-    args = (ins_ch, omc_ch, lo, data, ref_use, min_count)
+    args = (ins_ch, omc_ch, lo, data, ref_use, min_count, local_fraction)
     if mode() == 'remote':
         return _RemoteBreakpointCosts(client().call('breakpoint_costs', *args))
     return BreakpointCosts(*args, device=torch_device() if mode() == 'local' else None)

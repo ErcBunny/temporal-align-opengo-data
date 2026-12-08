@@ -1,5 +1,5 @@
 """The audit of one KEDL take: per foot the insole IMU against the OMC foot, and the Xsens suit against the OMC
-segments (audit_core's breakpoint search, drift merge, misfit check and correction: per segment an offset and a rate,
+segments (audit_core's breakpoint search, drift merge, identifiability gate, misfit check and correction: per segment an offset and a rate,
 corrections of the authors' placement; each Xsens sensor also on its own, the suit's internal timeline), then the two
 validations, nothing fitted: the Newton check (the force sum vs the OMC de Leva centre of mass and pelvis) and the
 treadmill check (each foot's force vs its belt)."""

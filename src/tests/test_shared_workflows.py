@@ -109,6 +109,7 @@ def test_pair_pipeline_matches_explicit_common_support_selection(gapped):
         # Keep the comparison oracle independent of the pipeline's support implementation.
         tests, cuts, shifts = fitting.find_breakpoints(ins, ref, fps, use=sensor, ref_use=reference)
         cuts, shifts, best = fitting.merge_drift(tests, cuts, shifts, legacy_fit, compare=compare)
+        cuts, shifts, best = fitting.identifiability_gate(tests, cuts, shifts, best, legacy_fit, compare=compare)
         cuts, shifts, best, check = fitting.misfit_check(tests, cuts, shifts, best, legacy_fit, compare=compare)
         selected = pipeline.fit_pair(ins, ref, fps, decision, use=sensor, ref_use=reference)
         assert selected.breakpoints == cuts and selected.shifts == shifts and selected.check == check

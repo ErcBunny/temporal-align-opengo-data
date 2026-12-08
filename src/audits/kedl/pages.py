@@ -78,8 +78,8 @@ def build_panels(sig, fits, val, start, xr, xfits):
     takefigure.breakpoint_panels(panels, 'feet breakpoints', S.BREAKPOINT_GROUP_HEIGHT,
                                  ('Feet breakpoint search: residual removed by a split at k, per foot',
                                   figures.BREAKPOINT_SUBTITLE,
-                                  f'a breakpoint is kept when it removes {S.MIN_MISFIT_REMOVED:.0%} of the misfit '
-                                  '1 - NCC', figures.CHECK_SUBTITLE),
+                                  f'a breakpoint survives the identifiability gate and is kept when it removes '
+                                  f'{S.MIN_MISFIT_REMOVED:.0%} of the misfit 1 - NCC', figures.CHECK_SUBTITLE),
                                  {foot: fits[foot] for foot in fitted})
 
     # Newton check

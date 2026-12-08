@@ -100,8 +100,9 @@ def build_panels(sig, met, cor):
         panels, 'feet breakpoints', S.BREAKPOINT_GROUP_HEIGHT,
         ('Feet breakpoint search: residual removed by a split at k, per foot',
          'one curve per split test, lighter = later; filled dot: candidate, hollow: best split rejected',
-         f'a candidate is kept when it removes {S.MIN_MISFIT_REMOVED:.0%} of the misfit 1 - NCC (dashed: kept, dotted: '
-         'not kept)', figures.CHECK_SUBTITLE), {foot: sig[foot]['seg'] for foot in FEET})
+         'a candidate survives the identifiability gate and is kept when it removes '
+         f'{S.MIN_MISFIT_REMOVED:.0%} of the misfit 1 - NCC (dashed: kept, dotted: not kept)',
+         figures.CHECK_SUBTITLE), {foot: sig[foot]['seg'] for foot in FEET})
     candidates = p
 
     refs = ' and '.join(figures.NEWTON_LABELS[r] for r in NEWTON_REFS)

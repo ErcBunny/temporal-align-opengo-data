@@ -54,7 +54,7 @@
 的一路（`cfg/train_lr.yaml` 的 `corpus.datasets.step2motion`）：左右鞋垫按逐脚映射放到 BVH 时钟后，与其余
 已审查数据集一样重采样到 10 ms 网格。
 
-断点提名、共同样本 SSE 接受检验、逐段 offset/rate 搜索、漂移合并、分段失配复核及质量标记均调用
+断点提名、共同样本 SSE 接受检验、逐段 offset/rate 搜索、漂移合并、可辨识性筛选、分段失配复核及质量标记均调用
 `audit_core.fitting`，沿用共享阈值。精搜盒冻结共同有效样本；扩盒重新选样，自适应速率细化复用已有格点。
 平台与椭圆描述局部峰形，不是统计置信区间；不可识别段记录原因并保留搜索位移，不补造速率。
 NCC、RMS、共同样本、质量标记和 merge/misfit 的口径统一见[成对报告指标](../reporting_metrics.md)；参考插值与配置约束见[参考信号的直接三次样条求值](../reference_interpolation.md)。

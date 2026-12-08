@@ -557,7 +557,7 @@ def insole_master_fit(ins, phy, sync, master_start):
     stream's samples not compared (data.compared()) left out. First the NCC maximum of the whole recordings over
     lags within +/- (clock.insole_search_s + clock.physilog_search_s) (the two wall clocks' errors added: ``lag``,
     whole frames, the Physilog at absolute time T + lag matching the insole at T), then audit_core's breakpoint
-    search, drift merge, misfit check and correction with the Physilog placed at T + lag as the reference.
+    search, drift merge, identifiability gate, misfit check and correction with the Physilog placed at T + lag as the reference.
 
     Returns the pair as the audit_core take pages use it: the correction (fitting.correct(): offsets d in ms against
     that placement, at the segments' centres in s from T0) with tests, breakpoints, tau, NCC and residual RMS (as

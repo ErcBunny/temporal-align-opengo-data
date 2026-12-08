@@ -20,6 +20,7 @@ HAMPEL_HALF_WINDOW_S = .04
 HAMPEL_SIGMAS = 4.
 POSE_MARGIN_S = .3
 MAX_SHIFT_S = .5
+LOCAL_SUPPORT_FRACTION = .75
 RATE_GRID = dict(min=-10000, max=10000, coarse_step=100, fine_step=5)
 OFFSET_GRID = dict(min=-50, max=50, coarse_step=4, fine_step=.5)
 
@@ -212,6 +213,8 @@ def validate_defaults(settings, native_reference_fps=None):
     assert settings['reporting']['edge_guard_s'] == EDGE_S
     assert settings['breakpoints']['edge_s'] == EDGE_S
     assert settings['breakpoints']['max_shift_s'] == _expected(name, 'breakpoints.max_shift_s', MAX_SHIFT_S)
+    assert settings['breakpoints']['local_support_fraction'] == _expected(
+        name, 'breakpoints.local_support_fraction', LOCAL_SUPPORT_FRACTION)
     assert settings['correction']['rate_ppm'] == _expected(name, 'correction.rate_ppm', RATE_GRID)
     assert settings['correction'].get('site_rate_ppm', RATE_GRID) == RATE_GRID
     assert settings['correction']['offset_ms'] == OFFSET_GRID

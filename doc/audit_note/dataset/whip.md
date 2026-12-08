@@ -85,10 +85,11 @@ force NCC delta 从原始总力和 Hips 信号开始，在各有效连续段内�
 部分运行只更新所选页面，保留上次完整 index、配置副本和 alignment。实现位于 `src/audits/whip/`，
 共享算法与页面组件位于 `src/audit_core/`。
 
-每脚独立调用共享断点提名、共同样本 SSE 检验、offset/rate 精搜、漂移合并和分段失配复核。
+每脚独立调用共享断点提名、共同样本 SSE 检验、offset/rate 精搜、漂移合并、可辨识性筛选和分段失配复核。
 lag 搜索默认 ±0.5 s，`breakpoints.edge_s = 0.2` s 独立保护估计与决策的滤波边缘；搜索半径不裁剪评分支持。
 精搜 rate 为 ±10,000 ppm，offset 在断点搜索位移附近 ±50 ms；共同支持冻结于精搜盒，扩盒后重新选样并重算。
-merge/misfit 在两个候选 decision 掩码交集上比较，不足 `min_common_s` 或 NCC 未定义则保留当前模型。
+分段精搜后，若相邻任一段不可计算、标记 weak motion，或 active rate 平台触及搜索网格边界，则该断点无条件删除；共同样本 NCC 更高不能抵消不可辨识的拟合。
+merge/misfit 在剩余断点的两个候选 decision 掩码交集上比较，不足 `min_common_s` 或 NCC 未定义则保留当前模型。
 运动不足但数值可计算的段保留有限 offset/rate，并标注 weak motion；仅不可计算的段保留进入该段的映射。平台、椭圆及网格边界是搜索诊断，不是统计置信区间。
 
 报告的 before/after NCC 与 RMS 使用相同原始传感器帧，独立 `reporting.edge_guard_s = 0.2` s 保护记录首尾，

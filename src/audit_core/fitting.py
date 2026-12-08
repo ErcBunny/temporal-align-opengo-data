@@ -19,14 +19,18 @@ SELECTION_POLICY = (
     'excluding non-finite sensor/reference values. Both NCCs use the same sensor frames, with '
     'channel demeaning on that common set. It needs at least max(2, ceil(breakpoints.min_common_s * fps)) '
     'frames. Insufficient support or undefined NCC leaves the current model unchanged. Candidate fits '
-    'retain their estimation samples; reporting guards are not used for selection. '
-    'decision_metrics records selection_comparisons: both scores, own-support scores, frame counts, '
+    'retain their estimation samples; reporting guards are not used for selection. A boundary is '
+    'dropped when either adjacent fitted segment is inactive, has weak motion, or, if active, has a '
+    'rate plateau at a search-grid end; a higher corrected NCC cannot make an unidentified fit evidence '
+    'of a timing change. decision_metrics records selection_comparisons: both scores, own-support scores, frame counts, '
     'half-open support_runs on the sensor evaluation grid, native_frame_origin for padded grids, '
     'and the accept/retain decision.')
 
 
 def breakpoint_costs(ins, omc, fps, sl=None, use=None, ref_use=None):
-    """Real-pair lag proposals and common-sample split checks; fine correction freezes its own real-pair support."""
+    """Real-pair lag proposals and common-sample split checks; fine correction freezes its own real-pair support.
+    A candidate cut is nominated only with enough common support adjacent to it on each side
+    (breakpoints.local_support_fraction of min_common_s)."""
     sl = sigproc.breakpoint_scored(len(ins), fps) if sl is None else sl
     valid = np.isfinite(omc).all(axis=1)
     edge = sigproc.breakpoint_scored(len(omc), fps)
@@ -36,7 +40,8 @@ def breakpoint_costs(ins, omc, fps, sl=None, use=None, ref_use=None):
         valid &= ref_use
     x, y = (np.ascontiguousarray(v.T) for v in (ins[sl], omc))
     return accel.breakpoint_costs(x, y, sl.start, None if use is None else use[sl], valid,
-                                 max(2, int(np.ceil(P.CP_MIN_COMMON_S * fps))))
+                                 max(2, int(np.ceil(P.CP_MIN_COMMON_S * fps))),
+                                 P.CP_LOCAL_SUPPORT_FRACTION)
 
 
 def find_breakpoints(ins, omc, fps, sl=None, use=None, ref_use=None):
@@ -46,6 +51,9 @@ def find_breakpoints(ins, omc, fps, sl=None, use=None, ref_use=None):
     independent. Reference queries may cross a sensor-side boundary. Each split
     freezes the pairs valid for its NCC-nominated whole and piecewise models,
     then refits the SSE null only among lags covering that entire sample set.
+    A cut is nominated only where both side lags have enough common support in
+    the window adjacent to it (breakpoints.local_support_fraction of min_common_s),
+    so the location is not placed inside a sampling gap.
     The side-NCC checks use the same common samples. Correction freezes support in each fine box;
     metrics use their separately documented reporting windows.
     """
@@ -73,8 +81,10 @@ def binary_segmentation(costs, side_ncc, L, t, fps):
     over the L frames (at times ``t``, L + 1 values),
     ``side_ncc(a, b, s)`` the selected side NCC on its common evaluation samples.
 
-    In a segment, each candidate side selects its NCC-maximizing shift. The split k with the largest
-    common-sample SSE drop is a breakpoint when it removes >= CP_MIN_GAIN of the
+    In a segment, each candidate side selects its NCC-maximizing shift. A cut is eligible only when each
+    side's nominated shift has at least CP_LOCAL_SUPPORT_FRACTION of its min_common_s-long window adjacent
+    to the cut as common samples, so a cut inside a sampling gap is not nominated. The split k with the
+    largest common-sample SSE drop is a breakpoint when it removes >= CP_MIN_GAIN of the
     minimum constant-lag SSE on that same frozen sample set, the shift jumps by >=
     CP_MIN_SHIFT_MS, both sides are >= CP_MIN_SPLIT_S long and both reach an NCC >= CP_MIN_SIDE_NCC at
     their best shift (a smaller residual alone can also be a waveform the shift does not explain); then
@@ -296,7 +306,8 @@ def correct(ins, omc, breakpoints, shifts, fps, sl=None, rates=None, use=None, r
     never through a gap.
     Coarse cells and fine common samples require CP_MIN_COMMON_S seconds of samples.
     Reference derivatives and activity are computed within valid runs only.
-    Physical motion is diagnostic only; weak finite candidates remain applied.
+    Physical motion does not discard a finite segment, but the later selection
+    drops breakpoints adjacent to weak motion (identifiability_gate()).
     Optional sensor_motion supplies physical evidence without gating a fit.
     ``locations=False`` skips the per-breakpoint location profile for
     exploratory candidate fits; the selected map should profile it once.
@@ -765,9 +776,76 @@ def merge_drift(tests, breakpoints, shifts, fit, *, compare=None, comparisons=No
     return breakpoints, shifts, best
 
 
+def identifiability_reasons(corr):
+    """Why each fitted segment cannot support a separate timing map.
+
+    An inactive segment has no fitted map; weak physical motion cannot distinguish
+    nearby offsets; and a rate plateau touching its search grid's end has not
+    located the rate. These are validity conditions, not reporting quality flags.
+    """
+    segments = corr.get('segs', ())
+    active = corr.get('active')
+    evidence = corr.get('motion_evidence') or ()
+    spans = corr.get('rate_spans') or ()
+    out = []
+    for k in range(len(segments)):
+        reasons = []
+        if active is not None and k < len(active) and not active[k]:
+            reasons.append('inactive segment')
+        if k < len(evidence) and evidence[k].get('status') == 'weak motion':
+            reasons.append('weak motion')
+        if k < len(spans) and spans[k] is not None and spans[k][2]:
+            reasons.append('rate plateau at grid end')
+        out.append(reasons)
+    return out
+
+
+def identifiability_gate(tests, breakpoints, shifts, best, fit, *, compare=None, comparisons=None):
+    """Drop every boundary adjacent to a segment whose offset/rate is not identified.
+
+    This is a validity veto, not a performance trade-off: a higher corrected NCC
+    cannot make an unidentified fit evidence of a timing change. The smallest
+    corrected step among failing boundaries is merged first, around its longer
+    part's line at the merged centre, as in merge_drift(). ``fit`` has the same
+    signature as there. The tests of dropped boundaries are marked as not
+    accepted. ``compare`` supplies common-support NCCs for the record; it cannot
+    keep a failing boundary. Returns the breakpoints, shifts and fit kept.
+    """
+    while breakpoints:
+        corr = best[0]
+        causes = identifiability_reasons(corr)
+        failed = [k for k in range(len(breakpoints))
+                  if (k < len(causes) and causes[k])
+                  or (k + 1 < len(causes) and causes[k + 1])]
+        if not failed:
+            return breakpoints, shifts, best
+        steps = breakpoint_steps(corr)
+        k = min(failed, key=lambda i: abs(steps[i]))
+        (a0, b0), (a1, b1) = corr['segs'][k], corr['segs'][k + 1]
+        longer = k if b0 - a0 >= b1 - a1 else k + 1
+        merged = (breakpoints[:k] + breakpoints[k + 1:],
+                  shifts[:k] + [line_at(corr, longer, merged_centre(corr, (k, k + 1)))]
+                  + shifts[k + 2:])
+        trial = fit(*merged)
+        comparison = (compare(best, trial) if compare is not None else
+                      dict(status='not compared', ncc=[best[1], trial[1]]))
+        if comparisons is not None:
+            comparisons.append(dict(comparison, stage='identifiability',
+                                    order=['current', 'merged'],
+                                    breakpoint_s=float(breakpoints[k][0]),
+                                    reasons={'left': list(causes[k]) if k < len(causes) else [],
+                                             'right': list(causes[k + 1]) if k + 1 < len(causes) else []},
+                                    accepted=True))
+        for test in tests:
+            if test[3] == breakpoints[k][0]:
+                test[5] = False
+        (breakpoints, shifts), best = merged, trial
+    return breakpoints, shifts, best
+
+
 def misfit_check(tests, breakpoints, shifts, best, fit, *, compare=None, comparisons=None):
-    """The breakpoints left after merge_drift() (``best``: their fit) against none: the pair as one segment,
-    searched around the longest segment's line at the take's centre. They are kept when they remove at least
+    """The breakpoints left after merge_drift() and identifiability_gate() (``best``: their fit) against none:
+    the pair as one segment, searched around the longest segment's line at the take's centre. They are kept when they remove at least
     MIN_MISFIT_REMOVED of the misfit 1 - NCC of the one segment (a drift is taken up by the rate in either, a step
     only by the segments); otherwise the one segment is used and their tests are marked as not accepted.
     A perfect one-segment fit has no misfit to remove and rejects the breakpoints.

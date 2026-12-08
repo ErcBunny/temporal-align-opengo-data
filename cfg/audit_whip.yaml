@@ -46,6 +46,7 @@ breakpoints:
   min_shift_ms: 40
   min_gain: 0.2
   min_common_s: 1.0
+  local_support_fraction: 0.75  # each cut needs this fraction of min_common_s as common support in the window beside it
   min_split_s: 3
   min_side_ncc: 0.7
   merge_max_step_ms: 10
@@ -73,8 +74,8 @@ correction:
   peak_tie_tolerance: 1.0e-09
   min_excitation: 0.1  # reference-only diagnostic for direct fitting callers; no fit veto
   activity_window_s: 0.5
-  min_active_s: 3  # weak-motion duration diagnostic; finite candidates remain applied
-  motion_thresholds: {acc: 0.1, angvel: 0.1}  # m/s^2 and rad/s; uncertainty diagnostics only
+  min_active_s: 3  # weak-motion duration: finite segments remain applied, but adjacent breakpoints are dropped
+  motion_thresholds: {acc: 0.1, angvel: 0.1}  # m/s^2 and rad/s; segment diagnostics and breakpoint selection
   margin_range_s: 1.5
   margin_exclude_ms: 250
 quality:

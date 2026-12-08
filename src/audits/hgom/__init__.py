@@ -28,7 +28,7 @@ Clocks (fit.py)
 ---------------
 - The Physilogs on the master's clock: per slave a line (master time = a + b own time) through its sync records.
 - Each insole on the master's clock, against its foot Physilog (LF, RF) over the whole recording, with the shared
-  method (audit_core's breakpoint search, drift merge, misfit check and correction): the insole's samples on an even
+  method (audit_core's breakpoint search, drift merge, identifiability gate, misfit check and correction): the insole's samples on an even
   100 Hz grid of its .go clock (each frame the sample nearest it, within half a frame), the Physilog placed by the
   absolute times (the master's header start, the insole's start_time), then the NCC maximum of the whole
   recordings, then per segment an offset and a rate.

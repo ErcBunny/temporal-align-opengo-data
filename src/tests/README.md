@@ -30,7 +30,7 @@ An unset `AUDIT_DEVICE` permits automatic device selection and is not a CPU-only
 verification.
 
 Shared workflow coverage (`test_shared_workflows.py`, `test_lr_pipeline.py`)
-checks reference-pair selection against the established merge/misfit sequence,
+checks reference-pair selection against the established merge, identifiability and misfit sequence,
 independent decision and estimation masks, configuration replacement and scope
 restoration, dataset style selection without import-time mutation, segment
 overlaps and gaps, standalone reconstruction parity, optical rotations and
@@ -48,9 +48,13 @@ audited datasets whose alignment files and raw data build the corpus, and missin
 or empty inputs are reported together before any stage runs.
 
 The shared reference pipeline uses each dataset's filter-edge-protected decision window;
-max_shift_s only controls lag candidates and never reserves scoring support. Merge/misfit
-compares candidate NCCs on intersected decision masks, with min_common_s of finite
-samples. Insufficient or undefined common support keeps the current model; these
+max_shift_s only controls lag candidates and never reserves scoring support. A breakpoint
+cut is nominated only where each side's nominated lag has local_support_fraction of its
+min_common_s-long adjacent window as common samples, so a cut inside a sampling gap is not
+nominated. After correction and the drift merge, a boundary next to an inactive, weak-motion, or
+rate-at-grid-end segment is dropped before the misfit comparison; corrected NCC cannot override this check.
+Merge/misfit compares candidate NCCs on intersected decision masks, with
+min_common_s of finite samples. Insufficient or undefined common support keeps the current model; these
 comparisons are serialized in selection_comparisons within each pair's
 decision_metrics namespace. Reporting support remains separate.
 test_selection_support.py covers misleading own-support gains, conservative

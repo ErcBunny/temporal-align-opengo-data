@@ -41,12 +41,13 @@ Castellaz 在作者同步固定的 100 Hz MVN 网格上直接查询，鞋垫与 
 多通道归一化的单位尺度来自声明的参考通道；单一加速度与向量同单位比较保留原始物理尺度。
 
 决策窗口只由传感器本身决定。参考是否可用，按每个候选的实际查询时间确定；
-merge/misfit 使用两个候选的共同样本，无法比较时保留当前候选。
+分段精搜后，若相邻任一段不可计算、标记 weak motion，或 active rate 平台触及搜索网格边界，则删除该断点，不进入后续比较。
+merge/misfit 使用剩余断点两个候选的共同样本，无法比较时保留当前候选。
 报告采用 before/after 共同原始观测与独立录制边缘，主配对和逐通道查询来自同一原生参考系数，
 见[成对报告指标](reporting_metrics.md)。
 
 物理运动证据在选中通道的原始连续观测上计算，acc 使用 m/s²、角速度使用 rad/s，
-阈值由 `correction.motion_thresholds` 声明。有限但运动弱、平台宽或边界峰的候选继续应用并报告不确定性。
+阈值由 `correction.motion_thresholds` 声明。有限但运动弱、平台宽或边界峰的单段拟合继续应用并报告不确定性；相邻断点另按可辨识性门槛处理。
 样本不足或 NCC 无定义时保留进入该阶段的映射：精搜失败保留整帧粗位移；粗搜也无法计算时保留原放置。
 UnderPressure 保留作者仿射映射的斜率，各段不借用邻段参数；HGOM 保留 Physilog 与 OMC 的矫正链。
 
@@ -154,6 +155,6 @@ PRISM 发布的站点加速度已在世界系，保留其坐标，不再做第�
 
 ### 共同拟合入口
 
-参考审计的鞋垫／参考对及适用的站点对统一经过共享拟合入口：WHIP 与 Step2Motion 使用 `pipeline.fit_sensor_pair`（内部调用 `pipeline.fit_pair`），其余参考审计直接调用 `pipeline.fit_pair`。该入口依次执行断点提议、逐候选拟合、漂移合并及最终候选比较。粗搜索的每个候选继续使用自己的有效样本；共同支持只用于具体最终映射的比较。普通足部指标统一通过 `pipeline.pair_result` 生成。
+参考审计的鞋垫／参考对及适用的站点对统一经过共享拟合入口：WHIP 与 Step2Motion 使用 `pipeline.fit_sensor_pair`（内部调用 `pipeline.fit_pair`），其余参考审计直接调用 `pipeline.fit_pair`。该入口依次执行断点提议、逐候选拟合、漂移合并、可辨识性筛选及最终候选比较。粗搜索的每个候选继续使用自己的有效样本；共同支持只用于具体最终映射的比较。普通足部指标统一通过 `pipeline.pair_result` 生成。
 
 数据集适配层保留时钟与源格式的处理：HGOM 的鞋垫→Physilog 与 master→QTM 两阶段关系、KEDL 的作者起点与 suit 时钟聚合、UnderPressure 的作者仿射映射及扩展帧轴、Castellaz 的作者一基裁剪与线性漂移、WGPD 的独立步道验证。HGOM master→QTM 依赖杆撞击锚点，继续使用专用估计器。UnderPressure 的位置求导与角速度调用共享 `sigproc` 算法，局部函数只传入参考类型对应的参数；惯性重建位置不应用光学标记跳点处理。配置中 `omc`、`xsens`、`smoothing` 表示不同物理源，实际滤波与拟合使用共享实现。

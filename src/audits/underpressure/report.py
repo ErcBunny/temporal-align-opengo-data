@@ -105,14 +105,16 @@ ALIGNMENT_MODEL = {
                 'segment, official_rate_ppm - rate_ppm; null: an inactive segment.',
     'active': 'false: uncomputable normalization, insufficient samples or undefined NCC (fit_status); no fitted '
               'local rate. Retains its own entering coarse shift and the official affine mapping. Weak but finite '
-              'candidates stay active with uncertainty flags.',
+              'segments stay active with uncertainty flags; adjacent breakpoints are not retained.',
     'metrics': 'ncc: zero-lag NCC of the fitted insole acc/angvel channels vs their Xsens references at the insole IMU, '
                'officially aligned / corrected, on the common support recorded in reporting;  ncc_officially_aligned_by_part: officially aligned, over the rows inside / '
                'outside the sync window; rms: the residual RMS (m/s^2), officially aligned / corrected; '
                'ncc_peak_margin: the NCC peak over the best NCC at least correction.margin_exclude_ms away (small: '
                'another lag fits almost as well); candidates: the breakpoints the search proposed, whether each was '
-               'merged (a drift: breakpoints.merge_max_step_ms, merge_max_ncc_loss), the misfit 1 - NCC the others '
-               'remove (null: none left) and whether they were kept; empty_cell_fraction: the fraction of frames the '
+               'merged (a drift: breakpoints.merge_max_step_ms, merge_max_ncc_loss), dropped by the '
+               'identifiability gate (selection_comparisons stage identifiability), the misfit 1 - NCC the '
+               'others remove (null: none left) and whether they were kept; '
+               'empty_cell_fraction: the fraction of frames the '
                'official parser fills (empty cells); newton_ncc: per Newton reference (newton_references), the NCC of '
                'the insole force sum vs g + a_z, officially aligned / corrected (each foot\'s correction applied to '
                'its force).',

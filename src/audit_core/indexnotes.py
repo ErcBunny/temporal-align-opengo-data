@@ -96,23 +96,27 @@ def split_tests_text():
             'pairs, using independent sensor/reference validity and omitting only filter edges. Reference '
             'queries may cross the numeric sensor-side boundary; endpoint copies are never scored. '
             'For each cut, the whole nomination and split nomination freeze their common sensor samples. '
-            f'Each side needs at least {P.CP_MIN_COMMON_S:g} s of real pairs and common samples. '
+            f'Each side needs at least {P.CP_MIN_COMMON_S:g} s of real pairs and common samples, and '
+            f'{P.CP_LOCAL_SUPPORT_FRACTION:.0%} of that duration as real pairs in the window adjacent to '
+            'the cut, so a sampling gap does not place it. '
             'The constant-lag null is refitted by minimum SSE among lags covering that entire common set. '
             f'A split needs at least {P.CP_MIN_GAIN:.0%} common-sample SSE reduction, a shift jump of '
             f'{P.CP_MIN_SHIFT_MS:g} ms, sides spanning {P.CP_MIN_SPLIT_S:g} s and common-sample side NCC '
             f'at least {P.CP_MIN_SIDE_NCC:g}; lag search is ±{P.CP_MAX_SHIFT_S:g} s around the inherited lag. '
             'Different cuts may have different common samples. Final segment lags are refitted by '
-            'real-pair NCC. Fine correction freezes support in each box; reports use independent common-sample support; post-fit selection intersects the candidates\' original decision masks.')
+            'real-pair NCC. Fine correction freezes support in each box; reports use independent common-sample support; post-fit merge/misfit selection intersects the candidates\' original decision masks.')
 
 
 
 def merge_text(what='A breakpoint'):
-    """The merge of breakpoints that only split a steady drift (fitting.merge_drift()) and the misfit check of
-    those left (fitting.misfit_check())."""
+    """The drift merge, identifiability gate and misfit check of the remaining breakpoints."""
     from .fitting import SELECTION_POLICY
     return (f'{what} whose step is below {P.MERGE_MAX_STEP_MS:g} ms and without which the corrected NCC drops by at '
             f'most {P.MERGE_MAX_NCC_LOSS:g} is merged: a steady drift alone can pass the split tests, which give each '
-            f'side a constant shift. The breakpoints left are kept only if they remove at least '
+            f'side a constant shift. A boundary next to an inactive segment, a weak-motion segment, or a segment '
+            'whose active rate plateau reaches its search-grid end is dropped unconditionally; a higher corrected '
+            'NCC cannot make an unidentified fit evidence of a timing change. '
+            f'The breakpoints left are kept only if they remove at least '
             f'{P.MIN_MISFIT_REMOVED:.0%} of the misfit 1 - NCC of the pair as one segment. '
             'A perfect one-segment fit has no misfit to remove and keeps no breakpoints. ' + SELECTION_POLICY)
 
@@ -209,15 +213,15 @@ def offset_rate_section(reference, sensor='sensor', sample=None, rate_note='', s
             '* after an offset: an inactive segment with uncomputable normalization, insufficient common '
             f'samples or undefined NCC; it has no fitted local rate and {inactive}. fit_status records the reason. '
             f'Physical motion below correction.motion_thresholds for fewer than {P.MIN_ACTIVE_S:g} s is weak '
-            'evidence, recorded as weak motion; finite candidates remain applied.'])
+            'evidence, recorded as weak motion; finite segments remain applied, but adjacent breakpoints are not retained.'])
 
 
 def reporting_window():
     return (f'identical common samples, with empirical native-recording edges {P.REPORT_EDGE_S:g} s '
             'and original missing observations excluded; internal gaps are not extended. No search-radius crop. '
             'Support counts, duration and coverage are in tooltips, take notes and alignment metadata. '
-            'Quality flags use the selected model\'s own decision scores; merge/misfit compares candidates '
-            'on their intersected decision support')
+            'Quality flags use the selected model\'s own decision scores; after the identifiability veto, '
+            'merge/misfit compares candidates on their intersected decision support')
 
 
 def ncc_section(over, details=(), before='as released'):

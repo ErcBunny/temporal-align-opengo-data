@@ -74,6 +74,8 @@ breakpoints:                 # real-pair NCC proposals and common-sample SSE spl
   min_shift_ms: 40           # a breakpoint needs the shift to jump by at least this much
   min_gain: 0.2              # common-sample SSE reduction vs the best feasible constant-lag null
   min_common_s: 1.0          # minimum sample duration: breakpoint sides, coarse/fine fits and candidate comparisons
+  local_support_fraction: 0.75  # each cut needs this fraction of min_common_s as common support in the window
+                             # beside it: a cut inside a sampling gap cannot locate the change
   min_split_s: 3             # shortest segment on either side of a split
   min_side_ncc: 0.7          # both nominated sides must reach this NCC on the common evaluation samples
   merge_max_step_ms: 10      # with the candidates aligned, one whose step is below this ... (the search gives each
@@ -101,8 +103,8 @@ correction:                  # the alignment that decides on the breakpoints: pe
   peak_tie_tolerance: 1.0e-9 # grid points within this of the maximum NCC tie with it (the middle of a flat top)
   min_excitation: 0.1  # reference-only diagnostic for direct fitting callers; no fit veto
   activity_window_s: 0.5     # window of that RMS
-  min_active_s: 3  # weak-motion duration diagnostic; finite candidates remain applied
-  motion_thresholds: {acc: 0.1, angvel: 0.1}  # m/s^2 and rad/s; uncertainty diagnostics only
+  min_active_s: 3  # weak-motion duration: finite segments remain applied, but adjacent breakpoints are dropped
+  motion_thresholds: {acc: 0.1, angvel: 0.1}  # m/s^2 and rad/s; segment diagnostics and breakpoint selection
   margin_range_s: 1.5        # NCC peak margin: lags searched, +/-
   margin_exclude_ms: 250     # NCC peak margin: the secondary peak is at least this far from the main one
 

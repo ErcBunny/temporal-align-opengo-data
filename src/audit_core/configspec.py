@@ -209,6 +209,7 @@ BREAKPOINTS = {
     'min_shift_ms': ('CP_MIN_SHIFT_MS', float),
     'min_gain': ('CP_MIN_GAIN', float),
     'min_common_s': ('CP_MIN_COMMON_S', float),
+    'local_support_fraction': ('CP_LOCAL_SUPPORT_FRACTION', float),
     'min_split_s': ('CP_MIN_SPLIT_S', float),
     'min_side_ncc': ('CP_MIN_SIDE_NCC', float),
     'merge_max_step_ms': ('MERGE_MAX_STEP_MS', float),
@@ -322,7 +323,8 @@ def load(path, settings_spec, run_spec):
         if key in settings and (not np.isfinite(settings[key]) or
                 (settings[key] <= 0 if key in positive else settings[key] < 0)):
             raise SystemExit(f'config: {key} must be finite and {"positive" if key in positive else "nonnegative"}')
-    for key in ('CP_MIN_GAIN', 'CP_MIN_SIDE_NCC', 'MIN_MISFIT_REMOVED', 'QUALITY_MIN_NCC', 'QUALITY_MIN_MARGIN'):
+    for key in ('CP_MIN_GAIN', 'CP_MIN_SIDE_NCC', 'CP_LOCAL_SUPPORT_FRACTION', 'MIN_MISFIT_REMOVED',
+                'QUALITY_MIN_NCC', 'QUALITY_MIN_MARGIN'):
         if key in settings and (not np.isfinite(settings[key]) or not 0 <= settings[key] <= 1):
             raise SystemExit(f'config: {key} must be within [0, 1]')
     for value in settings.get('MOTION_THRESHOLDS', {}).values():

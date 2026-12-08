@@ -1,8 +1,8 @@
 """Reference-pair orchestration with explicit dataset decision support.
 
-The estimator and merge/misfit rules live in fitting. Model selection compares
-candidates on the intersection of their original decision masks. Reporting
-support and each candidate's estimation samples remain independent.
+The estimator, identifiability, and merge/misfit rules live in fitting. Model
+selection compares candidates on the intersection of their original decision masks.
+Reporting support and each candidate's estimation samples remain independent.
 """
 
 from typing import NamedTuple
@@ -32,7 +32,7 @@ class Selection(NamedTuple):
 def evaluator(sensor, reference, fps, decision_use, *, use=None, ref_use=None,
               rates=None, sl=None, decision_valid=None, sensor_motion=None, prepared_reference=None,
               motion=None, locations=True):
-    """A merge/misfit callback, retaining each candidate's existing decision mask.
+    """A candidate-fit callback, retaining each candidate's existing decision mask.
 
     ``use`` and ``ref_use`` are independent estimation masks. ``decision_use``
     is the dataset's filter-edge-protected scoring window; optional ``decision_valid(times)``
@@ -81,13 +81,17 @@ def compare_candidates(sensor, fps, first, second, *, native_frame_origin=0):
 
 
 def select_candidates(tests, breakpoints, shifts, fit, *, sensor, fps, native_frame_origin=0):
-    """Merge drift candidates and compare one-vs-many on common decision support."""
+    """Merge drift candidates, drop unidentified boundaries, and compare one-vs-many on common decision support."""
     comparisons = []
     compare = lambda first, second: compare_candidates(sensor, fps, first, second,
                                                        native_frame_origin=native_frame_origin)
     breakpoints, shifts, best = fitting.merge_drift(tests, breakpoints, shifts, fit,
                                                   compare=compare, comparisons=comparisons)
+    # merged_breakpoints keeps its drift-merge meaning; identifiability vetoes
+    # are recorded separately in selection_comparisons.
     merged = list(breakpoints)
+    breakpoints, shifts, best = fitting.identifiability_gate(tests, breakpoints, shifts, best, fit,
+                                                          compare=compare, comparisons=comparisons)
     breakpoints, shifts, best, check = fitting.misfit_check(tests, breakpoints, shifts, best, fit,
                                                          compare=compare, comparisons=comparisons)
     if comparisons:
@@ -102,8 +106,9 @@ def fit_pair(sensor, reference, fps, decision_use, *, use=None, ref_use=None,
     """Shared reference-pair estimation and final candidate comparison.
 
     Dataset adapters supply clock conversions and original validity masks.
-    Coarse proposals keep each candidate's own support; only the subsequent
-    concrete map comparisons use their common decision samples.
+    Coarse proposals keep each candidate's own support. Identifiability vetoes
+    use each fitted candidate's own diagnostics; only concrete map comparisons
+    use their common decision samples.
     ``proposals`` permits an adapter to retain proposals for clock-specific output.
     """
     fit = evaluator(sensor, reference, fps, decision_use, use=use, ref_use=ref_use,

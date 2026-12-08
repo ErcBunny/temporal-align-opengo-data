@@ -40,7 +40,8 @@ FLAGS = ("per pair, what to look at before using its correction (the shared qual
          'unresolved (too few rate plateau points when another adaptive halving would cross '
          'correction.rate_refinement.min_step_ppm), rate refinement undefined (fine-grid NCC undefined for '
          'common cells, a refinement midpoint or a sub-grid; a valid frozen-support grid is retained), weak motion (physical motion on the selected original channels '
-         'is weak or brief; a finite candidate remains applied), breakpoint location uncertain (fixed-line NCC '
+         'is weak or brief; a finite segment remains applied, but a breakpoint adjacent to it is not retained), '
+         'breakpoint location uncertain (fixed-line NCC '
          'supports more than one frame interval or cannot locate the cut); empty: none.')
 
 
@@ -127,7 +128,10 @@ def model(reference, sensor='sensor', covered='the take'):
                              'validity and filter-edge exclusion only. Each candidate freezes samples valid '
                              'for its whole-lag nomination and piecewise nomination; gain is one minus '
                              'piecewise SSE divided by the minimum constant-lag SSE among lags covering '
-                             'every common sample. Each side must satisfy breakpoints.min_common_s; side '
+                             'every common sample. Each side must satisfy breakpoints.min_common_s; a cut is '
+                             'nominated only where each side has breakpoints.local_support_fraction of that '
+                             'support in the adjacent min_common_s-long window, so a sampling gap does not '
+                             'place it. Side '
                              'NCC is checked on those common samples. Different cuts can have different '
                              'common samples. Public reporting support is defined in model.metrics.',
         'fine_search': 'Coarse real-pair NCC nominates a box containing all near-top proposals. Fine cells, '
@@ -172,7 +176,8 @@ def model(reference, sensor='sensor', covered='the take'):
                       'insufficient common samples (fewer than max(2, ceil(breakpoints.min_common_s * fps))); '
                       'undefined common NCC (the initial common-support fine grid has no finite cell). '
                       'Finite cells remain candidates when other common cells are undefined, with no ellipse '
-                      'and rate_search failures. Weak physical motion is advisory in motion_evidence/flags. '
+                      'and rate_search failures. Weak physical motion is recorded in motion_evidence/flags and drops '
+                      'adjacent breakpoints during selection. '
                       'Only fitted segments have a fitted local rate. A failed fine stage retains its entering '
                       'coarse shift, composed with the dataset starting placement.',
         'fine_samples': 'per segment, the number of sensor samples in the last attempted frozen fine-search '
@@ -216,8 +221,8 @@ def model(reference, sensor='sensor', covered='the take'):
         'active': 'false: uncomputable normalization, samples or NCC (see fit_status); keeps its search shift as offset '
                   'and has no rate.',
         'motion_evidence': 'per pair and segment, physical motion on selected original channels: active_s, basis and '
-                           'the correction.motion_thresholds used; weak motion is advisory and does not discard a '
-                           'finite candidate.',
+                           'the correction.motion_thresholds used; weak motion does not discard a finite segment, '
+                           'but a breakpoint adjacent to it is not retained.',
         'segment_application': 'per segment: applied is true for every saved segment; false is not emitted. An '
                                'inactive segment keeps entering_offset_ms (the local entering coarse shift), has no '
                                'fitted local rate, and records fallback, composed with the dataset starting '
@@ -269,8 +274,8 @@ FLAG_CAVEATS = {
         'This is a cut sensitivity diagnostic, not a confidence interval; the finite selected map remains applied.',
         'inspect the breakpoint location plateaus and local waveforms before timing-sensitive use near the cut. '
         'Diagnostic frame numbers plus frame_origin give native sensor frame numbers.'),
-    'weak motion': ('physical motion on original observed channels is weak or brief; a finite fitted candidate '
-                    'is retained with its uncertainty.',
+    'weak motion': ('physical motion on original observed channels is weak or brief; a finite fitted segment '
+                    'is retained with its uncertainty, but a breakpoint adjacent to it is not retained.',
                     'inspect the offset/rate joint search and independent validation before precise timing use.'),
     'rate grid unresolved': ('a rate plateau still has too few sampled points at the configured refinement limit.',
                              'inspect the search and rate_search diagnostics before using its plateau; '
@@ -493,4 +498,4 @@ def preprocessing(settings):
         gaps='Bridge for processing where declared by the source; retain original observations for scoring. '
              'Orientation estimation retains its full-recording initialization policy.',
         motion='Selected physical channels on original continuous runs, acc in m/s^2 and angular speed in rad/s; '
-               'weak motion flags finite candidates and does not discard their maps.')
+               'weak motion flags finite segments, which remain applied, but does not support adjacent breakpoints.')

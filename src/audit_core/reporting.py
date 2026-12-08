@@ -23,7 +23,9 @@ DESCRIPTION = (
     'Support runs are half-open evaluation-grid indices; duration is frames / fps. '
     'Quality flags use their original decision_metrics, not thresholds on these report scores. '
     'Merge/misfit selection compares candidates on intersected decision masks; selection_comparisons '
-    'records that support and both scores. Insufficient or undefined common support retains the current model.')
+    'records that support and both scores. A boundary next to an inactive, weak-motion, or rate-at-grid-end '
+    'segment is dropped before that comparison; the veto does not depend on corrected NCC. '
+    'Insufficient or undefined common support retains the current model.')
 
 
 def finite(value):

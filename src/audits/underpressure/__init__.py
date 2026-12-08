@@ -79,7 +79,7 @@ only excluded. Reporting separately requires actual observations and valid refer
 support at both placements, without a search-radius crop. Original official parser
 fills remain part of the estimation pipeline but are not promoted to report
 observations. The breakpoints found by the search are candidates:
-after the drift merge, the foot is aligned without and with the candidates left, and they are kept when they
+after the drift merge and identifiability gate, the foot is aligned without and with the candidates left, and they are kept when they
 remove at least breakpoints.min_misfit_removed of the misfit 1 - NCC without them. The Newton check moves each
 foot's low-passed force by that foot's correction (nothing fitted).
 

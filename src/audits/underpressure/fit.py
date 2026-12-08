@@ -72,15 +72,16 @@ def segmentation(s, tx, fps):
     they lead to.
 
     Candidates come from fitting.find_breakpoints() on foot_pair(): binary segmentation with real-pair
-    NCC lag proposals and common-sample SSE checks, over the sync window and extrapolated parts. Candidates splitting only a
-    drift are merged (fitting.merge_drift()), and those left are kept only if they remove enough of the misfit
-    of the foot as one segment (fitting.misfit_check(); per segment an offset at its centre and a clock rate,
-    maximizing its NCC). Each segment's offset is refined around the search shift of the stretch it
+    NCC lag proposals and common-sample SSE checks, over the sync window and extrapolated parts. Candidates
+    splitting only a drift are merged (fitting.merge_drift()); boundaries next to an unidentified segment
+    are dropped (fitting.identifiability_gate()); those left are kept only if they remove enough of the
+    misfit of the foot as one segment (fitting.misfit_check(); per segment an offset at its centre and a
+    clock rate, maximizing its NCC). Each segment's offset is refined around the search shift of the stretch it
     lies in; an uncomputable segment retains its own entering coarse shift. The
     rate is the correction of the official map's. The frames the repaired time axis put back are left out
     of every fit and metric.
 
-    Returns the candidates (Xsens time s, step of the search shifts ms), the Xsens times of those merged,
+    Returns the candidates (Xsens time s, step of the search shifts ms), the Xsens times of those merged as a drift,
     the split tests (on Xsens time), the NCC as officially aligned / aligned without the candidates / with
     those left (None without) over the scored rows, the misfit these remove (None without), whether
     they are kept, the breakpoints (Xsens time s, step of the correction ms), and the correction used

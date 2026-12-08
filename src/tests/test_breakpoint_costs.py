@@ -101,6 +101,41 @@ def test_no_clip_and_no_numeric_side_boundary():
     assert np.isneginf(c.scores([1000],0,100)[0])
 
 
+def gate_case():
+    """A step at frame 200 whose reference is missing from 190 to 215: the raw best cut lies inside that gap."""
+    n = 400
+    t = np.arange(n, dtype=float)
+    ref = (np.sin(.13*t) + .4*np.sin(.31*t))[None, :]
+    x = ref.copy()
+    x[0, 200:] = ref[0, 194:n-6]
+    rng = np.random.default_rng(7)
+    x = x + .01*rng.normal(size=x.shape)
+    ref = ref + .01*rng.normal(size=ref.shape)
+    use = np.ones(n, bool)
+    ref_use = np.ones(n, bool)
+    ref_use[190:215] = False
+    return x, ref, 0, use, ref_use, 10, np.arange(40, 360)
+
+
+def test_local_support_gate_excludes_cuts_in_a_sampling_gap():
+    """A cut needs local_support_fraction of min_count side pairs beside it; the candidate leaves the gap."""
+    x, ref, lo, use, ref_use, min_count, cuts = gate_case()
+    raw = BreakpointCosts(x, ref, lo, use, ref_use, min_count).split(0, 8, 40, 360, cuts)
+    gated = BreakpointCosts(x, ref, lo, use, ref_use, min_count, local_fraction=.75).split(0, 8, 40, 360, cuts)
+    assert 190 <= cuts[raw[3]] < 215, cuts[raw[3]]
+    selected = int(cuts[gated[3]])
+    assert not 190 <= selected < 215, selected
+    assert np.isfinite(gated[0][gated[3]])
+    # Cuts well inside the hole have neither side's adjacent window supported.
+    inside = (cuts >= 195) & (cuts < 210)
+    assert np.isneginf(gated[0][inside]).all()
+    # Cuts outside the gate keep the ungated gain.
+    outside = (cuts < 185) | (cuts >= 230)
+    np.testing.assert_allclose(gated[0][outside], raw[0][outside], atol=1e-12, rtol=0)
+    with pytest.raises(ValueError):
+        BreakpointCosts(x, ref, lo, use, ref_use, min_count, local_fraction=1.5)
+
+
 def test_minimum_common_and_degenerate_cases():
     for x,y,use in [(np.ones((2,200)),np.ones((2,200)),np.ones(200,bool)),
                     (np.zeros((2,200)),np.zeros((2,200)),np.zeros(200,bool))]:
@@ -144,6 +179,12 @@ def test_cuda_and_shared_server():
         assert c._window_data is None  # shared workers must not retain full moment tensors
         c.best(0,12,11,201)
         assert c._window_data is None
+    gx, gy, glo, guse, gvalid, gmin, gcuts = gate_case()
+    want = BreakpointCosts(gx, gy, glo, guse, gvalid, gmin, local_fraction=.75).split(0, 8, 40, 360, gcuts)
+    got = BreakpointCosts(gx, gy, glo, guse, gvalid, gmin, cuda=True, local_fraction=.75).split(
+        0, 8, 40, 360, gcuts)
+    np.testing.assert_allclose(got[0], want[0], atol=4e-12, rtol=0)
+    assert got[1:] == want[1:]
     with runner.gpu_server():
         accel._mode=None
         try:
@@ -154,6 +195,10 @@ def test_cuda_and_shared_server():
             np.testing.assert_allclose(got[0],expected[0],atol=2e-12,rtol=0)
             assert got[1:]==expected[1:4]
             c.side_ncc(11,int(cuts[got[3]]),got[1])
+            gated = accel.breakpoint_costs(gx, gy, glo, guse, gvalid, gmin, .75)
+            got = gated.split(0, 8, 40, 360, gcuts)
+            np.testing.assert_allclose(got[0], want[0], atol=4e-12, rtol=0)
+            assert got[1:] == want[1:]
         finally:
             if accel._client is not None:accel._client.conn.close()
             accel._client=None;accel._mode=None
@@ -172,6 +217,13 @@ def test_mps_and_shared_server():
         got = c.split(0, 12, 11, 201, cuts)
         np.testing.assert_allclose(got[0], expected[0], atol=1e-4, rtol=0)
         assert got[1:] == expected[1:4]
+    gx, gy, glo, guse, gvalid, gmin, gcuts = gate_case()
+    want = BreakpointCosts(gx, gy, glo, guse, gvalid, gmin, local_fraction=.75).split(
+        0, 8, 40, 360, gcuts)
+    got = BreakpointCosts(gx, gy, glo, guse, gvalid, gmin, device='mps', local_fraction=.75).split(
+        0, 8, 40, 360, gcuts)
+    np.testing.assert_allclose(got[0], want[0], atol=1e-4, rtol=0)
+    assert got[1:] == want[1:]
     with runner.gpu_server():
         accel._mode = None
         try:
@@ -182,6 +234,10 @@ def test_mps_and_shared_server():
             np.testing.assert_allclose(got[0], expected[0], atol=1e-4, rtol=0)
             assert got[1:] == expected[1:4]
             c.side_ncc(11, int(cuts[got[3]]), got[1])
+            gated = accel.breakpoint_costs(gx, gy, glo, guse, gvalid, gmin, .75)
+            got = gated.split(0, 8, 40, 360, gcuts)
+            np.testing.assert_allclose(got[0], want[0], atol=1e-4, rtol=0)
+            assert got[1:] == want[1:]
         finally:
             if accel._client is not None:
                 accel._client.conn.close()

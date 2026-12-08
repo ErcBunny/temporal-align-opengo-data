@@ -50,7 +50,8 @@ def tip(content, text):
 def inactive_text(what='the OMC foot moves', unit='m/s²'):
     return ('Inactive segment: uncomputable selected-channel normalization, insufficient common samples or '
             'undefined NCC (fit_status). Retains its entering coarse shift and starting placement, without '
-            'a fitted local rate. Weak finite candidates remain applied with a weak motion flag; physical '
+            'a fitted local rate. Weak finite segments remain applied with a weak motion flag, but adjacent '
+            'breakpoints are not retained; physical '
             f'thresholds: acc {S.MOTION_THRESHOLDS["acc"]:g} m/s², angular speed '
             f'{S.MOTION_THRESHOLDS["angvel"]:g} rad/s, duration {S.MIN_ACTIVE_S:g} s.')
 
@@ -178,7 +179,7 @@ def index_notes(n_takes, skipped, out_dir, alignment):
             'Foot deglitching uses rotation-equivariant geometric medians. '
             f'Physical motion evidence uses acc change ≥ {S.MOTION_THRESHOLDS["acc"]:g} m/s² '
             f'or angular speed change ≥ {S.MOTION_THRESHOLDS["angvel"]:g} rad/s before scaling. '
-            'Weak finite candidates stay applied and are flagged.'
+            'Weak finite segments stay applied and are flagged, but adjacent breakpoints are not retained.'
             + indexpage.foot_channels_html('OMC')
             + f' The insole side {figures.smoothed_like_omc()}; its clipped acc (±16 g) and '
             f'{S.CLIP_MARGIN_S:g} s either side left out. A foot without its OMC markers is not fitted (hatched).',
@@ -268,7 +269,8 @@ ALIGNMENT_MODEL = {
                  'Triangle sine and absolute dorsal-guide cosine must reach omc.foot_min_triangle_sine; steps above omc.foot_max_angular_speed_rad_s '
                  'and LM/MM switches are unreliable. Their omc.dropout_margin_s neighborhood is excluded. '
                  'Geometric-median foot deglitching is rotation equivariant. Physical motion evidence uses '
-                 'correction.motion_thresholds on original observations; weak finite candidates remain applied.',
+                 'correction.motion_thresholds on original observations; weak finite segments remain applied, '
+                 'but adjacent breakpoints are not retained.',
     'xsens': "the Xsens suit, one correction for every sensor (suit; null: not fitted): frame k of the MVNX (240 Hz) "
              "at q_released = k / 240 - delta_s (the authors' DeltaT.Motion, or for MVC the subject's median moved by "
              'start.Xsens.shift_s), corrected by its segments (correction) as an insole frame; fitted on every '
