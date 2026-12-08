@@ -40,9 +40,8 @@ FLAGS = ("per pair, what to look at before using its correction (the shared qual
          'unresolved (too few rate plateau points when another adaptive halving would cross '
          'correction.rate_refinement.min_step_ppm), rate refinement undefined (fine-grid NCC undefined for '
          'common cells, a refinement midpoint or a sub-grid; a valid frozen-support grid is retained), weak motion (physical motion on the selected original channels '
-         'is weak or brief; a finite segment remains applied, but a breakpoint adjacent to it is not retained), '
-         'breakpoint location uncertain (fixed-line NCC '
-         'supports more than one frame interval or cannot locate the cut); empty: none.')
+         'is weak or brief; a finite segment remains applied, but a breakpoint adjacent to it is not retained); '
+         'empty: none.')
 
 
 def num(x):
@@ -228,8 +227,8 @@ def model(reference, sensor='sensor', covered='the take'):
                                'fitted local rate, and records fallback, composed with the dataset starting '
                                'placement.',
         'location': 'per breakpoint (breakpoints[].location): fixed-line NCC support for its frame interval with '
-                    'status frame resolved, uncertain, insufficient common support or undefined common NCC (see the '
-                    'breakpoint location uncertain flag); advisory.',
+                    'status frame resolved, uncertain, insufficient common support or undefined common NCC; '
+                    'advisory, and not a model-selection or quality flag.',
         'normalization': 'per pair, the frozen original-observation mean/std/count, cohort runs and source grids; all '
                          'candidates reuse the same transform.',
         'selection_support': 'learned L/R audits, where present: the sibling selection artifact and its version '
@@ -269,11 +268,6 @@ def caveat(what, takes, meaning, advice):
 
 
 FLAG_CAVEATS = {
-    'breakpoint location uncertain': ('with adjacent affine lines held fixed, several frame boundaries have NCC '
-        'within correction.rate_plateau_tolerance of the best on identical original observations, or support is insufficient. '
-        'This is a cut sensitivity diagnostic, not a confidence interval; the finite selected map remains applied.',
-        'inspect the breakpoint location plateaus and local waveforms before timing-sensitive use near the cut. '
-        'Diagnostic frame numbers plus frame_origin give native sensor frame numbers.'),
     'weak motion': ('physical motion on original observed channels is weak or brief; a finite fitted segment '
                     'is retained with its uncertainty, but a breakpoint adjacent to it is not retained.',
                     'inspect the offset/rate joint search and independent validation before precise timing use.'),

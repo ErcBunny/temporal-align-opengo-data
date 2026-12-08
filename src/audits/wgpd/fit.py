@@ -86,6 +86,8 @@ def walkway_fit(sensor, ref, passes, max_shift_s, *, sensor_use=None, ref_use=No
                                            ref_use=reference_valid), sen=sen, ref=rf, ref_at=rf_at, use=use,
                 sensor_use=sensor_valid, ref_use=reference_valid, decision_use=ok,
                 max_shift_s=max_shift_s)
+    # The walkway diagnostic retains only grid/refinement flags; results.summarize()
+    # applies the full shared set to each foot.
     corr['flags'] = [f for f in fitting.quality_flags(corr)
                      if f in ('rate at grid end', 'offset at grid end', 'rate grid unresolved', 'rate refinement undefined')]
     return corr
@@ -241,14 +243,6 @@ def take_flags(data, res):
         flags.append(f'Xsens spliced at {", ".join(f"{i / FPS:.2f}" for i in splices[:5])} s'
                      + (f' (+{len(splices) - 5})' if len(splices) > 5 else ''))
     return flags
-
-
-# Quality flags are advisory: they do not withhold a correction. They mean another lag (a stride off) fits
-# almost as well, the fit runs into its grid, the motion is weak or brief, a breakpoint location is uncertain,
-# or it does not fit at all.
-QUALITY_FLAGS = ('low NCC', 'small margin', 'rate at grid end', 'offset at grid end',
-                 'rate grid unresolved', 'rate refinement undefined', 'weak motion',
-                 'breakpoint location uncertain')
 
 
 def common_mode(res):

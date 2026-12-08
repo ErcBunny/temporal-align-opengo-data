@@ -920,6 +920,10 @@ def rates_of(name):
     return P.SITE_RATES_PPM if name in P.XSENS_SITES else P.CORR_RATES_PPM
 
 
+QUALITY_FLAG_NAMES = ('low NCC', 'small margin', 'rate at grid end', 'offset at grid end',
+                      'rate grid unresolved', 'rate refinement undefined', 'weak motion')
+
+
 def quality_flags(r):
     """The quality flags of a pair's correction ``r`` (correct() with 'ncc' and 'margin'), by the config's quality
     section: the corrected NCC or the NCC peak margin low, an active segment's rate plateau reaching an end of
@@ -940,6 +944,4 @@ def quality_flags(r):
         flags.append('offset at grid end')
     if any(m.get('status') == 'weak motion' for m in r.get('motion_evidence', ())):
         flags.append('weak motion')
-    if any(x.get('status') != 'frame resolved' for x in r.get('breakpoint_locations', ())):
-        flags.append('breakpoint location uncertain')
     return flags

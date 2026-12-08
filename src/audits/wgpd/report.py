@@ -9,11 +9,13 @@ from audit_core import reporting, alignfile, figures, fitting, indexnotes, index
 
 from . import settings as S
 from .settings import FEET, FPS, NEWTON_DESCRIPTIONS, SIDE, WALKWAY_LABELS
-from .fit import INSOLES_MOVED, QUALITY_FLAGS, XSENS_MOVED
+from .fit import INSOLES_MOVED, XSENS_MOVED
 from .pages import aligned_how
 
 
 ALIGNMENT_FILE = 'wgpd_alignment.json'
+SHARED_FLAGS = ', '.join(fitting.QUALITY_FLAG_NAMES)
+SHARED_FLAGS_HTML = ', '.join(f'<i>{name}</i>' for name in fitting.QUALITY_FLAG_NAMES)
 
 
 def all_flags(summary):
@@ -42,9 +44,9 @@ def index_notes(n_takes, skipped, out_dir, alignment):
             'The reference clock is the Xsens recording’s: it covers every take, while the walkway sees only '
             'the steps on the mat (the overground tasks, FreeWalk and Balance standing '
             'still).',
-            f'Per-foot quality flags are {", ".join(QUALITY_FLAGS)} (see Checks): another lag, typically a stride '
-            'off, fits almost as well, the fit runs into its grid, the motion is weak or brief, a breakpoint '
-            'location is uncertain, or it does not fit. A flag is advisory: the fitted correction is still shown, '
+            f'Per-foot quality flags are {SHARED_FLAGS} (see Checks): another lag, typically a stride '
+            'off, fits almost as well, the fit runs into its grid, the motion is weak or brief, or it does not fit. '
+            'A flag is advisory: the fitted correction is still shown, '
             'exported and applied, and a quality-flagged foot stays in the column histograms. The manual negative '
             'controls are the separate exception, below. Check the page before timing-sensitive use.',
             'Xsens moved (under Flags): the two insoles are independent clocks, so a step at the same time and of '
@@ -105,12 +107,8 @@ def index_notes(n_takes, skipped, out_dir, alignment):
             + (', each standardized and scaled to the Xsens |a|’s standard deviation' if len(S.FOOT_CHANNELS) > 1
                else '') + ') in m/s², over the same frames as the NCC.'),
         indexnotes.section('Flags', 'only what is plainly wrong; an empty cell is a take with nothing to look at', [
-            'Per foot, quality flags are advisory; the correction is still applied: <i>low NCC</i> '
-            f'(corrected NCC below {S.QUALITY_MIN_NCC:g}), <i>small margin</i> (NCC margin below '
-            f'{S.QUALITY_MIN_MARGIN:g}), <i>rate at grid end</i> (a segment’s rate plateau reaches an end of its '
-            'grid), <i>offset at grid end</i> (the offset plateau reaches the correction grid end; the fit may be '
-            'truncated), <i>rate grid unresolved</i>, <i>rate refinement undefined</i>, <i>weak motion</i> and '
-            '<i>breakpoint location uncertain</i> (see Quality flags); <i>shank IMUs out of sync</i>: the two Xsens IMUs on its shank '
+            'Per foot, shared quality flags are advisory; the correction is still applied: '
+            f'{SHARED_FLAGS_HTML} (see Quality flags); <i>shank IMUs out of sync</i>: the two Xsens IMUs on its shank '
             f'(LatShank, Ankle), one rigid segment, whose |ω| lag is more than {S.SYNC_MAX_DEV_MS:g} ms from its '
             f'dataset baseline ({S.SYNC_BASELINE_MS:g} ms) with an NCC of at least {S.SYNC_MIN_NCC:g}.',
             f'Per take: <i>walkway disagrees</i> (its NCC drops by more than {S.QUALITY_WALKWAY_DROP:g} after the '
@@ -215,9 +213,7 @@ ALIGNMENT_MODEL = {
     'flags': alignfile.FLAGS + ' Per foot and take. '
              "Known wrong correction: manually identified negative control; device attribution undetermined.",
     'status': 'per take, decided by the audit: every fitted correction is applied. Quality flags are advisory '
-              '(low NCC, small margin, rate at grid end, offset at grid end, '
-              'rate grid unresolved, rate refinement undefined, weak motion, breakpoint location uncertain); '
-              'they never withhold a correction. '
+              f'({SHARED_FLAGS}); they never withhold a correction. '
               'common_mode: what both feet share (steps at the same time and of the same size, or the same large '
               'offset), with the verdict of the walkway on which side moved (attribution).',
 }

@@ -63,10 +63,9 @@ corrected times by a cubic spline.
 
 Status and flags (decide_status())
 ---------------------------------
-Every fitted correction is applied. A foot with a quality flag (low NCC, small margin, rate at grid end, offset
-at grid end, rate grid unresolved, rate refinement undefined, weak motion or uncertain breakpoint location) is
-flagged: another lag, typically a stride off, fits almost as well, the fit runs into its grid, the motion is weak
-or brief, or the rate refinement lacks sufficient or defined support.
+Every fitted correction is applied. A foot with any shared quality flag from
+fitting.quality_flags() is flagged: another lag, typically a stride off, fits almost as well, the fit runs into
+its grid, the motion is weak or brief, or the rate refinement lacks sufficient or defined support.
 The two insoles are independent clocks, so a step or a large offset both feet share (common_mode()) has a shared
 cause, both insoles or the Xsens / walkway clock; the walkway tells which (attribute()), and only an Xsens
 that moved is flagged. The other flags: a walkway check whose NCC drops markedly after the correction, an Xsens

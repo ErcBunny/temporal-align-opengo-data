@@ -71,10 +71,9 @@ def index_notes(n_takes, out_dir, alignment):
             f'{S.OMC_GLITCH_FRAMES} frames by more than {S.OMC_GLITCH_M * 100:g} cm or jumping more than '
             f'{S.OMC_JUMP_M * 100:g} cm in one frame (left out with their margin from '
             'the pairs whose reference uses the joint).',
-            f'Flags, per pair: <i>low NCC</i> (corrected NCC below {S.QUALITY_MIN_NCC:g}), <i>small margin</i> (NCC '
-            f'margin below {S.QUALITY_MIN_MARGIN:g}), <i>rate at grid end</i> (a segment’s rate plateau reaches '
-            'an end of its grid), <i>offset at grid end</i> (the offset plateau reaches the correction grid end; '
-            'the fit may be truncated), <i>foot pose off</i> (the '
+            'Flags, per pair: the shared quality flags '
+            f'{", ".join(f"<i>{name}</i>" for name in fitting.QUALITY_FLAG_NAMES)} (see the alignment metadata), '
+            '<i>foot pose off</i> (the '
             f'skeleton’s foot stands more than {S.QUALITY_MAX_PITCH_DEV_DEG:g}° off its subject’s '
             'other takes: solved in another pose for much of the take, so the acc reference point, fixed to the '
             'skeleton’s foot, is misplaced and its NCC low; the take’s page compares it with the ball '
