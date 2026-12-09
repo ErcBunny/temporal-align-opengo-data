@@ -49,8 +49,9 @@ more packages than the audit strictly needs.
 
 #### macOS (Apple Silicon)
 
-The audits also run on Apple Silicon through PyTorch's Metal (MPS) backend. `environment.yml` is a
-Linux/CUDA export, so its CUDA and Triton pins do not apply there; use a native `osx-arm64` environment
+The audits also run on Apple Silicon through PyTorch's Metal (MPS) backend. Running the audits on macOS is
+not recommended because MPS remains considerably slower than CUDA. `environment.yml` is a Linux/CUDA
+export, so its CUDA and Triton pins do not apply there; use a native `osx-arm64` environment
 with an MPS-enabled PyTorch build and the same audit dependencies. Select the backend explicitly with
 `AUDIT_DEVICE=mps`; `auto` prefers CUDA, then MPS, then the NumPy CPU path.
 
