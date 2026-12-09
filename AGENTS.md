@@ -7,6 +7,7 @@
 - Notify user about your decisions, steps, and milestones.
 - Always ask questions if you are unsure or need input from users or making assumptions that are gonna shape your implementation.
 - If you have trouble doing some tasks (stuck for a while), stop searching for walkarounds, ask user to provide more info.
+- DO NOT DO WHAT IS NOT ASKED or not necessary. Responding TO-THE-POINT in a timely fashion is much preferred. If you really think some extra effort is worth the time, inform the user and let the user decide.
 
 ## Code changes
 
