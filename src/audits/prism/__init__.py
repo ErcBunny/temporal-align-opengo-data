@@ -57,7 +57,7 @@ Figure (top to bottom)
    foot's correction), then | insole - OMC | of |acc| of both feet before / after
 2. Feet breakpoint search: per foot, the residual removed by a split at each frame, one curve per
    split test over its segment (lighter = later); filled dot: breakpoint (including one re-accepted across the
-   feet), hollow: best split rejected;
+   feet), hollow: rejected split;
    right below, on the same tint, the same search on the feet as corrected (each sensor sample against
    the reference at its corrected time, drawn at the corrected times): a breakpoint it still finds is a
    step the correction did not take up

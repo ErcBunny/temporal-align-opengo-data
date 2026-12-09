@@ -12,6 +12,7 @@ sys.path.insert(0, str(ROOT / 'src'))
 import numpy as np
 from unittest.mock import patch
 from audit_core import accel, fitting, runner, sigproc
+from audit_core import params as P
 from audit_core.breakpoint_costs import BreakpointCosts
 
 
@@ -57,7 +58,7 @@ def enumerate_split(x, y, lo, use, ref_use, min_count, center, m, a, b, cuts):
         gains.append(1-err/null if good else -np.inf)
         nominated.append((int(shifts[il]),int(shifts[ir])))
         sides.append((lc,rc))
-    j = int(np.argmax(gains))
+    j = sigproc.median_plateau_index(np.array(gains))
     return np.array(gains), *nominated[j], j, sides[j]
 
 
@@ -134,6 +135,41 @@ def test_local_support_gate_excludes_cuts_in_a_sampling_gap():
     np.testing.assert_allclose(gated[0][outside], raw[0][outside], atol=1e-12, rtol=0)
     with pytest.raises(ValueError):
         BreakpointCosts(x, ref, lo, use, ref_use, min_count, local_fraction=1.5)
+
+
+def test_median_plateau_selection_removes_spikes_and_centres_plateaus():
+    """The filtered maximum's first exactly tied run is taken at its midpoint; filtering drops a spike."""
+    v = np.full(101, .1)
+    v[30:41], v[60] = .5, .9
+    assert sigproc.median_plateau_index(v, 2) == 35
+    assert sigproc.median_plateau_index(v, 0) == 60
+    two = np.full(21, .2)
+    two[2:5] = two[14:17] = .7
+    assert sigproc.median_plateau_index(two, 1) == 3
+    even = np.full(10, 0.)
+    even[2:6] = 1.
+    assert sigproc.median_plateau_index(even, 0) == 4
+    assert sigproc.median_plateau_index(np.full(9, -np.inf), 2) == 0
+
+
+def test_binary_segmentation_passes_the_configured_median_window():
+    """The split receives half the configured window in frames, rounded to the nearest frame."""
+    calls = []
+
+    class Costs:
+        def split(self, center, m, a, b, k, median_half=0):
+            calls.append(median_half)
+            gain = np.zeros(len(k))
+            gain[5] = 1.
+            return gain, 0, 0, 5
+
+        def best(self, center, m, a, b):
+            return center
+
+    with P.scope(dict(CP_MAX_SHIFT_S=.2, CP_MIN_SPLIT_S=1., CP_MIN_GAIN=.2, CP_MIN_SHIFT_MS=40.,
+                      CP_MIN_SIDE_NCC=.5, CP_MEDIAN_WINDOW_S=.5)):
+        fitting.binary_segmentation(Costs(), lambda a, b, s: 1., 1000, np.arange(1001) / 100, 100.)
+    assert calls == [25]
 
 
 def test_minimum_common_and_degenerate_cases():

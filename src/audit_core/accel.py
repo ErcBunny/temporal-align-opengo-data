@@ -447,8 +447,8 @@ class _RemoteCosts:
     def __init__(self, key):
         self.key = key
 
-    def split(self, center, m, a, b, k):
-        return client().call('split', self.key, center, m, a, b, np.asarray(k))
+    def split(self, center, m, a, b, k, median_half=0):
+        return client().call('split', self.key, center, m, a, b, np.asarray(k), median_half)
 
     def best(self, center, m, a, b):
         return client().call('best', self.key, center, m, a, b)
@@ -470,8 +470,8 @@ class _RemoteNccBest:
     def __init__(self, key):
         self.key = key
 
-    def split(self, residual, center, m, a, b, k):
-        return client().call('ncc_split_on_residual', self.key, center, m, a, b, np.asarray(k))
+    def split(self, residual, center, m, a, b, k, median_half=0):
+        return client().call('ncc_split_on_residual', self.key, center, m, a, b, np.asarray(k), median_half)
 
     def best(self, center, m, a, b):
         return client().call('ncc_best_on_residual', self.key, center, m, a, b)

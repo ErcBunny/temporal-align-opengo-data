@@ -89,12 +89,13 @@ def binary_segmentation(costs, side_ncc, L, t, fps, details=None):
 
     In a segment, each candidate side selects its NCC-maximizing shift. A cut is eligible only when each
     side's nominated shift has at least CP_LOCAL_SUPPORT_FRACTION of its min_common_s-long window adjacent
-    to the cut as common samples, so a cut inside a sampling gap is not nominated. The split k with the
-    largest common-sample SSE drop is a breakpoint when it removes >= CP_MIN_GAIN of the
-    minimum constant-lag SSE on that same frozen sample set, the shift jumps by >=
-    CP_MIN_SHIFT_MS, both sides are >= CP_MIN_SPLIT_S long and both reach an NCC >= CP_MIN_SIDE_NCC at
-    their best shift (a smaller residual alone can also be a waveform the shift does not explain); then
-    both sides are searched again.
+    to the cut as common samples, so a cut inside a sampling gap is not nominated. The gain curve is
+    median-filtered with a centre-anchored window of CP_MEDIAN_WINDOW_S, and the selected cut is the
+    midpoint of the first plateau of exactly equal filtered maxima. That cut is a breakpoint when its
+    unfiltered gain removes >= CP_MIN_GAIN of the minimum constant-lag SSE on the same frozen sample set,
+    the shift jumps by >= CP_MIN_SHIFT_MS, both sides are >= CP_MIN_SPLIT_S long and both reach an
+    NCC >= CP_MIN_SIDE_NCC at their best shift (a smaller residual alone can also be a waveform the shift
+    does not explain); then both sides are searched again.
     Shifts are searched within +/- CP_MAX_SHIFT_S of the segment's own center: 0 for the whole take,
     then the best shift its side had in the parent's split, so breakpoints can add up beyond that range.
     Finally every segment is refitted around its shift and breakpoints whose neighbouring shifts differ
@@ -105,6 +106,8 @@ def binary_segmentation(costs, side_ncc, L, t, fps, details=None):
     parallel to ``tests``, each test's nominated side lags (before, after)."""
     m = int(round(P.CP_MAX_SHIFT_S * fps))
     seg = int(round(P.CP_MIN_SPLIT_S * fps))
+    # Odd frame window nearest the configured duration; 0 leaves the raw curve.
+    median_half = max(0, int(P.CP_MEDIAN_WINDOW_S * fps / 2 + 0.5))
     ms = lambda s: s * 1000 / fps
 
     tests, gains, center_at, todo = [], {}, {0: 0}, [(0, L, 0, 1)]
@@ -113,7 +116,7 @@ def binary_segmentation(costs, side_ncc, L, t, fps, details=None):
         if b - a < 2 * seg:
             continue
         k = np.arange(a + seg, b - seg + 1)
-        gain, s1, s2, j = costs.split(center, m, a, b, k)
+        gain, s1, s2, j = costs.split(center, m, a, b, k, median_half)
         if details is not None:
             details.append((int(s1), int(s2)))
         cut = int(k[j])
@@ -901,7 +904,7 @@ def reaccept(tests, breakpoints, shifts, candidate_shifts, forced, fit, fps, *, 
     """Insert rejected search candidates into the selected model and refit it.
 
     A pair search nominates side lags for every test, but selection only keeps some cuts. ``forced``
-    names other tests to apply: their cut times, from the candidate's own best split, are inserted with
+    names other tests to apply: their cut times, from the candidate's own chosen split, are inserted with
     the nominated side lags as the two entering shifts, and the correction is fitted again. The three
     selection gates are deliberately not re-run: the confirmed breakpoint of the companion pair is the
     evidence. The misfit rule is still evaluated and recorded, but its rejection cannot remove the cut.

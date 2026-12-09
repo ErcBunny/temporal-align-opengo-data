@@ -99,7 +99,7 @@ def direct_split(ins, ref, lo, data, center, m, a, b, cuts):
         left.append(sl)
         right.append(sr)
     gain = np.array(gain)
-    j = int(gain.argmax())
+    j = sigproc.median_plateau_index(gain)
     return gain, int(left[j]), int(right[j]), j
 
 

@@ -45,6 +45,7 @@ breakpoints:
   min_search_s: 2
   min_shift_ms: 40
   min_gain: 0.2
+  median_window_s: 0.25  # centred median-filter window on the split gain before the cut is chosen (s)
   min_common_s: 1.0
   local_support_fraction: 0.75  # each cut needs this fraction of min_common_s as common support in the window beside it
   min_split_s: 3

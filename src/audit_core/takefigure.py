@@ -50,7 +50,7 @@ def percentile_ylim(p):
 
 def split_tests(p, name, tests, tag=''):
     """One pair's split tests (fitting.find_breakpoints()) on a breakpoint-search panel: a curve per test,
-    lighter = deeper, and a dot at its best split (filled: accepted). Invalid
+    lighter = deeper, and a dot at its chosen split (filled: accepted). Invalid
     split gains remain nonfinite here; the renderer shows those samples as gaps."""
     depths = set()
     for depth, tk, gain, tb, gb, ok in tests:

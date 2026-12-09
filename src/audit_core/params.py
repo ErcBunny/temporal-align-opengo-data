@@ -42,6 +42,7 @@ EDGE_S: float
 MIN_SEARCH_S: float
 CP_MIN_SHIFT_MS: float
 CP_MIN_GAIN: float
+CP_MEDIAN_WINDOW_S: float
 CP_MIN_COMMON_S: float
 CP_LOCAL_SUPPORT_FRACTION: float
 CP_MIN_SPLIT_S: float

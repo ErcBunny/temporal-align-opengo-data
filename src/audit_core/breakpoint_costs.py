@@ -5,9 +5,10 @@ own valid pairs. For that candidate, the whole nomination and the piecewise mode
 must both cover every evaluation sample. A cut is eligible only when each side's
 nominated lag has enough common support in the window adjacent to the cut
 (local_fraction of min_count), so a cut inside a sampling gap is not nominated.
-The null is then refitted by minimum SSE
-among constant lags covering that entire frozen set. Reference times need not stay
-inside the sensor side's numeric time interval. NumPy and the shared CUDA server
+The null is then refitted by minimum SSE among constant lags covering that entire frozen set.
+The cut is chosen on the gain curve after a centre-anchored median filter: the first maximum
+plateau of the filtered curve is taken at its midpoint. Reference times need not stay inside the
+sensor side's numeric time interval. NumPy and the shared CUDA server
 use the same calculations; the reference and sensor retain independent masks.
 """
 
@@ -15,6 +16,8 @@ from collections import OrderedDict
 import sys
 
 import numpy as np
+
+from .sigproc import median_plateau_index
 
 
 class BreakpointCosts:
@@ -346,10 +349,12 @@ class BreakpointCosts:
             null = null.values
         return null, le + re, lc, rc, ln, rn
 
-    def split(self, center, m, a, b, k):
+    def split(self, center, m, a, b, k, median_half=0):
+        """Gains at the cuts ``k``, each side at its best lag; the chosen index follows
+        sigproc.median_plateau_index() on the gain curve."""
         node = self._region(a, b)
         try:
-            result, s0 = node._split_node(center, m, np.asarray(k, np.int64) - a)
+            result, s0 = node._split_node(center, m, np.asarray(k, np.int64) - a, median_half)
             # s0 is the whole-node maximum NCC on each lag's own real pairs,
             # exactly the objective of an uncached best() for this key. It is
             # NOT the minimum-SSE null refit on a cut's common samples. Preserve
@@ -361,7 +366,7 @@ class BreakpointCosts:
         finally:
             node._window_key, node._window_data = None, None
 
-    def _split_node(self, center, m, k):
+    def _split_node(self, center, m, k, median_half=0):
         a, b = 0, self.n
         shifts, pre, valid, error = self.window(center, m)
         cuts = self.array(k)
@@ -399,7 +404,8 @@ class BreakpointCosts:
         if near is not None:
             good = good & near
         gain = self.xp.where(good, 1. - split / self.xp.where(good, null, 1.), -float('inf'))
-        j = int(gain.argmax())
+        gain = self.numpy(gain)
+        j = median_plateau_index(gain, median_half)
         s1, s2, cut = int(shifts[il[j]]), int(shifts[ir[j]]), int(k[j])
         self._last_sides = {(a, cut, s1): float(lc[j]), (cut, b, s2): float(rc[j])}
-        return (self.numpy(gain), s1, s2, j), s0
+        return (gain, s1, s2, j), s0

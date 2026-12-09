@@ -99,7 +99,7 @@ def build_panels(sig, met, cor):
     p, _ = takefigure.breakpoint_panels(
         panels, 'feet breakpoints', S.BREAKPOINT_GROUP_HEIGHT,
         ('Feet breakpoint search: residual removed by a split at k, per foot',
-         'one curve per split test, lighter = later; filled dot: candidate, hollow: best split rejected',
+         'one curve per split test, lighter = later; filled dot: candidate, hollow: rejected split',
          'a candidate survives the identifiability gate and is kept when it removes '
          f'{S.MIN_MISFIT_REMOVED:.0%} of the misfit 1 - NCC (dashed: kept, dotted: not kept)',
          figures.CHECK_SUBTITLE), {foot: sig[foot]['seg'] for foot in FEET})

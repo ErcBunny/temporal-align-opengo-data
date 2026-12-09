@@ -5,6 +5,8 @@ Real-pair breakpoint estimation uses breakpoint_costs.BreakpointCosts.
 
 import numpy as np
 
+from .sigproc import median_plateau_index
+
 _kernels = None
 
 
@@ -136,7 +138,7 @@ class FusedGpuNccCosts:
             out.append(rho)
         return torch.cat(out)
 
-    def split(self, residual, center, m, a, b, k):
+    def split(self, residual, center, m, a, b, k, median_half=0):
         """Batched interval NCCs on the GPU; only the gain curve and winning lags leave it."""
         from . import accel
 
@@ -206,7 +208,7 @@ class FusedGpuNccCosts:
             best_l, best_r = torch.maximum(best_l, vl), torch.maximum(best_r, vr)
         good = torch.isfinite(best_l) & torch.isfinite(best_r) & torch.isfinite(total) & (total > 0)
         gain = torch.where(good, 1 - (el + er) / total, -torch.inf).cpu().numpy()
-        j = int(np.argmax(gain))
+        j = median_plateau_index(gain, median_half)
         return gain, int(sl[j]), int(sr[j]), j
 
     def best(self, center, m, a, b):

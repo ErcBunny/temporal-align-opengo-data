@@ -73,9 +73,11 @@ with at least min_common_s on each side. A candidate cut is eligible only when e
 has local_support_fraction of its min_common_s-long window adjacent to the cut as common samples, so a
 cut inside a sampling gap is not nominated. The constant-shift null is refitted by minimum SSE among shifts
 covering every common sample. Gain is one minus the split SSE divided by that null SSE, on the same samples;
-the largest gain is tested against min_gain. Both sides must span min_split_s, their common-sample NCC
-must reach min_side_ncc and their shift difference must reach min_shift_ms. Recursion may accumulate shifts
-beyond the initial search radius. Each final segment is refitted by real-pair integer-lag NCC, and adjacent
+candidate cuts are the frames of that gain curve. A centre-anchored median filter of breakpoints.median_window_s
+is applied first, and the selected cut is the midpoint of the first contiguous plateau of exactly equal
+filtered maxima. The unfiltered gain at that cut is tested against min_gain. Both sides must span min_split_s,
+their common-sample NCC must reach min_side_ncc and their shift difference must reach min_shift_ms. Recursion
+may accumulate shifts beyond the initial search radius. Each final segment is refitted by real-pair integer-lag NCC, and adjacent
 segments with less than min_shift_ms shift difference are merged. Different cuts can have different common
 samples: this gain is a within-cut model comparison, not a claim of identical support across every cut.
 

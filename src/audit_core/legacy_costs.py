@@ -6,6 +6,8 @@ expose these objectives to those callers.
 
 import numpy as np
 
+from .sigproc import median_plateau_index
+
 
 def coarse_ncc_costs(ins, omc, fps, sl=None, use=None):
     """Fixed-support integer-lag NCC utility; breakpoint search uses breakpoint_costs()."""
@@ -32,13 +34,14 @@ class CumulativeCosts:
         S = np.arange(center - m, center + m + 1)
         return S, np.array([self.cumulative(s) for s in S])
 
-    def split(self, center, m, a, b, k):
+    def split(self, center, m, a, b, k, median_half=0):
         """The removed fraction of the residual at each split k (array) of [a, b), each side at its best shift
-        within +/- m of ``center``; the best split's index into k and its two sides' shifts."""
+        within +/- m of ``center``; the chosen split's index into k (sigproc.median_plateau_index()) and its
+        two sides' shifts."""
         S, C = self.window(center, m)
         before, after = C[:, k] - C[:, [a]], C[:, [b]] - C[:, k]
         gain = 1 - (before.min(axis=0) + after.min(axis=0)) / (C[:, b] - C[:, a]).min()
-        j = int(np.argmax(gain))
+        j = median_plateau_index(gain, median_half)
         return gain, int(S[np.argmin(before[:, j])]), int(S[np.argmin(after[:, j])]), j
 
     def best(self, center, m, a, b):
@@ -76,7 +79,7 @@ class GpuCosts:
         step = max(1, GPU_CHUNK_ELEMENTS // max(width, 1))
         return [shifts[i:i + step] for i in range(0, len(shifts), step)]
 
-    def split(self, center, m, a, b, k):
+    def split(self, center, m, a, b, k, median_half=0):
         """As fitting.CumulativeCosts.split()."""
         torch = self.torch
         kk = torch.as_tensor(np.asarray(k) - a, device='cuda')
@@ -95,7 +98,7 @@ class GpuCosts:
                 best_a, s_a = torch.where(ua, va, best_a), torch.where(ua, shifts[ia], s_a)
                 total = torch.minimum(total, vt)
         gain = (1 - (best_b + best_a) / total).cpu().numpy()
-        j = int(np.argmax(gain))
+        j = median_plateau_index(gain, median_half)
         return gain, int(s_b[j]), int(s_a[j]), j
 
     def best(self, center, m, a, b):

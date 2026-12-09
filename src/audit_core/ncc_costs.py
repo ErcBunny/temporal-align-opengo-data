@@ -9,6 +9,7 @@ Undefined correlations are unavailable; an interval with none retains its search
 import numpy as np
 
 from .ncc_best_gpu import FusedGpuNccCosts as GpuNccCosts
+from .sigproc import median_plateau_index
 
 
 def _prefix(x):
@@ -58,8 +59,9 @@ class NumpyNccCosts:
         out = np.where((n >= 2) & (den > 0) & np.isfinite(rho), np.clip(rho, -1, 1), -np.inf)
         return out[:, 0] if scalar else out
 
-    def split(self, residual, center, m, a, b, k):
-        """NCC-optimal side lags, scored against the minimum whole-segment SSE."""
+    def split(self, residual, center, m, a, b, k, median_half=0):
+        """NCC-optimal side lags, scored against the minimum whole-segment SSE; the cut follows
+        sigproc.median_plateau_index() on the gain curve."""
         shifts, C = residual.window(center, m)
         total = (C[:, b] - C[:, a]).min()
         gain = np.full(len(k), -np.inf)
@@ -77,7 +79,7 @@ class NumpyNccCosts:
             if np.isfinite(total) and total > 0:
                 gain[start:stop] = np.where(good, 1 - error / total, -np.inf)
             left[start:stop], right[start:stop] = shifts[il], shifts[ir]
-        j = int(gain.argmax())
+        j = median_plateau_index(gain, median_half)
         return gain, int(left[j]), int(right[j]), j
 
     def best(self, center, m, a, b):

@@ -208,6 +208,7 @@ BREAKPOINTS = {
     'min_search_s': ('MIN_SEARCH_S', float),
     'min_shift_ms': ('CP_MIN_SHIFT_MS', float),
     'min_gain': ('CP_MIN_GAIN', float),
+    'median_window_s': ('CP_MEDIAN_WINDOW_S', float),
     'min_common_s': ('CP_MIN_COMMON_S', float),
     'local_support_fraction': ('CP_LOCAL_SUPPORT_FRACTION', float),
     'min_split_s': ('CP_MIN_SPLIT_S', float),
@@ -320,7 +321,7 @@ def load(path, settings_spec, run_spec):
                 'RATE_PLATEAU_TOL', 'ELLIPSE_FIT_DROP')
     nonnegative = ('EDGE_S', 'MIN_ACTIVE_S', 'GLITCH_WINDOW_S', 'GLITCH_SIGMAS', 'IMU_LOWPASS_HZ',
                    'PEAK_TIE_TOL', 'MERGE_MAX_STEP_MS', 'MERGE_MAX_NCC_LOSS', 'REACCEPT_WINDOW_S',
-                   'NCC_MAXLAG_S', 'DROPOUT_MARGIN_S')
+                   'NCC_MAXLAG_S', 'DROPOUT_MARGIN_S', 'CP_MEDIAN_WINDOW_S')
     for key in positive + nonnegative:
         if key in settings and (not np.isfinite(settings[key]) or
                 (settings[key] <= 0 if key in positive else settings[key] < 0)):

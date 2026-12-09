@@ -81,6 +81,30 @@ def hampel_steps(s, fps, *, rotation_invariant=None):
     return np.where(glitch[:, None], med, v).reshape(s.shape)
 
 
+def median_plateau_index(values, half=0):
+    """Index of the peak of ``values`` after a centre-anchored median filter with half-width ``half``.
+
+    Each filtered value is the median of the 2*half+1 values centred on it, the curve reflected beyond
+    either end. Non-finite values are unavailable and enter the filter as -inf. The maximum of the
+    filtered curve is taken over its first contiguous run of exactly equal values, at the midpoint of that
+    run (an even run takes the upper middle index). Without a finite value the first index is returned."""
+    v = np.asarray(values, float)
+    if not len(v):
+        return 0
+    v = np.where(np.isfinite(v), v, -np.inf)
+    if half > 0:
+        v = median_filter(v, size=2 * half + 1, mode='reflect')
+    i = int(np.argmax(v))
+    if not np.isfinite(v[i]):
+        return 0
+    a, b = i, i
+    while a > 0 and v[a - 1] == v[i]:
+        a -= 1
+    while b < len(v) - 1 and v[b + 1] == v[i]:
+        b += 1
+    return (a + b + 1) // 2
+
+
 def deglitched(x, fps, *, rotation_invariant=None):
     """A position path ``x`` (n or (n, 3)) with its frame steps passed through hampel_steps() and integrated
     again from x[0]: a jump of the fit leaves no step (the path after it is shifted, which no derivative

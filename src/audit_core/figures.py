@@ -182,7 +182,7 @@ def correction_note(r):
     return f'{segs} · NCC {r["ncc"][0]:.3f} → {r["ncc"][1]:.3f} · margin {r["margin"]:.2f}'
 
 
-BREAKPOINT_SUBTITLE = 'one curve per split test, lighter = later; filled dot: breakpoint, hollow: best split rejected'
+BREAKPOINT_SUBTITLE = 'one curve per split test, lighter = later; filled dot: breakpoint, hollow: rejected split'
 CHECK_SUBTITLE = 'after correction: the same search at the corrected times; filled dot: a step the correction missed'
 
 
