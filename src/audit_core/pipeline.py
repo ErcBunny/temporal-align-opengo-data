@@ -37,6 +37,7 @@ class Selection(NamedTuple):
     compare: object = None
     finalize: object = None
     fps: float | None = None
+    whole_shift: object = None
 
 
 def evaluator(sensor, reference, fps, decision_use, *, use=None, ref_use=None,
@@ -91,25 +92,33 @@ def compare_candidates(sensor, fps, first, second, *, native_frame_origin=0):
 
 
 def select_candidates(tests, breakpoints, shifts, fit, *, sensor, fps, native_frame_origin=0,
-                      compare=None, candidate_shifts=None):
-    """Merge drift candidates, drop unidentified boundaries, and compare one-vs-many on common decision support."""
+                      compare=None, candidate_shifts=None, whole_shift=None):
+    """Merge drift candidates, drop unidentified boundaries, and compare one-vs-many on common decision support.
+
+    ``whole_shift(a, b)`` re-searches the constant integer lag of frames ``a:b``
+    by real-pair NCC for every merged or one-segment refit; without it those
+    refits keep the longer adjacent segment's fitted line at the merged centre.
+    """
     if compare is None:
         compare = lambda first, second: compare_candidates(sensor, fps, first, second,
                                                            native_frame_origin=native_frame_origin)
     comparisons = []
     breakpoints, shifts, best = fitting.merge_drift(tests, breakpoints, shifts, fit,
-                                                  compare=compare, comparisons=comparisons)
+                                                  compare=compare, comparisons=comparisons,
+                                                  whole_shift=whole_shift)
     # merged_breakpoints keeps its drift-merge meaning; identifiability vetoes
     # are recorded separately in selection_comparisons.
     merged = list(breakpoints)
     breakpoints, shifts, best = fitting.identifiability_gate(tests, breakpoints, shifts, best, fit,
-                                                          compare=compare, comparisons=comparisons)
+                                                          compare=compare, comparisons=comparisons,
+                                                          whole_shift=whole_shift)
     breakpoints, shifts, best, check = fitting.misfit_check(tests, breakpoints, shifts, best, fit,
-                                                         compare=compare, comparisons=comparisons)
+                                                         compare=compare, comparisons=comparisons,
+                                                         whole_shift=whole_shift)
     if comparisons:
         best = PairEvaluation(dict(best[0], selection_comparisons=comparisons), *best[1:])
     return Selection(tests, breakpoints, shifts, best, check, merged,
-                     candidate_shifts=candidate_shifts)
+                     candidate_shifts=candidate_shifts, whole_shift=whole_shift)
 
 
 def fit_pair(sensor, reference, fps, decision_use, *, use=None, ref_use=None,
@@ -121,7 +130,8 @@ def fit_pair(sensor, reference, fps, decision_use, *, use=None, ref_use=None,
     Dataset adapters supply clock conversions and original validity masks.
     Coarse proposals keep each candidate's own support. Identifiability vetoes
     use each fitted candidate's own diagnostics; only concrete map comparisons
-    use their common decision samples.
+    use their common decision samples. Every merged or one-segment fallback is
+    anchored by a constant integer-lag NCC search over its interval.
     ``proposals`` permits an adapter to retain proposals for clock-specific output;
     a fourth item supplies the candidates' side lags. ``clock`` maps this pair's
     search time to the common time of its complementary pair (default identity).
@@ -142,9 +152,24 @@ def fit_pair(sensor, reference, fps, decision_use, *, use=None, ref_use=None,
             details = None
     compare = lambda first, second: compare_candidates(sensor, fps, first, second,
                                                        native_frame_origin=native_frame_origin)
+    # Adapters supplying their own proposals may provide only the fit window.
+    search_window = (search_sl if search_sl is not None else
+                     fit_sl if fit_sl is not None else sigproc.breakpoint_scored(len(sensor), fps))
+
+    def whole_shift(a, b):
+        """The constant integer lag (ms) of frames ``a:b`` by real-pair NCC."""
+        lo = max(int(a), int(search_window.start), 0)
+        hi = min(int(b), int(search_window.stop), len(sensor))
+        if hi - lo < 2:
+            lo, hi = max(int(a), 0), min(int(b), len(sensor))
+        if hi - lo < 2:
+            return 0.
+        return fitting.best_constant_shift(sensor, reference, fps, sl=slice(lo, hi),
+                                           use=use, ref_use=ref_use)
+
     selected = select_candidates(*proposals, fit, sensor=sensor, fps=fps,
                                  native_frame_origin=native_frame_origin, compare=compare,
-                                 candidate_shifts=details)
+                                 candidate_shifts=details, whole_shift=whole_shift)
 
     def finalize(selection):
         selection.best.correction['breakpoint_locations'] = fitting.breakpoint_locations(
@@ -213,7 +238,8 @@ def reaccept_groups(selections, *, groups, window_s):
             tests, bps, shifts, best, check = fitting.reaccept(
                 tests, selected.breakpoints, selected.shifts,
                 selected.candidate_shifts, forced, selected.refit, selected.fps,
-                compare=selected.compare, comparisons=comparisons)
+                compare=selected.compare, comparisons=comparisons,
+                whole_shift=selected.whole_shift)
             if best is None:
                 continue
             accepted = {float(c['candidate_time_s']) for c in comparisons if c.get('stage') == 'reaccept'}

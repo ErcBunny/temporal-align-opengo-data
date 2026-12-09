@@ -84,13 +84,14 @@ samples: this gain is a within-cut model comparison, not a claim of identical su
 The shifts are constant
 per segment, so a long take's steady drift alone can split it: after the correction, a breakpoint whose step
 is below merge_max_step_ms and without which the corrected NCC drops by no more than merge_max_ncc_loss is
-merged (smallest step first, the merged segment searched around its longer part's line; fitting.merge_drift()).
+merged (smallest step first, the merged interval's constant integer lag re-searched by NCC; fitting.merge_drift()).
 A boundary next to an inactive segment, a weak-motion segment, or a segment whose active rate plateau reaches
 its search-grid end is dropped unconditionally (fitting.identifiability_gate()): corrected NCC cannot make an
-unidentified fit evidence of a timing change.
+unidentified fit evidence of a timing change; its merged interval is anchored by the same constant
+integer-lag NCC re-search.
 The breakpoints left are kept only if they remove at least min_misfit_removed of the misfit 1 - NCC of the pair
-as one segment (fitting.misfit_check()): splitting must explain clearly more than a drift does. A perfect
-one-segment fit has no misfit to remove and keeps no breakpoints. Each candidate pair is scored on
+as one segment, its constant integer lag re-searched (fitting.misfit_check()): splitting must explain clearly
+more than a drift does. A perfect one-segment fit has no misfit to remove and keeps no breakpoints. Each candidate pair is scored on
 the intersection of its original decision masks, with finite sensor/reference values, at least
 max(2, ceil(min_common_s * fps)) frames, and channel demeaning on that same sample set.
 An insufficient or undefined comparison keeps the current model. Its sample identities, counts,

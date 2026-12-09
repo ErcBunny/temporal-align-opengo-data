@@ -43,6 +43,7 @@ Castellaz 在作者同步固定的 100 Hz MVN 网格上直接查询，鞋垫与 
 决策窗口只由传感器本身决定。参考是否可用，按每个候选的实际查询时间确定；
 分段精搜后，若相邻任一段不可计算、标记 weak motion，或 active rate 平台触及搜索网格边界，则删除该断点，不进入后续比较。
 merge/misfit 使用剩余断点两个候选的共同样本，无法比较时保留当前候选。
+合并或整段回退时，进入精搜的 shift 由该区间内 sensor 与 reference 的整数 lag NCC 重搜得到，不用相邻分段的拟合线外推。
 互补成对成员（两只脚）都完成选择后，若某成员已确认的断点在另一成员 ±`breakpoints.reaccept_window_s` 内没有已确认断点，
 则在该窗口内重新接受另一成员 residual removed 最大的被拒候选；已确认断点即证据，因此不重跑 merge、可辨识性与 misfit 闸门，
 misfit 结果仍记录但不能删除该断点。

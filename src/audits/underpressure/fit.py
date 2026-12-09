@@ -76,8 +76,9 @@ def segmentation(s, tx, fps, *, selection_only=False):
     splitting only a drift are merged (fitting.merge_drift()); boundaries next to an unidentified segment
     are dropped (fitting.identifiability_gate()); those left are kept only if they remove enough of the
     misfit of the foot as one segment (fitting.misfit_check(); per segment an offset at its centre and a
-    clock rate, maximizing its NCC). Each segment's offset is refined around the search shift of the stretch it
-    lies in; an uncomputable segment retains its own entering coarse shift. The
+    clock rate, maximizing its NCC). Each segment's offset is refined around the entering shift of the stretch
+    it lies in (re-searched across a merged interval); an uncomputable segment retains its own entering
+    coarse shift. The
     rate is the correction of the official map's. The frames the repaired time axis put back are left out
     of every fit and metric.
 

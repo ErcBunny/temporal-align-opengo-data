@@ -106,11 +106,23 @@ def test_pair_pipeline_matches_explicit_common_support_selection(gapped):
             return dict(status='ok', ncc=[pipeline.sigproc.ncc0(ins[common], fit[3][common])
                                          for fit in (first, second)])
 
+        edge = pipeline.sigproc.breakpoint_scored(len(ins), fps)
+
+        def whole_shift(a, b):
+            lo, hi = max(int(a), edge.start), min(int(b), edge.stop)
+            if hi - lo < 2:
+                lo, hi = int(a), int(b)
+            return fitting.best_constant_shift(ins, ref, fps, sl=slice(lo, hi),
+                                               use=sensor, ref_use=reference)
+
         # Keep the comparison oracle independent of the pipeline's support implementation.
         tests, cuts, shifts = fitting.find_breakpoints(ins, ref, fps, use=sensor, ref_use=reference)
-        cuts, shifts, best = fitting.merge_drift(tests, cuts, shifts, legacy_fit, compare=compare)
-        cuts, shifts, best = fitting.identifiability_gate(tests, cuts, shifts, best, legacy_fit, compare=compare)
-        cuts, shifts, best, check = fitting.misfit_check(tests, cuts, shifts, best, legacy_fit, compare=compare)
+        cuts, shifts, best = fitting.merge_drift(tests, cuts, shifts, legacy_fit, compare=compare,
+                                                 whole_shift=whole_shift)
+        cuts, shifts, best = fitting.identifiability_gate(tests, cuts, shifts, best, legacy_fit,
+                                                          compare=compare, whole_shift=whole_shift)
+        cuts, shifts, best, check = fitting.misfit_check(tests, cuts, shifts, best, legacy_fit,
+                                                         compare=compare, whole_shift=whole_shift)
         selected = pipeline.fit_pair(ins, ref, fps, decision, use=sensor, ref_use=reference)
         assert selected.breakpoints == cuts and selected.shifts == shifts and selected.check == check
         for key in ('offsets', 'rates', 'centres', 'fit_status', 'fine_samples'):

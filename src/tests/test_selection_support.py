@@ -57,6 +57,70 @@ def test_misfit_rejects_sample_deletion_disguised_as_improvement():
     assert events[0]['candidate_frames'] == [1000, 700]
 
 
+def test_fallback_shift_prefers_the_whole_interval_search():
+    corr = dict(segs=[(0, 500), (500, 1000)], offsets=[5., 45.], rates=[100., 900.],
+                centres=[2.5, 7.5])
+    seen = []
+    assert fitting.fallback_shift(
+        corr, [0, 1], lambda a, b: (seen.append((a, b)), 12.5)[1]) == 12.5
+    assert seen == [(0, 1000)]
+    longest = max([0, 1], key=lambda k: corr['segs'][k][1] - corr['segs'][k][0])
+    old = fitting.line_at(corr, longest, fitting.merged_centre(corr, [0, 1]))
+    assert fitting.fallback_shift(corr, [0, 1], lambda a, b: float('nan')) == old
+
+
+def test_identifiability_merge_researches_the_interval_lag():
+    rng = np.random.default_rng(17)
+    x = rng.normal(size=(1000, 2))
+    use = np.ones(len(x), bool)
+    best = evaluation(x, x.copy(), use, True, weak=(0,))
+    one = evaluation(x, x.copy(), use, False)
+    captured = []
+    def fit(cuts, entering):
+        captured.append((list(cuts), list(entering)))
+        return one
+    tests = [[0, None, None, 5., None, True]]
+    cuts, shifts, chosen = fitting.identifiability_gate(
+        tests, [(5.,)], [0., 0.], best, fit, comparisons=[],
+        whole_shift=lambda a, b: 37.5)
+    assert cuts == [] and shifts == [37.5] and chosen is one
+    assert captured == [([], [37.5])]
+
+
+def test_merge_drift_researches_the_interval_lag():
+    rng = np.random.default_rng(19)
+    x = rng.normal(size=(1000, 2))
+    use = np.ones(len(x), bool)
+    best = evaluation(x, x.copy(), use, True)
+    merged = evaluation(x, x.copy(), use, False)
+    def fit(cuts, entering):
+        return best if cuts else merged
+    cuts, shifts, chosen = fitting.merge_drift(
+        [], [(5.,)], [0., 0.], fit, comparisons=[],
+        whole_shift=lambda a, b: -12.5)
+    assert cuts == [] and shifts == [-12.5] and chosen is merged
+
+
+def test_misfit_single_segment_researches_the_interval_lag():
+    rng = np.random.default_rng(23)
+    x = rng.normal(size=(1000, 2))
+    use = np.ones(len(x), bool)
+    best = evaluation(x, x.copy(), use, True)
+    one = evaluation(x, x.copy(), use, False)
+    captured = []
+    def fit(cuts, entering):
+        captured.append(list(entering))
+        return one
+    tests = [[0, None, None, 5., None, True]]
+    cuts, shifts, _, _ = fitting.misfit_check(
+        tests, [(5.,)], [0., 0.], best, fit,
+        compare=lambda a, b: dict(status='ok', ncc=[one.ncc, best.ncc]),
+        whole_shift=lambda a, b: 21.)
+    assert captured == [[21.]]
+    if cuts == []:
+        assert shifts == [21.]
+
+
 @pytest.mark.parametrize('flags,reason', [
     ({'weak': (0,)}, 'weak motion'),
     ({'rate_end': (1,)}, 'rate plateau at grid end'),

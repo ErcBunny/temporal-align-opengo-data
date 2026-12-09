@@ -19,7 +19,9 @@ SELECTION_POLICY = (
     'excluding non-finite sensor/reference values. Both NCCs use the same sensor frames, with '
     'channel demeaning on that common set. It needs at least max(2, ceil(breakpoints.min_common_s * fps)) '
     'frames. Insufficient support or undefined NCC leaves the current model unchanged. Candidate fits '
-    'retain their estimation samples; reporting guards are not used for selection. A boundary is '
+    'retain their estimation samples; reporting guards are not used for selection. When a merge or the '
+    'one-segment misfit model is refitted, its entering shift is re-searched as that interval\'s constant '
+    'integer lag by NCC, not extrapolated from an adjacent segment\'s fitted line. A boundary is '
     'dropped when either adjacent fitted segment is inactive, has weak motion, or, if active, has a '
     'rate plateau at a search-grid end; a higher corrected NCC cannot make an unidentified fit evidence '
     'of a timing change. After both members of a complementary pair are selected, a confirmed boundary '
@@ -99,7 +101,8 @@ def binary_segmentation(costs, side_ncc, L, t, fps, details=None):
     Shifts are searched within +/- CP_MAX_SHIFT_S of the segment's own center: 0 for the whole take,
     then the best shift its side had in the parent's split, so breakpoints can add up beyond that range.
     Finally every segment is refitted around its shift and breakpoints whose neighbouring shifts differ
-    by < CP_MIN_SHIFT_MS are dropped (a merged segment is refitted around its longer part's shift).
+    by < CP_MIN_SHIFT_MS are dropped (a merged segment's constant lag is re-searched around its longer
+    part's shift).
     Returns the tests (depth, times, removed fraction over the segment, best time, its removed
     fraction, accepted), the breakpoints (time s, shift before ms, shift after ms, removed fraction) and
     the best shift (ms) of each final segment, also when there is no breakpoint. ``details`` receives,
@@ -743,17 +746,37 @@ def merged_centre(corr, segs):
     return sum(corr['centres'][k] * n for k, n in zip(segs, lens)) / sum(lens)
 
 
-def merge_drift(tests, breakpoints, shifts, fit, *, compare=None, comparisons=None):
+def fallback_shift(corr, segs, whole_shift=None):
+    """The entering offset (ms) of a merged or one-segment model.
+
+    With ``whole_shift``, re-search the merged interval's constant integer lag
+    by real-pair NCC (best_constant_shift()) between the first segment's start
+    and the last segment's end. Otherwise retain the historical anchor: the
+    longer part's fitted line at the merged centre, which can lie beyond the
+    offsets searched when the rate is large.
+    """
+    segs = list(segs)
+    if whole_shift is not None:
+        a, b = int(corr['segs'][segs[0]][0]), int(corr['segs'][segs[-1]][1])
+        value = whole_shift(a, b)
+        if value is not None and np.isfinite(value):
+            return float(value)
+    longest = max(segs, key=lambda k: corr['segs'][k][1] - corr['segs'][k][0])
+    return line_at(corr, longest, merged_centre(corr, segs))
+
+
+def merge_drift(tests, breakpoints, shifts, fit, *, compare=None, comparisons=None, whole_shift=None):
     """The breakpoints that are a change of rate only, merged. The breakpoint search gives each segment a
     constant shift, so over a long take a steady clock drift alone can pass its tests (each half its own
     shift); the correction then fits each segment's rate and the two lines meet. A breakpoint whose step
     (breakpoint_steps()) is below MERGE_MAX_STEP_MS, and without which the corrected NCC drops by no more
-    than MERGE_MAX_NCC_LOSS, is dropped; smallest step first, until none qualifies. The merged segment is
-    searched around its longer part's line at the merged segment's centre (merged_centre()): with a drift, its
-    offset there is off the longer part's own by the rate times the distance of the centres, which can lie
-    beyond the offsets searched. ``fit(breakpoints, shifts)`` is the pair's correction as a tuple (corr
-    (correct()), its corrected NCC, ...). The tests (find_breakpoints()) of the dropped breakpoints are
-    marked as not accepted. ``compare(first, second)`` supplies common-support NCCs and a status;
+    than MERGE_MAX_NCC_LOSS, is dropped; smallest step first, until none qualifies. The merged segment's
+    entering shift is re-searched as its interval's constant integer lag by NCC (fallback_shift()) when
+    ``whole_shift`` is supplied; otherwise the longer part's fitted line at the merged centre
+    (merged_centre()) is retained. The re-search avoids anchoring the merged fit on an extrapolation that
+    can lie beyond the offsets searched. ``fit(breakpoints, shifts)`` is the pair's correction as a tuple
+    (corr (correct()), its corrected NCC, ...). The tests (find_breakpoints()) of the dropped breakpoints
+    are marked as not accepted. ``compare(first, second)`` supplies common-support NCCs and a status;
     incomparable candidates cannot replace the current model. ``comparisons`` collects decision records.
     Omitting compare retains the scalar-score callback interface.
     Returns the breakpoints, shifts and fit kept."""
@@ -764,10 +787,8 @@ def merge_drift(tests, breakpoints, shifts, fit, *, compare=None, comparisons=No
         for k in sorted(range(len(steps)), key=lambda k: abs(steps[k])):
             if abs(steps[k]) >= P.MERGE_MAX_STEP_MS:
                 return breakpoints, shifts, best
-            (a0, b0), (a1, b1) = corr['segs'][k], corr['segs'][k + 1]
-            longer = k if b0 - a0 >= b1 - a1 else k + 1
             merged = (breakpoints[:k] + breakpoints[k + 1:],
-                      shifts[:k] + [line_at(corr, longer, merged_centre(corr, (k, k + 1)))] + shifts[k + 2:])
+                      shifts[:k] + [fallback_shift(corr, (k, k + 1), whole_shift)] + shifts[k + 2:])
             trial = fit(*merged)
             comparison = (compare(best, trial) if compare is not None else
                           dict(status='ok', ncc=[best[1], trial[1]]))
@@ -812,16 +833,19 @@ def identifiability_reasons(corr):
     return out
 
 
-def identifiability_gate(tests, breakpoints, shifts, best, fit, *, compare=None, comparisons=None):
+def identifiability_gate(tests, breakpoints, shifts, best, fit, *, compare=None, comparisons=None,
+                         whole_shift=None):
     """Drop every boundary adjacent to a segment whose offset/rate is not identified.
 
     This is a validity veto, not a performance trade-off: a higher corrected NCC
     cannot make an unidentified fit evidence of a timing change. The smallest
-    corrected step among failing boundaries is merged first, around its longer
-    part's line at the merged centre, as in merge_drift(). ``fit`` has the same
-    signature as there. The tests of dropped boundaries are marked as not
-    accepted. ``compare`` supplies common-support NCCs for the record; it cannot
-    keep a failing boundary. Returns the breakpoints, shifts and fit kept.
+    corrected step among failing boundaries is merged first, with its entering
+    shift re-searched across the merged interval (fallback_shift()) when
+    ``whole_shift`` is supplied; otherwise the longer part's line at the merged
+    centre, as in merge_drift(). ``fit`` has the same signature as there. The
+    tests of dropped boundaries are marked as not accepted. ``compare`` supplies
+    common-support NCCs for the record; it cannot keep a failing boundary.
+    Returns the breakpoints, shifts and fit kept.
     """
     while breakpoints:
         corr = best[0]
@@ -833,10 +857,8 @@ def identifiability_gate(tests, breakpoints, shifts, best, fit, *, compare=None,
             return breakpoints, shifts, best
         steps = breakpoint_steps(corr)
         k = min(failed, key=lambda i: abs(steps[i]))
-        (a0, b0), (a1, b1) = corr['segs'][k], corr['segs'][k + 1]
-        longer = k if b0 - a0 >= b1 - a1 else k + 1
         merged = (breakpoints[:k] + breakpoints[k + 1:],
-                  shifts[:k] + [line_at(corr, longer, merged_centre(corr, (k, k + 1)))]
+                  shifts[:k] + [fallback_shift(corr, (k, k + 1), whole_shift)]
                   + shifts[k + 2:])
         trial = fit(*merged)
         comparison = (compare(best, trial) if compare is not None else
@@ -855,9 +877,12 @@ def identifiability_gate(tests, breakpoints, shifts, best, fit, *, compare=None,
     return breakpoints, shifts, best
 
 
-def misfit_check(tests, breakpoints, shifts, best, fit, *, compare=None, comparisons=None, force=False):
+def misfit_check(tests, breakpoints, shifts, best, fit, *, compare=None, comparisons=None, force=False,
+                 whole_shift=None):
     """The breakpoints left after merge_drift() and identifiability_gate() (``best``: their fit) against none:
-    the pair as one segment, searched around the longest segment's line at the take's centre. They are kept when they remove at least
+    the pair as one segment, with its entering shift re-searched across the correction span
+    (fallback_shift()) when ``whole_shift`` is supplied; otherwise the longest segment's line at the
+    take's centre. They are kept when they remove at least
     MIN_MISFIT_REMOVED of the misfit 1 - NCC of the one segment (a drift is taken up by the rate in either, a step
     only by the segments); otherwise the one segment is used and their tests are marked as not accepted.
     A perfect one-segment fit has no misfit to remove and rejects the breakpoints.
@@ -870,8 +895,7 @@ def misfit_check(tests, breakpoints, shifts, best, fit, *, compare=None, compari
     if not breakpoints:
         return breakpoints, shifts, best, None
     corr = best[0]
-    longest = max(range(len(corr['segs'])), key=lambda k: corr['segs'][k][1] - corr['segs'][k][0])
-    one_shift = [line_at(corr, longest, merged_centre(corr, range(len(corr['segs']))))]
+    one_shift = [fallback_shift(corr, range(len(corr['segs'])), whole_shift)]
     one = fit([], one_shift)
     comparison = (compare(one, best) if compare is not None else
                   dict(status='ok', ncc=[one[1], best[1]]))
@@ -900,7 +924,7 @@ def misfit_check(tests, breakpoints, shifts, best, fit, *, compare=None, compari
 
 
 def reaccept(tests, breakpoints, shifts, candidate_shifts, forced, fit, fps, *, compare=None,
-             comparisons=None):
+             comparisons=None, whole_shift=None):
     """Insert rejected search candidates into the selected model and refit it.
 
     A pair search nominates side lags for every test, but selection only keeps some cuts. ``forced``
@@ -940,7 +964,7 @@ def reaccept(tests, breakpoints, shifts, candidate_shifts, forced, fit, fps, *, 
         return tests, bps, sh, None, None
     best = fit(bps, sh)
     bps, sh, best, check = misfit_check(tests, bps, sh, best, fit, compare=compare,
-                                       comparisons=records, force=True)
+                                       comparisons=records, force=True, whole_shift=whole_shift)
     if records:
         best = best._replace(correction=dict(best.correction, selection_comparisons=records))
     return tests, bps, sh, best, check
