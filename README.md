@@ -186,6 +186,7 @@ src/audits/              dataset-specific readers, fitting, pages, reports
 src/audit_core/          shared fitting, signals, reporting, pages, alignment files
 src/train_lr.py          shared L/R model entry
 src/lr_train/            corpus, training, calibration
+src/report_plot/         report figures and their HTML index
 src/reconstruct.py       standalone reconstruction
 src/tests/               tests
 doc/audit_note/          per-dataset and method notes
