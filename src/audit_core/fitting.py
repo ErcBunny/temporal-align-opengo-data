@@ -991,13 +991,29 @@ def breakpoint_steps(r):
     return [line(k + 1, tb) - line(k, tb) for k, tb in enumerate(r['cut_times'])]
 
 
-def breakpoint_gaps(r):
+def breakpoint_gaps(r, valid=None):
     """Per breakpoint of a pair's correction, (start, end) in s between the corrected times of the last
     sample before it and the first after it: the stretch the step left without data (a gap for a
     negative step), or with the two segments overlapping (a positive one). The corrected curve is drawn
-    at these times, so the band meets its ends."""
+    at these times, so the band meets its ends. With ``valid`` (bool per sensor frame), the stretch
+    widens to the last and first valid frames of the two neighbouring segments, so the band still meets
+    the curve where samples next to the cut are missing."""
     tau = r['tau']
-    return [tuple(sorted((tau[a - 1], tau[a]))) for a, _ in r['segs'][1:]]
+    valid = None if valid is None else np.asarray(valid, bool)
+    out = []
+    for k, (a, _) in enumerate(r['segs'][1:]):
+        x0, x1 = tau[a - 1], tau[a]
+        if valid is not None:
+            pa = r['segs'][k][0]
+            nb = r['segs'][k + 1][1]
+            before = np.flatnonzero(valid[pa:a])
+            after = np.flatnonzero(valid[a:nb])
+            if len(before):
+                x0 = tau[pa + before[-1]]
+            if len(after):
+                x1 = tau[a + after[0]]
+        out.append(tuple(sorted((x0, x1))))
+    return out
 
 
 def pairs():

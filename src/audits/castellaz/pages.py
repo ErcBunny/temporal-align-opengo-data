@@ -131,7 +131,8 @@ def build_panels(data, *, sig=None, res=None, summary=None):
         for pair in S.PAIRS for j, (a, b) in enumerate(res[pair]['segs'])]
     takefigure.search_rows(panels, rows, S.SEARCH_ROW_HEIGHT,
                            steps=figures.coarse_steps_text(sites='no additional IMU sites'))
-    takefigure.breakpoint_marks(panels, {pair: takefigure.marks_of(res[pair]) for pair in S.PAIRS})
+    takefigure.breakpoint_marks(panels, {pair: takefigure.marks_of(res[pair], sig[pair]['valid'])
+                                         for pair in S.PAIRS})
     panels.reporting = summary['reporting']
     return panels
 

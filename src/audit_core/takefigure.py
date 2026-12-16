@@ -117,11 +117,12 @@ def search_rows(panels, rows, row_height, steps=None):
         figures.fill_search_row(p, corr, j)
 
 
-def marks_of(corr):
+def marks_of(corr, valid=None):
     """(breakpoints [(time s, step ms)], gaps [(start s, end s)]) of a pair's correction (correct() with
-    'breakpoints' and 'tau'), for breakpoint_marks()."""
+    'breakpoints' and 'tau'), for breakpoint_marks(). ``valid``: bool per sensor frame, to meet the
+    corrected curve at its ends (breakpoint_gaps())."""
     steps = breakpoint_steps(corr)
-    return [(ts, step) for (ts, *_), step in zip(corr['breakpoints'], steps)], breakpoint_gaps(corr)
+    return [(ts, step) for (ts, *_), step in zip(corr['breakpoints'], steps)], breakpoint_gaps(corr, valid)
 
 
 def breakpoint_marks(panels, marks):

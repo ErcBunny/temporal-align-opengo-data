@@ -238,6 +238,30 @@ def test_breakpoint_curves_render_invalid_candidates_as_gaps():
     np.testing.assert_array_equal(times, original_times)
 
 
+def test_breakpoint_band_meets_corrected_curve_at_valid_ends():
+    from audit_core import figures
+    fps, n, cut = 100., 20, 10
+    t = np.arange(n) / fps
+    tau = t.copy()
+    tau[cut:] += .05
+    corr = dict(segs=[(0, cut), (cut, n)], cut_times=[cut / fps], tau=tau,
+                offsets=[0., -50.], centres=[0., 0.], rates=[0., 0.],
+                breakpoints=[(cut / fps, 0., 0., 0.)])
+    valid = np.ones(n, bool)
+    valid[[8, 9, 10, 11, 12]] = False
+    y = np.where(valid, 1., np.nan)
+    steps, gaps = takefigure.marks_of(corr, valid)
+    assert steps == [(cut / fps, pytest.approx(-50.))]
+    assert gaps == [(tau[7], tau[13])]
+    assert fitting.breakpoint_gaps(corr) == [(tau[9], tau[10])]
+    for line in figures.corrected_views(corr, y, y, 'corrected', 'black'):
+        x, values = np.asarray(line['x']), np.asarray(line['y'])
+        ok = np.isfinite(x) & np.isfinite(values)
+        left, right = x[ok & (x < gaps[0][0] + .02)], x[ok & (x > gaps[0][1] - .02)]
+        assert left.max() == pytest.approx(gaps[0][0])
+        assert right.min() == pytest.approx(gaps[0][1])
+
+
 def test_ellipse_uses_one_region_and_rejects_unidentified_shapes():
     from scipy.ndimage import label
     settings()
