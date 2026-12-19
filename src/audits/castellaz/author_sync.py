@@ -1,7 +1,8 @@
 """Translation of the release's resample_data.m and synchronize_data.m.
 
 Preserve the MATLAB one-based crop (Init, not Init+1), unequal terminal
-finddelay inputs, raw-row Moticon grid, and interp1 time-warp direction.
+finddelay inputs, Moticon timestamp-grid gaps (missing rows stay NaN frames,
+not interpolated), and interp1 time-warp direction.
 Finddelay maximizes absolute uncentered cross-correlation, with global energy
 normalization; it is not Pearson NCC. ForceShoe is the fixed reference clock.
 """
@@ -91,9 +92,11 @@ def queries(n, final_shift):
 def apply(values, n, synchronization, *, observed=False):
     """Crop and linearly warp the author placement; optionally restore observations.
 
-    Processing values use the author's endpoint extrapolation. Observed outputs
-    exclude extrapolated queries and both neighbors of any original missing cell.
-    No original timestamp repair is inserted: the author uses exported row order.
+    The source is on the native 100 Hz Moticon timestamp grid, so missing rows are
+    NaN frames and later rows keep their timestamps. Processing values use the
+    author's endpoint extrapolation and linear gap fill for filtering only.
+    Observed outputs preserve gaps: they exclude extrapolated queries, missing
+    frames and both neighbors of any missing source cell.
     """
     initial = synchronization['initial_delay_frames']
     source = np.asarray(values, float)
@@ -127,7 +130,8 @@ def synchronize(data):
     freeacc = resample_mvn(motion['left_sensor_free_acc'], motion['fps'])
     mv = delays(fs_acc, np.linalg.norm(freeacc, axis=1))
     metadata = dict(method='author_synchronize_data', reference_clock='ForceShoe', fps=100.,
-        n_frames=n, insole=pi, mvn=mv, insole_input_grid='exported row order, 100 Hz',
+        n_frames=n, insole=pi, mvn=mv,
+        insole_input_grid='native 100 Hz timestamp grid; missing rows reinserted as NaN frames',
         right_force_offset_n=data['right_force_offset_n'],
         force_validation_independent=False,
         force_validation_note='The author baseline uses left-foot Moticon/ForceShoe force to synchronize both insoles; force validation is conditional on that baseline.')

@@ -113,10 +113,10 @@ def extract_signals(data):
         a, g = ins['processing_acc'] * S.G, np.deg2rad(ins['processing_gyr'])
         aligned = dict(acc=inertial.insole_acc_magnitude(a, g, fps, smooth),
                        angvel=np.linalg.norm(smooth(g, 1), axis=1))
-        report_aligned = {c: x.copy() for c, x in aligned.items()}
         display = {'acc': _display(acc, fps, valid), 'angvel': _display(gyr, fps, valid)}
         for c in CHANNELS:
             aligned[c][~valid] = np.nan
+        report_aligned = {c: x.copy() for c, x in aligned.items()}
         native = reference(motion, points, side, insole_point(points, side), fps, robust=True)
         released = reference(motion, points, side, insole_point(points, side), fps, robust=False)
         side_index = 0 if side == 'Left' else 1
@@ -133,10 +133,10 @@ def extract_signals(data):
         aligned = dict(
             acc=inertial.insole_acc_magnitude(acc_p, gyr_p, fps, smooth, acc_mask=valid, gyr_mask=valid),
             angvel=np.linalg.norm(smooth(gyr_p, 1), axis=1))
-        report_aligned = {c: x.copy() for c, x in aligned.items()}
         display = {'acc': _display(acc, fps, valid), 'angvel': _display(gyr, fps, valid)}
         for c in CHANNELS:
             aligned[c][~valid] = np.nan
+        report_aligned = {c: x.copy() for c, x in aligned.items()}
         side_index = 0 if side == 'Left' else 1
         key = f'{side[0]}_ForceShoe'
         native = reference(motion, points, side, forceshoe_point(points, side), fps, robust=True)

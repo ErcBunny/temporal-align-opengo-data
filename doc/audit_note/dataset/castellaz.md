@@ -15,7 +15,7 @@ A Reduced Sensor Setup and Virtual Pivot Point Approach*，
 
 | 设备 | 位置 | 设备原始测量 | 作者处理后的派生量 |
 |---|---|---|---|
-| Moticon OpenGo 鞋垫 | 两只鞋内；IMU 位置未在发布数据中单独标定 | `PI/dataFiles/AllTrials.txt`，100 Hz：`time`（s）、左右脚 `acceleration X/Y/Z`（g，含重力）、`angular X/Y/Z`（dps）、16 格 `pressure`（N/cm²）、`total force[N]`、`center of pressure X/Y`（归一化到 [-0.5, 0.5]） | 未发布独立的派生信号；作者在同步前按列线性填补 NaN、两端线性外推，时间放置由 `resample_data.m` / `synchronize_data.m` 定义 |
+| Moticon OpenGo 鞋垫 | 两只鞋内；IMU 位置未在发布数据中单独标定 | `PI/dataFiles/AllTrials.txt`，100 Hz：`time`（s）、左右脚 `acceleration X/Y/Z`（g，含重力）、`angular X/Y/Z`（dps）、16 格 `pressure`（N/cm²）、`total force[N]`、`center of pressure X/Y`（归一化到 [-0.5, 0.5]） | 未发布独立的派生信号；作者在同步前按列线性填补 NaN、两端线性外推；本审计把导出行放在原生 100 Hz 时间戳网格上，缺失整行保留为 NaN 空帧（不插值、不前移后续数据），线性填补仅用于滤波/姿态/延迟搜索计算 |
 | Xsens ForceShoe v2 | 每只鞋内前、后各一个 IMU；左脚 `01321169`（前）、`01322259`（后），右脚 `01322316`（前）、`01322260`（后；`metadataFS.csv` 标反了，已用 acc–MVN 足跟/前掌匹配核对） | `FS/dataFiles/<serial>.txt`，100 Hz：`Counter`、`Acc_X/Y/Z`（m/s²，含重力）、`Gyr_X/Y/Z`（rad/s）、`Mag_X/Y/Z`、`Fx/Fy/Fz`（N）、`Tx/Ty/Tz`；四个传感器的展开计数器一致 | 未发布独立的派生信号；右脚总力的作者偏移由 `getSubjectData.m` 的 `settings.offset` 给出，只用于力总和校核 |
 | Xsens MVN Link（MVN） | 全身 23 个 segment；配置 `LowerBodyPlus` | `MVN/dataFiles/AllTrials.mvnx`，120 Hz normal 帧：每个 segment 的 `position`（m，Z 向上）和 `orientation`（四元数 w,x,y,z，body → world）；`centerOfMass` 的位置、速度和加速度；`sensorFreeAcceleration`、`sensorOrientation`；每个 segment 的静态 `<points><pos_b>` 解剖点 | MVN 软件输出的运动学估计；MVNX 提供 segment 运动学和 `sensorFreeAcceleration` / `sensorOrientation`，不是原始 IMU acc/gyro，也不是光学动捕 |
 | 受试者信息 | — | `metadataSubject.csv`：测量体重（kg）；`metadataFS.csv`：前后 ForceShoe 与 serial 的对应；`getSubjectData.m`：右脚 ForceShoe 力偏移 | — |
@@ -35,12 +35,18 @@ MVN 足部涉及四个 segment：`LeftFoot` / `RightFoot`（origin 为踝关节 
 
 ## 2. 基于参照系统的对齐：哪些能做
 
-**before 是作者同步后的状态。** 先复现发布的 `resample_data.m` 和 `synchronize_data.m`：
-ForceShoe 为固定 100 Hz 参考时钟；MVN 从 120 Hz 重采样到 100 Hz；记录前约 10% 的左脚
+**before 是作者同步算法的状态（Moticon 缺失时间戳行保留为空帧）。** 先复现发布的 `resample_data.m` 和 `synchronize_data.m`：
+ForceShoe 为固定 100 Hz 参考时钟；MVN 从 120 Hz 重采样到 100 Hz；Moticon 导出行的 `time` 列决定其原生
+100 Hz 帧号，缺失整行补为 NaN 空帧，后续行不前移；记录前约 10% 的左脚
 ForceShoe Fz 总和与左鞋垫总力、左脚 ForceShoe acc 模长与 MVN 第 8 个 sensor 的 free acc 模长
 分别调用 `finddelay`；尾部再算 Final shift；按 MATLAB 一基索引裁剪，并用 `interp1` 做线性漂移。
+作者 MATLAB 代码按导出文件行序连续处理，本审计在缺失整行处保留缺口，这是与作者实现的差异。
 所有残余对齐都在这个共同 100 Hz 网格上进行。鞋垫和 ForceShoe 在参数上各自独立对齐到 MVN：
 两套 pair 不共享 offset、rate 或断点，只在 MVN 参考上汇合。
+
+观测数据在缺失帧以及跨缺失帧的插值查询处为空；原始 NaN 单元与缺失整行都计入观测掩码，不参与
+拟合、力校核和报告。按列线性填补与桥接只用于低通滤波、姿态解算和 `finddelay` 延迟搜索等计算，
+不产生观测帧，也不写入重建结果。
 
 | 能做 | 传感器 | MVN 参考点 | 配置 |
 |---|---|---|---|

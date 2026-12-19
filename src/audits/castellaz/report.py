@@ -10,10 +10,11 @@ from .results import validation_flags, validation_pairs
 ALIGNMENT_FILE = 'castellaz_alignment.json'
 ALIGNMENT_MODEL = {
     **alignfile.model('author-synchronized ForceShoe'), 'flags': alignfile.FLAGS,
-    'time': 'Before is the published resample_data.m + synchronize_data.m algorithm, translated to Python: '
-        '100 Hz ForceShoe reference, Moticon raw-row grid, first/last 10% finddelay, exact one-based '
-        'Init:NN+Init-1 crop, then interp1(t+linspace(0,Final,NN),x,t). Left-foot force determines '
-        'both insole maps; left-foot accelerometer determines the shared MVN map. '
+    'time': 'Before follows the published resample_data.m + synchronize_data.m algorithm, translated to '
+        'Python, with Moticon rows placed on the native 100 Hz timestamp grid: 100 Hz ForceShoe reference, '
+        'missing timestamp rows reinserted as empty NaN frames (gaps preserved), first/last 10% finddelay, '
+        'exact one-based Init:NN+Init-1 crop, then interp1(t+linspace(0,Final,NN),x,t). Left-foot force '
+        'determines both insole maps; left-foot accelerometer determines the shared MVN map. '
         'All residual pairs are on this author-synchronized 100 Hz grid: '
         'q=t-offset_ms/1000-rate_ppm*1e-6*(t-centre_s).',
     'reference': 'Author-synchronized MVN model, not optical motion capture. The insole pair uses the '
@@ -25,8 +26,10 @@ ALIGNMENT_MODEL = {
         'relative to that baseline and are not independent of it. Insole and ForceShoe are fitted '
         'independently to MVN. Each Newton check applies its own stream\'s correction to its force; '
         'the insole-vs-ForceShoe check keeps the ForceShoe force at its author-synchronized placement. '
-        'Original NaN cells and extrapolated queries are excluded from paired reporting. Dropped '
-        'timestamp rows are not reinserted: the author uses exported row order.',
+        'Original NaN cells, reinserted missing timestamp frames and extrapolated queries are excluded '
+        'from paired reporting. Missing timestamp rows stay empty frames on the native 100 Hz grid: gaps '
+        'are preserved and never interpolated into observed data; linear fills support filtering, '
+        'orientation and delay search only.',
     'validation_flags': 'Corrected validation NCC below quality.min_ncc, or undefined NCC, is highlighted '
         'per comparison. These are waveform-screening caveats, not IMU timing-quality decisions.',
 }
@@ -49,8 +52,9 @@ def index_notes(n, out_dir, alignment):
         'the two pairs do not share correction parameters. ForceShoe uses the posterior IMU; the anterior '
         'IMU only contributes to the force sum. The author synchronization still uses ForceShoe as its '
         '100 Hz reference grid.',
-        'Dropped timestamp rows counts missing TXT rows without inserting new frames. Only original NaN '
-        'cells and extrapolated queries are masked. Validation checks highlight corrected NCC below '
+        'Dropped timestamp rows counts missing TXT rows reinserted as NaN frames on the native 100 Hz '
+        'grid; gaps are preserved, not interpolated, and excluded from paired reporting. Validation '
+        'checks highlight corrected NCC below '
         f'{S.QUALITY_MIN_NCC:g}, or undefined NCC; these flags never change an IMU fit.',
         'Newton: each stream\'s force follows its own correction and is compared with author-synchronized '
         'MVN CoM g+a_z. Insole vs ForceShoe keeps the ForceShoe force at its author placement. External '
@@ -143,8 +147,9 @@ def write_alignment(path, results, config):
         'of Daily Living (ADL), 4TU.ResearchData: https://doi.org/10.4121/3a5923e1-bf6b-4825-bc43-2a73bb7006cd.',
         'DATA_DIR contains Subject*/raw/{PI,MVN,FS}/dataFiles and metadataSubject.csv. Running the audit '
         'additionally requires published getSubjectData.m beside Data/; standalone reconstruction does not.',
-        'Python translation of the distributed resample_data.m and synchronize_data.m defines before; '
-        'MATLAB is not required.'),
+        'Python translation of the distributed resample_data.m and synchronize_data.m defines before, '
+        'except that missing Moticon timestamp rows stay NaN frames on the native 100 Hz grid instead of '
+        'being compressed in row order; MATLAB is not required.'),
         [alignfile.stream('Author-synchronized ForceShoe clock', 'reference',
                           'Author 100 Hz ForceShoe row grid; the common time base.'),
          *[alignfile.stream(f + ' Moticon sampled columns', 'corrected',

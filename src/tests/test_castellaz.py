@@ -64,11 +64,11 @@ def test_moticon_grid_and_units_are_preserved(tmp_path):
     assert got['n_frames'] == 4 and got['missing_rows'] == 1 and got['time_origin_s'] == 7
     np.testing.assert_equal(got['insoles']['L_Foot']['acc'][[0, 1, 3]], table.iloc[:, 1:4])
     assert np.isnan(got['insoles']['R_Foot']['values'][2]).all()
-    rows = data.read_insole(path, repair_timestamps=False)
-    assert rows['n_frames'] == 3 and rows['missing_rows'] == 1
-    observed = author_sync.apply(rows['insoles']['L_Foot']['values'], 3,
+    observed = author_sync.apply(got['insoles']['L_Foot']['values'], 4,
         dict(initial_delay_frames=1, final_shift_frames=0), observed=True)
-    np.testing.assert_array_equal(observed, table.iloc[:, 1:9])
+    expected = got['insoles']['L_Foot']['values'].copy()
+    expected[2] = np.nan
+    np.testing.assert_array_equal(observed, expected)
 
 
 def test_mvnx_uses_normal_frames_named_segments_and_points(tmp_path):
@@ -205,6 +205,21 @@ def test_author_processing_fills_happen_before_crop():
     assert np.isnan(author_sync.apply(raw,4,sync,observed=True)[0])
 
 
+def test_author_sync_preserves_missing_row_gap_without_shifting_later_rows():
+    raw=np.arange(12.,dtype=float).reshape(6,2)
+    raw[2]=np.nan
+    sync=dict(initial_delay_frames=1,final_shift_frames=0)
+    observed=author_sync.apply(raw,6,sync,observed=True)
+    processing=author_sync.apply(raw,6,sync)
+    assert np.isnan(observed[2]).all()
+    np.testing.assert_array_equal(observed[[0,1,3,4,5]],raw[[0,1,3,4,5]])
+    np.testing.assert_array_equal(processing[2],[4.,5.])
+    # A fractional drift query over the missing frame also stays unobserved.
+    warped=author_sync.apply(raw,6,dict(initial_delay_frames=1,final_shift_frames=1),observed=True)
+    assert np.isnan(warped[2:4]).all()
+    np.testing.assert_allclose(warped[4,0],6+2*(4/1.2-3),atol=1e-9)
+
+
 def test_author_synchronize_wires_left_references_and_shared_maps(monkeypatch):
     n=20
     parts={}
@@ -330,8 +345,8 @@ def test_standalone_reconstruct_applies_author_baseline_and_both_maps(tmp_path):
                            'R_Foot': {'anterior':'01322316','posterior':'01322260'}},
         pairs={f:dict(segments=segment) for f in ('L_Foot','R_Foot','L_ForceShoe','R_ForceShoe')})
     actual=rc.rebuild_castellaz({'takes':{'Subject1/AllTrials':take}},tmp_path,'Subject1/AllTrials')
-    np.testing.assert_allclose(actual['left total force[N]'],[11,np.nan,np.nan,13.25],equal_nan=True)
-    np.testing.assert_allclose(actual['right total force[N]'],[21,21.75,22.5,23.25])
+    np.testing.assert_allclose(actual['left total force[N]'],[11,np.nan,np.nan,np.nan],equal_nan=True)
+    np.testing.assert_allclose(actual['right total force[N]'],[21,np.nan,np.nan,22.25],equal_nan=True)
     np.testing.assert_array_equal(actual['ForceShoe/01321169/Fz'],[10,11,12,13])
     np.testing.assert_array_equal(actual['ForceShoe/01322316/Fz'],[10,11,12,13])
 

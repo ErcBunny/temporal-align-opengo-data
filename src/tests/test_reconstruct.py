@@ -79,7 +79,7 @@ def test_castellaz_native_reconstruction():
     from audit_core import fitting
     for name, take in align['takes'].items():
         source = root / take['file']
-        ins = read_insole(source, repair_timestamps=False)
+        ins = read_insole(source)
         shoes = read_shoes(source.parents[2] / 'FS/dataFiles')
         table = rc.rebuild_castellaz(align, root, name)
         n = take['n_frames']

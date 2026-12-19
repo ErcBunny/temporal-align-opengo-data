@@ -1,7 +1,8 @@
 """Castellaz ADL: independent per-foot insole/MVN and ForceShoe/MVN timing after author synchronization.
 
 The published resampling, one-based initial crop and linearly varying terminal shift define
-before, on the 100 Hz ForceShoe clock. Left-foot force synchronizes both insoles; summed left
+before, on the 100 Hz ForceShoe clock; Moticon rows sit on the native 100 Hz timestamp grid with
+missing rows kept as NaN frames. Left-foot force synchronizes both insoles; summed left
 ForceShoe acceleration synchronizes MVN. Two pairs per foot are then fitted independently to the
 author-synchronized MVN foot, both on |acc| and |angular velocity|:
 

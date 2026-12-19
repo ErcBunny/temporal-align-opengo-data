@@ -72,9 +72,10 @@ not and why) and "caveats" (the takes to treat with care).
 The correction (every dataset): a sample of a stream at frame i (t = i / fps) of segment j belongs at reference time
 t' = t - offset_ms / 1000 - rate_ppm * 1e-6 * (t - centre_s) (rate_ppm 0 where null), plus a dataset's own origin
 (hgom: insole_origin_s; kedl and step2motion: -delta_s). UnderPressure gives each segment's exact line instead (xsens_time_s).
-Castellaz first reproduces the saved one-based author crop and linear drift on the raw Moticon row order, then applies
-the per-foot insole correction to the Moticon columns and the per-foot ForceShoe correction to both ForceShoe sensors'
-columns. The author-synchronized 100 Hz grid stays the reference; ForceShoe is no longer left at a fixed placement.
+Castellaz first places the Moticon rows on the native 100 Hz timestamp grid (missing rows stay NaN frames), then reproduces
+the saved one-based author crop and linear drift and applies the per-foot insole correction to the Moticon columns and
+the per-foot ForceShoe correction to both ForceShoe sensors' columns. The author-synchronized 100 Hz grid stays the
+reference; ForceShoe is no longer left at a fixed placement.
 
 Reporting and decision_metrics describe audit diagnostics. Reconstruction uses the original frame
 grids and correction fields, and accepts releases with or without that metadata.
@@ -247,7 +248,12 @@ def rebuild_prism(align, data_dir, take, **_):
 # CASTELLAZ: author crop/drift on the Moticon rows, then independent insole and ForceShoe corrections
 # ----------------------------------------------------------------------------------------------------------------------
 def rebuild_castellaz(align, data_dir, take, **kwargs):
-    """Saved author insole placement plus per-foot insole and ForceShoe residual maps."""
+    """Saved author insole placement plus per-foot insole and ForceShoe residual maps.
+
+    Moticon rows are placed on the native 100 Hz timestamp grid before the saved
+    one-based author crop and linear drift; missing timestamp rows stay NaN frames
+    and are not interpolated or shifted.
+    """
     t = align['takes'][take]
     path = Path(data_dir) / t['file']
     source = text_export(path)
@@ -257,9 +263,15 @@ def rebuild_castellaz(align, data_dir, take, **kwargs):
     delay = sync['insole']
     start = delay['initial_delay_frames'] - 1
     query = np.arange(n) / (1 + delay['final_shift_frames'] / (n - 1))
+    stamp = source['time'].to_numpy(float)
+    frame = frames_by_time(stamp, fps)
+    if not len(frame) or (np.diff(frame) <= 0).any() or np.max(
+            np.abs(stamp - stamp[0] - frame / fps)) > 1e-5:
+        raise ValueError('Moticon timestamps must increase on a 100 Hz grid')
     for foot, side in (('L_Foot', 'left '), ('R_Foot', 'right ')):
         cols = columns(source, side)
-        raw = source[cols].to_numpy(float)[start:start + n]
+        values = on_frames(frame, source[cols].to_numpy(float))
+        raw = values[start:start + n]
         if len(raw) != n:
             raise ValueError('Author insole crop differs from the audited recording')
         baseline = np.column_stack([np.interp(query, np.arange(n), x, left=np.nan, right=np.nan)

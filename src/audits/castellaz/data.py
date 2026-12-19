@@ -22,7 +22,8 @@ def iter_takes(root, subject=None, take=None):
             yield name, 'AllTrials', path
 
 
-def read_insole(path, *, repair_timestamps=True):
+def read_insole(path):
+    """All sampled columns on the native 100 Hz timestamp grid; missing rows stay NaN frames."""
     with open(path, encoding='utf-8') as stream:
         header = next(s for s in stream if s.startswith('# time'))[2:].rstrip('\r\n').split('\t')
     table = pd.read_csv(path, sep='\t', comment='#', header=None, index_col=False).iloc[:, :len(header)]
@@ -34,7 +35,7 @@ def read_insole(path, *, repair_timestamps=True):
     if (np.diff(frame) <= 0).any() or np.max(
             np.abs(stamp - stamp[0] - frame / FPS)) > 1e-5:
         raise ValueError('Moticon timestamps must increase on a 100 Hz grid')
-    full = table.set_axis(frame).reindex(np.arange(frame[-1] + 1)) if repair_timestamps else table
+    full = table.set_axis(frame).reindex(np.arange(frame[-1] + 1))
     feet = {}
     for foot, side in zip(SHOES, ('left', 'right')):
         cols = [c for c in header if c.startswith(side + ' ')]
@@ -158,7 +159,7 @@ def author_force_offset(raw):
 def load_take(path):
     raw = path.parents[2]
     force_offset = author_force_offset(raw)
-    ins = read_insole(path, repair_timestamps=False)
+    ins = read_insole(path)
     motion = read_mvnx(raw / 'MVN/dataFiles/AllTrials.mvnx')
     shoes = read_shoes(raw / 'FS/dataFiles')
     with open(raw / 'metadataSubject.csv', newline='', encoding='utf-8-sig') as stream:
