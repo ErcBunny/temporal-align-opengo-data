@@ -8,12 +8,13 @@ from audit_core.evidence import positive_exclusion
 from audit_core import reporting, alignfile, figures, fitting, indexnotes, indexpage
 
 from . import settings as S
-from .settings import FEET, FPS, NEWTON_DESCRIPTIONS, SIDE, WALKWAY_LABELS
+from .settings import FEET, FPS, NEWTON_DESCRIPTIONS, SIDE, WALKWAY, WALKWAY_LABELS
 from .fit import INSOLES_MOVED, XSENS_MOVED
 from .pages import aligned_how
 
 
 ALIGNMENT_FILE = 'wgpd_alignment.json'
+WALKWAY_COLUMNS = [f'{s} {c}' for s in ('L', 'R') for c in indexpage.NCC_COLUMNS]
 SHARED_FLAGS = ', '.join(fitting.QUALITY_FLAG_NAMES)
 SHARED_FLAGS_HTML = ', '.join(f'<i>{name}</i>' for name in fitting.QUALITY_FLAG_NAMES)
 
@@ -57,15 +58,11 @@ def index_notes(n_takes, skipped, out_dir, alignment):
             'the Xsens clock when the insoles moved, near 0 on the insoles’ clock as released when the Xsens did '
             f'(within {S.WX_MAX_OFFSET_MS:g} ms; a step by the walkway’s pass-by-pass offsets either side). The '
             'other verdicts are in the alignment file.']),
-        indexnotes.section('Column groups', f'{feet} · walkway on the Xsens clock · {newton} (validation)', [
+        indexnotes.section('Column groups', f'{feet} · walkway on the Xsens clock · {newton} (validation) · '
+                                            'walkway (validation)', [
             f'<b>{feet}</b>: the insole IMU (under the midfoot) vs the Xsens DorsalFoot IMU (on the dorsum of the '
             f'midfoot), per foot, fitted on {channels}, {aligned_how()}.{scaled} The corrected insole is on the '
             'Xsens clock.',
-            f'<b>{newton}</b>: Newton’s second law at the centre of mass, '
-            f"{m('<i>F</i><sub>L</sub> + <i>F</i><sub>R</sub>')} (N/kg) vs {m('<i>g</i> + <i>a<sub>z</sub></i>')} of "
-            f'{NEWTON_DESCRIPTIONS["lowerback"]}, low-passed at {S.NCC_LP_HZ:g} Hz. Each foot’s correction is '
-            'applied to its force and nothing is fitted, so the change is an independent check of the foot '
-            'corrections; validation only, not flagged.',
             '<b>Walkway on the Xsens clock</b>, the alignment of the walkway to the insoles (as corrected: on the '
             'Xsens clock), the same columns as a foot (no breakpoints): the walkway is one device, one clock, so '
             'one Offset (ms, positive: the walkway is late) and Rate (ppm) per take, fitted by both feet’s '
@@ -83,8 +80,17 @@ def index_notes(n_takes, skipped, out_dir, alignment):
             'almost as well. It includes the force-vs-pressure waveform’s phase difference. By the '
             'TTL that starts the Xsens the two stay close: this is a check, not a correction (the '
             'alignment file gives the walkway none). On the take’s page and in the alignment file: the '
-            'pass-by-pass offsets, the rate plateau, the time on the mat and each foot’s zero-lag walkway NCC '
-            'as released / corrected.']),
+            'pass-by-pass offsets, the rate plateau and the time on the mat; the walkway validation columns '
+            'give each foot’s zero-lag walkway NCC as released / corrected.',
+            f'<b>{newton}</b>: Newton’s second law at the centre of mass, '
+            f"{m('<i>F</i><sub>L</sub> + <i>F</i><sub>R</sub>')} (N/kg) vs {m('<i>g</i> + <i>a<sub>z</sub></i>')} of "
+            f'{NEWTON_DESCRIPTIONS["lowerback"]}, low-passed at {S.NCC_LP_HZ:g} Hz. Each foot’s correction is '
+            'applied to its force and nothing is fitted, so the change is an independent check of the foot '
+            'corrections; validation only, not flagged.',
+            '<b>Walkway</b>: per foot, the insole’s total force vs the walkway’s foot pressure (a.u.), both '
+            f'{S.NCC_LP_HZ:g} Hz low-passed, per pass over the mat from the foot’s first contact to its last '
+            '(off the mat the walkway reads 0 whatever the foot does); the force moved by its foot’s correction, '
+            'nothing fitted. Validation only, not flagged: the walkway is independent of the insole IMU fit.']),
         indexnotes.section('Takes', f'{n_takes} audited; {len(skipped)} not', [
             'Version 1 and Version 2 (session after the ID); the Version 2 files byte-identical to the Version 1 '
             'file of the same participant and task (all session 1 files) are not repeated.']
@@ -126,24 +132,25 @@ def index_notes(n_takes, skipped, out_dir, alignment):
 def write_index(out_dir, results, skipped, alignment):
     """<out-dir>/index.html: the notes, then the sortable table in a box that scrolls on its own: per take a
     group of rows, one per segment, the cells of the whole take merged over them. The columns of
-    indexpage.index_columns() (its Trial column the take's site and group), the walkway checks, then the checks."""
+    indexpage.index_columns() (its Trial column the take's site and group), the walkway on the Xsens clock, the
+    Newton check, the walkway validation, then the take's flags."""
     columns = indexpage.index_columns()
     columns[0] = ('', ['Take', 'Site'])
     newton = columns.pop(3)
+    foot_columns = columns[1][1]
     # the walkway on the Xsens clock is a correction like a foot's: the same columns, right after the feet
-    columns.append(('Walkway on the Xsens clock', columns[1][1]))
+    columns.append(('Walkway on the Xsens clock', foot_columns))
     columns.append(newton)
+    columns.append(('Walkway (validation)', WALKWAY_COLUMNS))
     columns.append(('Checks', ['Flags']))
-    # first column of each group: take, L foot, R foot, walkway on the Xsens clock, Newton, checks
-    first = np.cumsum([0] + [len(cols) for _, cols in columns])
 
     def cells_of(name, info, summary):
         """Known-wrong controls stay in the table but outside column histograms."""
         ncc = indexpage.ncc_cells
         cells = indexpage.index_cells(name, f'{info["site"]}, {info["group"]}', summary)
         cells = [c if isinstance(c, list) or c not in ('nan', 'nan%') else '' for c in cells]
-        newton = cells[first[3]:]
-        cells = cells[:first[3]]
+        newton = cells[2 + 2 * len(foot_columns):]
+        cells = cells[:2 + 2 * len(foot_columns)]
         wx = summary['walkway_xsens']
         fit = wx and wx['xsens']
         if fit:
@@ -152,8 +159,13 @@ def write_index(out_dir, results, skipped, alignment):
             cells += (['0', [''], [offset], [f'{fit["rate"]:.0f}']] + ncc(*fit['ncc'], metric=fit.get('reporting', {}).get('pair'))
                       + [f'{fit["margin"]:.2f}', *indexpage.rms_cells(r0, r1)])
         else:
-            cells += [''] * len(columns[3][1])
-        cells += newton + [all_flags(summary)]
+            cells += [''] * len(foot_columns)
+        cells += newton
+        reporting = summary.get('reporting', {})
+        for foot in FEET:
+            key = WALKWAY[foot]
+            cells += ncc(*summary['walkway'][key], metric=reporting.get(f'checks.{key}.pair'))
+        cells += [all_flags(summary)]
         return cells, [bool(positive_exclusion(summary))] * len(cells)
 
     excluded = [name for name, _, summary in results if positive_exclusion(summary)]
