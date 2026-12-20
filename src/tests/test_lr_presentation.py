@@ -129,3 +129,24 @@ def test_model_report_uses_bound_tables_instead_of_other_workspace_data(tmp_path
     text='\n'.join(lr_report.model_sections(cfg,model,label='Example'))
     assert '| example | 2 | 2 | 2.0 | 1 / 0 / 0 |' in text
     assert '2 epochs' in text and 'at epoch 1' in text
+
+
+def test_reliability_bins_use_equal_width_intervals_and_balanced_prior():
+    from report_plot import lr
+
+    # Imbalanced dataset (40 positives vs 10 negatives) calibrated for a 50% prior:
+    # inside [0.4, 0.5), balanced prevalence is (4/40)/(4/40 + 1/10) = 0.50 (raw is 0.80).
+    p = np.array([0.05] * 9 + [0.45] * 5 + [0.95] * 36)
+    y = np.array([0] * 9 + [0, 1, 1, 1, 1] + [1] * 36)
+
+    xs, ys, ns, lo, hi = lr._reliability_bins(p, y, bins=10, balanced=True)
+    assert len(xs) == 3
+    assert ns.tolist() == [9, 5, 36]
+    np.testing.assert_allclose(xs, [0.05, 0.45, 0.95], atol=1e-6)
+    np.testing.assert_allclose(ys, [0.0, 0.5, 1.0], atol=1e-6)
+    assert np.all(np.isfinite(lo)) and np.all(np.isfinite(hi))
+    assert np.all(lo <= ys) and np.all(ys <= hi)
+
+    cal = lr._calibration_metrics(p, y, bins=10, balanced=True)
+    np.testing.assert_allclose(cal['ece'], 0.05, atol=1e-6)
+    np.testing.assert_allclose(cal['brier'], 0.0275, atol=1e-6)

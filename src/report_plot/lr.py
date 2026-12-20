@@ -48,17 +48,83 @@ def _predict(head, rows):
     return p, y
 
 
-def _reliability(p, y):
-    edges = np.unique(np.quantile(p, np.linspace(0, 1, 11)))
-    idx = np.clip(np.digitize(p, edges[1:-1]), 0, len(edges) - 2)
-    xs, ys, ns = [], [], []
-    for b in range(len(edges) - 1):
-        m = idx == b
+def _balanced_weights(y):
+    y = np.asarray(y, float)
+    n1 = float(np.sum(y == 1))
+    n0 = float(np.sum(y == 0))
+    if n1 == 0.0 or n0 == 0.0:
+        return np.full(len(y), 1.0 / max(len(y), 1), float)
+    return np.where(y == 1, 0.5 / n1, 0.5 / n0)
+
+
+def _reliability_bins(p, y, bins=10, balanced=True):
+    p = np.asarray(p, float)
+    y = np.asarray(y, float)
+    n1 = float(np.sum(y == 1))
+    n0 = float(np.sum(y == 0))
+    use_balanced = balanced and n1 > 0.0 and n0 > 0.0
+    w = _balanced_weights(y) if use_balanced else np.full(len(y), 1.0 / max(len(y), 1), float)
+    edges = np.linspace(0.0, 1.0, bins + 1)
+    xs, ys, ns, lo, hi = [], [], [], [], []
+    z = 1.959963984540054
+    for a, b in zip(edges[:-1], edges[1:]):
+        m = (p >= a) & ((p < b) if b < 1.0 else (p <= b))
+        if not m.any():
+            continue
+        wm = w[m]
+        mp = float(np.average(p[m], weights=wm))
+        my = float(np.average(y[m], weights=wm))
+        xs.append(mp)
+        ys.append(my)
+        ns.append(int(m.sum()))
+        k1 = float(np.sum(y[m] == 1))
+        k0 = float(np.sum(y[m] == 0))
+        if use_balanced:
+            if k1 > 0.0 and k0 > 0.0:
+                eta = np.log((k1 / n1) / (k0 / n0))
+                se = np.sqrt(max(0.0, (1.0 / k1 - 1.0 / n1) + (1.0 / k0 - 1.0 / n0)))
+            else:
+                eta = np.log(((k1 + 0.5) / (n1 + 1.0)) / ((k0 + 0.5) / (n0 + 1.0)))
+                se = np.sqrt(max(0.0, (1.0 / (k1 + 0.5) - 1.0 / (n1 + 1.0))
+                                 + (1.0 / (k0 + 0.5) - 1.0 / (n0 + 1.0))))
+            lo_val = float(1.0 / (1.0 + np.exp(-(eta - z * se))))
+            hi_val = float(1.0 / (1.0 + np.exp(-(eta + z * se))))
+        else:
+            n_bin = float(m.sum())
+            ph = k1 / n_bin
+            denom = 1.0 + z * z / n_bin
+            centre = (ph + z * z / (2.0 * n_bin)) / denom
+            half = z * np.sqrt((ph * (1.0 - ph) + z * z / (4.0 * n_bin)) / n_bin) / denom
+            lo_val = float(max(0.0, centre - half))
+            hi_val = float(min(1.0, centre + half))
+        lo.append(min(lo_val, my))
+        hi.append(max(hi_val, my))
+    return (np.asarray(xs, float), np.asarray(ys, float), np.asarray(ns, int),
+            np.asarray(lo, float), np.asarray(hi, float))
+
+
+def _reliability(p, y, bins=10, balanced=True):
+    xs, ys, ns, _, _ = _reliability_bins(p, y, bins=bins, balanced=balanced)
+    return xs.tolist(), ys.tolist(), ns.tolist()
+
+
+def _calibration_metrics(p, y, bins=10, balanced=True):
+    p = np.asarray(p, float)
+    y = np.asarray(y, float)
+    n1 = float(np.sum(y == 1))
+    n0 = float(np.sum(y == 0))
+    use_balanced = balanced and n1 > 0.0 and n0 > 0.0
+    w = _balanced_weights(y) if use_balanced else np.full(len(y), 1.0 / max(len(y), 1), float)
+    brier = float(np.sum(w * (p - y) ** 2))
+    edges = np.linspace(0.0, 1.0, bins + 1)
+    ece = 0.0
+    for a, b in zip(edges[:-1], edges[1:]):
+        m = (p >= a) & ((p < b) if b < 1.0 else (p <= b))
         if m.any():
-            xs.append(float(np.mean(p[m])))
-            ys.append(float(np.mean(y[m])))
-            ns.append(int(m.sum()))
-    return xs, ys, ns
+            wm = w[m]
+            ece += float(wm.sum()) * abs(float(np.average(y[m], weights=wm))
+                                         - float(np.average(p[m], weights=wm)))
+    return dict(brier=brier, ece=float(ece))
 
 
 def _trace(plot, name):
@@ -259,18 +325,20 @@ def heldout_figure(audit_dir, out_path):
 
     ax2 = fig.add_subplot(gs[0, 2])
     ax2.plot([0, 1], [0, 1], **GUIDE)
-    xs, ys, _ = _reliability(p, y_true)
-    ax2.plot(xs, ys, color=C['ref'], marker='s', ms=3.4, lw=1.2)
-    text = (f"test: AUROC {float(row['auroc']):.3f} · "
-            f"Brier {float(row['brier']):.3f} · ECE {float(row['ece']):.3f}")
+    xs, ys, _, lo, hi = _reliability_bins(p, y_true, bins=10, balanced=True)
+    cal = _calibration_metrics(p, y_true, bins=10, balanced=True)
+    ax2.errorbar(xs, ys, yerr=[ys - lo, hi - ys], color=C['ref'], marker='s',
+                 ms=3.4, lw=1.2, elinewidth=0.9, capsize=2.0)
+    text = (f"test (50% prior): AUROC {float(row['auroc']):.3f} · "
+            f"Brier {cal['brier']:.3f} · ECE {cal['ece']:.3f}")
     ax2.set_xlim(0, 1)
     ax2.set_ylim(0, 1)
     ax2.set_xlabel('predicted P(desync)')
     ax2.set_ylabel('observed desync fraction')
     ax2.set_title('Reliability of predicted P(desync) on test subjects',
                   loc='left', pad=4)
-    ax2.text(0.03, 0.03, text, transform=ax2.transAxes,
-             fontsize=6.4, color=C['muted'], va='bottom')
+    ax2.text(0.97, 0.03, text, transform=ax2.transAxes,
+             fontsize=6.4, color=C['muted'], ha='right', va='bottom')
 
     fig.suptitle('Left–right model: held-out evaluation (logistic head)', y=1.02,
                  fontsize=11.5, fontweight='bold')
