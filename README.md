@@ -224,3 +224,7 @@ The detailed audit notes are in Chinese.
 
 The source datasets are published by their original authors under their own licenses. If you use this
 code or the alignment files, cite the paper accompanying this repository.
+
+## Tooling
+
+Claude Code was driven by DeepSeek models. No Anthropic models were used.
