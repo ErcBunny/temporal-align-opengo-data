@@ -36,6 +36,23 @@ class ConvNet(nn.Module):
         return self.net(x)
 
 
+def receptive_field(module):
+    """(down_stride, rf_half) of a sequential 1D ConvNet on its input frame grid.
+
+    Output step t' depends strictly on input frames [down_stride * t' - rf_half,
+    down_stride * t' + rf_half] for symmetric odd-kernel convolutions.
+    """
+    stride, half = 1, 0
+    for layer in module.modules():
+        if isinstance(layer, nn.Conv1d):
+            k = layer.kernel_size[0]
+            d = layer.dilation[0]
+            s = layer.stride[0]
+            half += ((k - 1) // 2) * d * stride
+            stride *= s
+    return stride, half
+
+
 def conv_mlp(dims, last_bn=True):
     """A per-timestep MLP as 1x1 convolutions over the channel axis."""
     layers = []
@@ -99,6 +116,14 @@ class MoCoV3(nn.Module):
         for q, k in zip(list(self.backbone_q.parameters()) + list(self.proj_q.parameters()),
                         list(self.backbone_k.parameters()) + list(self.proj_k.parameters())):
             k.data.mul_(self.momentum).add_(q.data, alpha=1 - self.momentum)
+
+    def receptive_field(self):
+        """(down_stride, rf_half) shared by the query and key paths."""
+        sq, hq = receptive_field(self.backbone_q)
+        sk, hk = receptive_field(self.backbone_k)
+        if sq != sk:
+            raise ValueError(f'query/key stride mismatch: {sq} vs {sk}')
+        return sq, max(hq, hk)
 
     def query_seq(self, x):
         return F.normalize(self.predictor(self.proj_q(self.backbone_q(x))), dim=1)

@@ -1,14 +1,16 @@
 """A session's sweep and its features.
 
 session.n_windows windows spread over the session (length min(T, the room the shifts leave)); per usable window (both
-feet move, no long gap) the model's alignment score (mean per-timestep cosine of query(L) and key(R shifted)) at every
-shift of the right foot within +/- the span (around a centre, 0 by default), averaged over them: the session's curve
-c(s), s in frames, R[i + s] against L[i].
+feet move, with enough gap-free encoder steps) the model's alignment score (mean per-timestep cosine of query(L) and
+key(R shifted)) at every shift of the right foot within +/- the span (around a centre, 0 by default), averaged over
+them: the session's curve c(s), s in frames, R[i + s] against L[i].
 
-The diagnostic curve uses the frozen wide-rectangle protocol; missing window/shift cells stay unavailable.
-Head features average one common set of rows over only their actual narrow read slice. The c(s+d) read-off identity
-applies to a fixed valid cohort, not a varying missing-data cohort. Coarse proposals use separate, per-shift windows;
-only specific competing final maps are rescored on pairwise common support.
+The diagnostic curve uses the frozen wide-rectangle protocol. When long gaps occur, encoder output steps whose
+receptive field touches any invalid frame on either foot are masked out rather than reading gap fills; window/shift
+cells without enough clean steps stay unavailable (NaN). Head features average one common set of rows and common clean
+steps over only their actual narrow read slice. The c(s+d) read-off identity applies to a fixed valid cohort, not a
+varying missing-data cohort. Coarse proposals use separate, per-shift windows; only specific competing final maps are
+rescored on pairwise common support.
 """
 
 from pathlib import Path
@@ -17,10 +19,62 @@ from dataclasses import dataclass
 import numpy as np
 import torch
 
-from .lr_windows import CAND_STEP, active_starts, stride_s
+from .lr_windows import CAND_STEP, active_starts, onsets, stride_s
 from .lr_support import WindowSource, SelectionSupport
 
 FEATURES = ['s0', 'sbest', 'abs_best_ms', 'sharp']
+
+
+def clean_output_steps(invalid, starts, window, down_stride, rf_half):
+    """Boolean [len(starts), Tp] mask: True where output step t' never reads an invalid frame in [start, start+window)."""
+    starts = np.asarray(starts, np.intp)
+    tp = (window - 1) // down_stride + 1
+    if not len(starts):
+        return np.zeros((0, tp), bool)
+    n = len(invalid)
+    in_bounds = (starts >= 0) & (starts + window <= n)
+    if not invalid.any():
+        return np.repeat(in_bounds[:, None], tp, axis=1)
+    out = np.zeros((len(starts), tp), bool)
+    ok = np.flatnonzero(in_bounds)
+    if not len(ok):
+        return out
+    cs = np.concatenate(([0], np.cumsum(invalid, dtype=np.int32)))
+    t = np.arange(tp, dtype=np.intp)
+    lo = np.maximum(0, down_stride * t - rf_half)
+    hi = np.minimum(window, down_stride * t + rf_half + 1)
+    base = starts[ok, None]
+    out[ok] = (cs[base + hi[None, :]] - cs[base + lo[None, :]]) == 0
+    return out
+
+
+def _valid_active(values, invalid, win, cfg, starts):
+    """Activity gate restricted to valid (non-bad, finite) frames inside each [start, start+win)."""
+    starts = np.asarray(starts, np.intp)
+    act = cfg['activity']
+    valid = ~invalid
+    force_all = np.nan_to_num(values[:, 0].astype(np.float64))
+    force = np.where(valid, force_all, 0.0)
+    c0 = np.concatenate([[0], np.cumsum(valid, dtype=np.int64)])
+    c1 = np.concatenate([[0], np.cumsum(force)])
+    c2 = np.concatenate([[0], np.cumsum(force * force)])
+    co = np.concatenate([[0], np.cumsum(onsets(force_all, valid))])
+    cnt = c0[starts + win] - c0[starts]
+    mean = np.divide(c1[starts + win] - c1[starts], cnt, out=np.zeros(len(starts)), where=cnt > 0)
+    var = np.divide(c2[starts + win] - c2[starts], cnt, out=np.zeros(len(starts)), where=cnt > 0) - mean * mean
+    std = np.sqrt(np.maximum(var, 0.0))
+    return ((cnt >= cfg['data']['min_window'])
+            & (std >= act['min_force_std_n'])
+            & (co[starts + win] - co[starts] >= act['min_onsets']))
+
+
+def _invalid_sides(left, right, bad):
+    n = len(left)
+    bad2 = np.zeros((n, 2), bool) if bad is None else np.asarray(bad, bool)
+    if bad2.shape == (n,):
+        bad2 = np.repeat(bad2[:, None], 2, axis=1)
+    return (bad2[:, 0] | ~np.isfinite(left).all(axis=1),
+            bad2[:, 1] | ~np.isfinite(right).all(axis=1))
 
 
 @dataclass
@@ -31,6 +85,9 @@ class DiagnosticMatrix:
     center: int
     half: int
     protocol: str = 'wide_fixed_slice'
+    step_dots: np.ndarray | None = None
+    step_masks: np.ndarray | None = None
+    min_clean_steps: int = 1
 
     @property
     def counts(self):
@@ -45,18 +102,32 @@ class DiagnosticMatrix:
         return out
 
     def feature(self, shift, inner, grid):
-        """Frozen-head features use common rows of THIS narrow read slice only."""
+        """Frozen-head features use common rows (and common clean steps when masked) of THIS narrow read slice only."""
         at = shift-self.center+self.half
         lo, hi = at-inner, at+inner+1
         rows = np.zeros(len(self.starts), bool)
+        mean_curve = None
         if self.values is not None and lo >= 0 and hi <= self.values.shape[1]:
-            rows = np.isfinite(self.values[:, lo:hi]).all(axis=1)
+            if self.step_dots is not None and self.step_masks is not None:
+                common_m = self.step_masks[:, lo:hi, :].all(axis=1)
+                step_counts = common_m.sum(axis=1)
+                rows = (step_counts >= self.min_clean_steps) & np.isfinite(self.values[:, lo:hi]).all(axis=1)
+                if rows.any():
+                    win_curves = [
+                        self.step_dots[w, lo:hi, :][:, common_m[w]].mean(axis=1, dtype=np.float64)
+                        for w in np.flatnonzero(rows)
+                    ]
+                    mean_curve = np.mean(win_curves, axis=0)
+            else:
+                rows = np.isfinite(self.values[:, lo:hi]).all(axis=1)
+                if rows.any():
+                    mean_curve = self.values[rows, lo:hi].mean(axis=0)
         result = dict(n_windows=int(rows.sum()), feature_window_samples=int(self.window),
             feature_protocol=self.protocol, feature_starts=self.starts[rows].tolist(),
             feature_shift=int(shift), feature_half_width=int(inner),
             feature_status='ok' if rows.any() else 'unavailable', used_span_ms=self.half*grid)
-        result.update(features(self.values[rows, lo:hi].mean(axis=0), 0, inner, grid)
-                      if rows.any() else {k: float('nan') for k in FEATURES+['best_ms']})
+        result.update(features(mean_curve, 0, inner, grid)
+                      if mean_curve is not None else {k: float('nan') for k in FEATURES+['best_ms']})
         return result
 
 
@@ -79,18 +150,52 @@ class Scorer:
         self.mean = torch.as_tensor(self.norm.mean, dtype=torch.float32, device=self.device)
         self.std = torch.as_tensor(self.norm.std, dtype=torch.float32, device=self.device)
 
+    def receptive_field(self):
+        """(down_stride, rf_half) of the loaded encoder; (1, 0) for unit-test mocks without ConvNet."""
+        model = getattr(self, 'model', None)
+        if model is not None and hasattr(model, 'receptive_field'):
+            return model.receptive_field()
+        return 1, 0
+
+    def _min_clean_steps(self, cfg):
+        down_stride, _ = self.receptive_field()
+        return max(1, (cfg['data']['min_window'] - 1) // down_stride + 1)
+
+    def _device_tensors(self, source):
+        tensors = source.derived.get(self)
+        if tensors is None:
+            inv_l, inv_r = _invalid_sides(source.left, source.right, source.bad)
+            pair = []
+            for values, inv in ((source.left, inv_l), (source.right, inv_r)):
+                arr = np.ascontiguousarray(values, np.float32)
+                if inv.any():
+                    arr = arr.copy()
+                    arr[inv] = 0.0
+                t = ((torch.from_numpy(arr).to(self.device) - self.mean) / self.std).T
+                if inv.any():
+                    t[:, torch.as_tensor(inv, device=self.device)] = 0.0
+                pair.append(t)
+            tensors = tuple(pair)
+            source.derived[self] = tensors
+        return tensors
+
     @torch.no_grad()
     def usable(self, L, R, Tw, starts, center, cfg, bad):
-        """Diagnostic centre activity, with valid left observations.
-        Right-side missingness is checked independently for every scored cell.
+        """Diagnostic centre activity and left-side clean-step coverage.
+
+        When no invalid frames exist, preserves the frozen active_starts() gate exactly.
+        When long gaps exist, allows a window through if enough gap-free encoder steps
+        and valid-frame activity remain; right-side gap steps are masked per shift below.
         """
-        ok = active_starts(L, L, Tw, cfg, starts) & active_starts(R, R, Tw, cfg, starts + center)
-        if bad is not None and bad.any():
-            left_bad = bad[:, 0] if bad.ndim == 2 else bad
-            cb = np.concatenate([[0], np.cumsum(left_bad)])
-            # Right-side validity is per shift below. A bad centre must not
-            # veto this diagnostic window at another, valid shift.
-            ok &= cb[starts + Tw] - cb[starts] == 0
+        inv_l, inv_r = _invalid_sides(L, R, bad)
+        if not inv_l.any() and not inv_r.any():
+            return active_starts(L, L, Tw, cfg, starts) & active_starts(R, R, Tw, cfg, starts + center)
+        down_stride, rf_half = self.receptive_field()
+        min_steps = self._min_clean_steps(cfg)
+        clean_l = clean_output_steps(inv_l, starts, Tw, down_stride, rf_half)
+        ok = clean_l.sum(axis=1) >= min_steps
+        if ok.any():
+            ok &= _valid_active(L, inv_l, Tw, cfg, starts) & _valid_active(R, inv_r, Tw, cfg, starts + center)
         return ok
 
     @torch.no_grad()
@@ -126,6 +231,12 @@ class Scorer:
             return DiagnosticMatrix(None, starts, Tw, center, span)
         shifts = center + np.arange(-span, span + 1)
         source = WindowSource(L, R, bad, cfg, self.T) if source is None else source
+        inv_l, inv_r = _invalid_sides(L, R, bad)
+        if (inv_l.any() or inv_r.any()) and getattr(self, 'model', None) is not None:
+            min_steps = self._min_clean_steps(cfg)
+            values, step_dots, step_masks = self.score_windows_masked(source, Tw, starts, shifts, min_steps)
+            return DiagnosticMatrix(values, starts, Tw, center, span,
+                                    step_dots=step_dots, step_masks=step_masks, min_clean_steps=min_steps)
         valid = np.column_stack([source.eligible(starts, Tw, int(s), activity=False) for s in shifts])
         return DiagnosticMatrix(self.score_windows(source, Tw, starts, shifts, valid), starts, Tw, center, span)
 
@@ -145,12 +256,7 @@ class Scorer:
         rows = np.flatnonzero(valid.any(axis=1))
         if not len(rows):
             return out
-        tensors = source.derived.get(self)
-        if tensors is None:
-            tensors = tuple(((torch.from_numpy(np.ascontiguousarray(values, np.float32)).to(self.device)
-                              - self.mean)/self.std).T for values in (source.left, source.right))
-            source.derived[self] = tensors
-        left, right = tensors
+        left, right = self._device_tensors(source)
         ar = torch.arange(window, device=self.device)
         st = torch.as_tensor(starts[rows], device=self.device)
         query = self.model.query_seq(left[:, st[:, None]+ar[None, :]].permute(1, 0, 2).contiguous())
@@ -165,6 +271,50 @@ class Scorer:
             scores = torch.einsum('ndt,ndt->n', query[torch.as_tensor(ii, device=self.device)], key)/query.shape[-1]
             out[rows[ii], first+jj] = scores.cpu().numpy()
         return out
+
+    @torch.no_grad()
+    def score_windows_masked(self, source, window, starts, shifts, min_clean_steps):
+        """Score diagnostic windows while masking every output step whose receptive field touches an invalid frame.
+
+        Returns (values [W, S], step_dots [W, S, Tp], step_masks [W, S, Tp]). Cells with fewer than
+        ``min_clean_steps`` jointly clean output steps remain NaN and are not sent through the key encoder.
+        """
+        starts, shifts = np.asarray(starts, np.intp), np.asarray(shifts, np.intp)
+        down_stride, rf_half = self.receptive_field()
+        tp = (window - 1) // down_stride + 1
+        W, S = len(starts), len(shifts)
+        inv_l, inv_r = _invalid_sides(source.left, source.right, source.bad)
+        clean_l = clean_output_steps(inv_l, starts, window, down_stride, rf_half)
+        values = np.full((W, S), np.nan, dtype=np.float64)
+        step_dots = np.full((W, S, tp), np.nan, dtype=np.float32)
+        step_masks = np.zeros((W, S, tp), dtype=bool)
+        if not W or not S:
+            return values, step_dots, step_masks
+
+        left, right = self._device_tensors(source)
+        ar = torch.arange(window, device=self.device)
+        st = torch.as_tensor(starts, device=self.device)
+        query = self.model.query_seq(left[:, st[:, None] + ar[None, :]].permute(1, 0, 2).contiguous())
+
+        chunk_size = max(1, 2048 // max(1, W))
+        for first in range(0, S, chunk_size):
+            sub_s = shifts[first:first + chunk_size]
+            C = len(sub_s)
+            r_starts = starts[:, None] + sub_s[None, :]
+            clean_r = clean_output_steps(inv_r, r_starts.reshape(-1), window, down_stride, rf_half).reshape(W, C, tp)
+            mask = clean_l[:, None, :] & clean_r
+            step_masks[:, first:first + C, :] = mask
+            cnt = mask.sum(axis=2)
+            ii, jj = np.nonzero(cnt >= min_clean_steps)
+            if not len(ii):
+                continue
+            ids = torch.as_tensor(r_starts[ii, jj], device=self.device)[:, None] + ar[None, :]
+            key = self.model.key_seq(right[:, ids].permute(1, 0, 2).contiguous())
+            dots = torch.einsum('ndt,ndt->nt', query[torch.as_tensor(ii, device=self.device)], key).cpu().numpy()
+            m_sel = mask[ii, jj]
+            step_dots[ii, first + jj] = dots
+            values[ii, first + jj] = np.where(m_sel, dots, 0.0).sum(axis=1, dtype=np.float64) / cnt[ii, jj]
+        return values, step_dots, step_masks
 
 
 def features(curve, d, span, grid_ms):

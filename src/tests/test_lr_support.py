@@ -67,12 +67,54 @@ def test_right_missing_samples_do_not_veto_healthy_left_or_other_lags():
 
 def test_diagnostic_bad_cell_does_not_delete_window_at_other_shifts():
     left, right = arrays()
-    bad = np.zeros((40, 2), bool); bad[11, 1] = True
-    right[11] = 1.e9
+    bad = np.zeros((40, 2), bool); bad[7:12, 1] = True  # 5 bad frames: [3,11) keeps 4 clean steps; [4,12) keeps 3 < min_window
+    right[7:12] = 1.e9
     matrix = scorer().diagnostic(left, right, 3, CFG, bad=bad)
     assert matrix.starts[0] == 3
-    assert np.isfinite(matrix.values[0, 3])  # right window [3,11)
-    assert np.isnan(matrix.values[0, 4])     # right window [4,12)
+    assert np.isfinite(matrix.values[0, 3])  # right window [3,11): 4 clean steps == min_window
+    assert np.isnan(matrix.values[0, 4])     # right window [4,12): 3 clean steps < min_window
+
+
+def test_diagnostic_rf_masking_has_zero_gap_leakage_and_common_narrow_steps():
+    from audit_core.lr_model import MoCoV3, receptive_field
+    cfg = dict(
+        data=dict(channels=['f', 'ax', 'ay', 'az', 'cx', 'cy'], grid_ms=10, window_samples=128, min_window=32),
+        model=dict(backbone='cnn', in_channels=6, hidden=8, depth=5, proj_dim=4, pred_dim=8, momentum=.99, temperature=.2),
+        activity=dict(min_force_std_n=0., min_onsets=0),
+        session=dict(n_windows=3, span_ms=20),
+    )
+    torch.manual_seed(7)
+    model = MoCoV3(cfg).eval()
+    assert model.receptive_field() == (2, 27)
+    assert receptive_field(model.backbone_q) == (2, 27)
+    sc = Scorer.__new__(Scorer)
+    sc.T, sc.device, sc.model = 128, 'cpu', model
+    sc.mean, sc.std = torch.zeros(6), torch.ones(6)
+
+    rng = np.random.default_rng(11)
+    left = rng.normal(size=(200, 6))
+    right = left.copy()
+    bad = np.zeros((200, 2), bool)
+    bad[90:96, 1] = True  # isolated 6-frame right gap; RF +/-27 leaves > 16 clean steps in a 128-frame window
+    right_alt = right.copy()
+    right_alt[90:96] = 1.e5
+
+    mat1 = sc.diagnostic(left, right, 4, cfg, bad=bad)
+    mat2 = sc.diagnostic(left, right_alt, 4, cfg, bad=bad)
+    assert mat1.values is not None and np.isfinite(mat1.values).all()
+    np.testing.assert_allclose(mat1.values, mat2.values, atol=1e-6, rtol=0)
+
+    # Narrow-slice feature must average only the common clean steps across [shift-inner, shift+inner].
+    feat1 = mat1.feature(0, 2, 10)
+    feat2 = mat2.feature(0, 2, 10)
+    assert feat1['feature_status'] == 'ok' and feat1['n_windows'] == len(mat1.starts)
+    for k in ('s0', 'sbest', 'abs_best_ms', 'sharp', 'best_ms'):
+        assert feat1[k] == pytest.approx(feat2[k], abs=1e-6)
+    common_m = mat1.step_masks[:, 2:7, :].all(axis=1)
+    expected_curve = np.mean([mat1.step_dots[w, 2:7, :][:, common_m[w]].mean(axis=1) for w in range(len(mat1.starts))], axis=0)
+    expected = features(expected_curve, 0, 2, 10)
+    for k in expected:
+        assert feat1[k] == pytest.approx(expected[k], abs=1e-6)
 
 
 def test_reader_preserves_healthy_foot_values_and_side_specific_missingness(monkeypatch):

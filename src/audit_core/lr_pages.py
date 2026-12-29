@@ -101,8 +101,9 @@ def recording_page(args, *, read, max_gap_frames, exported_clock='absolute time 
                                    f"the mean over the {unit}'s usable windows of the score of L[i] against "
                                    f'R[i + s]; P(desync) reads the sweep within ±{sw} ms (dotted)'),
                    'alignment score', col='wide', xlabel='right foot shift s (ms)')
-    w['note'] = ('This plot averages the available windows independently at each shift; counts may vary. '
-                 'Classifier features use fixed valid rows of their actual narrow read range. '
+    w['note'] = ('This plot averages the available windows independently at each shift (excluding long-gap frames '
+                 'and their encoder receptive field); counts may vary. '
+                 'Classifier features use fixed valid rows and common clean steps over their narrow read range. '
                  'Coarse proposals retain their own windows; specific final maps are compared separately on common windows.')
     xlim = (-shifts[-1], shifts[-1])
     local = np.isfinite(curves['local_ours']).any()
