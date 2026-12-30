@@ -634,7 +634,8 @@ def render_breakpoints(audit_dir, out_dir):
             if 'l' in feet and 'r' in feet:
                 dt = abs(feet['r']['time_s'] - feet['l']['time_s'])
                 all_dt.append(dt)
-                paired.append((name, tk, feet['l']['step'], feet['r']['step'], dt))
+                ra = bool(feet['l'].get('reaccepted') or feet['r'].get('reaccepted'))
+                paired.append((name, tk, feet['l']['step'], feet['r']['step'], dt, ra))
 
     cmap = LinearSegmentedColormap.from_list('dt_cmap', ['#162636', '#4A7C9B', '#B8CBD8'])
     norm = Normalize(0.0, max(all_dt) if all_dt else 1.0)
@@ -664,6 +665,11 @@ def render_breakpoints(audit_dir, out_dir):
             ax_a.scatter([abs(b['step']) for b in pts], [y + off] * len(pts),
                          s=14, marker=marker, color=col, linewidths=0,
                          alpha=0.45, zorder=3)
+            ra = [b for b in pts if b.get('reaccepted')]
+            if ra:
+                ax_a.scatter([abs(b['step']) for b in ra], [y + off] * len(ra),
+                             s=14, marker=marker, facecolors='none', edgecolors='black',
+                             linewidths=0.52, alpha=1.0, zorder=4)
 
     ax_a.set_yticks(range(len(rows)))
     ax_a.set_yticklabels([''] * len(rows))
@@ -696,8 +702,12 @@ def render_breakpoints(audit_dir, out_dir):
                 _draw_rich_line(fig, ren, tick_x_px - lw_px, y_ln_px, segs,
                                 fontsize=FS_TICK, color=PAL['ink']))
     h_a = [
-        Line2D([], [], marker='o', ls='', ms=3.4, color=PAL['left'], alpha=0.75, label='Left foot'),
-        Line2D([], [], marker='s', ls='', ms=3.4, color=PAL['right'], alpha=0.75, label='Right foot'),
+        Line2D([], [], marker='o', ls='', ms=3.4, markerfacecolor=PAL['left'],
+               markeredgecolor='none', markeredgewidth=0, alpha=0.75, label='Left foot'),
+        Line2D([], [], marker='s', ls='', ms=3.4, markerfacecolor=PAL['right'],
+               markeredgecolor='none', markeredgewidth=0, alpha=0.75, label='Right foot'),
+        Line2D([], [], marker='o', ls='', ms=3.4, markerfacecolor='none',
+               markeredgecolor='black', markeredgewidth=0.52, label='Re-accepted'),
     ]
     ax_a.legend(handles=h_a, loc='upper right', frameon=True, facecolor='white',
                 edgecolor='#D5DBE0', borderpad=0.20, fontsize=FS_LEGEND)
@@ -706,9 +716,13 @@ def render_breakpoints(audit_dir, out_dir):
     sl = np.array([abs(p[2]) for p in paired], float)
     sr = np.array([abs(p[3]) for p in paired], float)
     dts = np.array([p[4] for p in paired], float)
+    ra_pair = np.array([p[5] for p in paired], bool)
     ax_b.plot([0, 335], [0, 335], **GUIDE, zorder=1)
     ax_b.scatter(sl, sr, s=15, c=dts, cmap=cmap, norm=norm, alpha=0.60,
-                 edgecolors=PAL['ink'], linewidths=0.25, zorder=3)
+                 edgecolors='none', linewidths=0, zorder=3)
+    if ra_pair.any():
+        ax_b.scatter(sl[ra_pair], sr[ra_pair], s=15, marker='o', facecolors='none',
+                     edgecolors='black', linewidths=0.52, alpha=1.0, zorder=4)
     ax_b.set_xlim(0, 335)
     ax_b.set_ylim(0, 335)
     ax_b.set_xticks([0, 100, 200, 300])
@@ -1022,20 +1036,6 @@ def render_lr_training(audit_dir, out_dir):
         corpus[ds] = dict(hours=hrs, takes=len(takes_s))
 
     metrics = list(csv.DictReader((audit_dir / 'lr_model/metrics.csv').open()))
-    test = []
-    with (audit_dir / 'lr_model/features_test.csv').open() as fh:
-        for r in csv.DictReader(fh):
-            lab = int(float(r['label']))
-            if lab in (0, 1):
-                test.append((float(r['s0']), lab))
-    scores = np.array([v for v, _ in test])
-    labels = np.array([l for _, l in test])
-    pos, neg = scores[labels == 0], scores[labels == 1]
-    neg_s = np.sort(neg)
-    raw_auc = float((np.searchsorted(neg_s, pos, side='left')
-                     + 0.5 * (np.searchsorted(neg_s, pos, side='right')
-                              - np.searchsorted(neg_s, pos, side='left'))).sum()
-                    / (len(pos) * len(neg)))
 
     fig = plt.figure(figsize=(TEXTWIDTH, 2.22))
     y0, h = 0.20, 0.67
@@ -1112,8 +1112,8 @@ def render_lr_training(audit_dir, out_dir):
     ax_c.fill_between(grid, lo, hi, color=PAL['left'], alpha=0.16, lw=0)
     ax_c.plot(grid, mean_c, color=PAL['left'], lw=0.95)
     ax_c.axvline(0, **ZERO)
-    ax_c.axvline(-30, **THRESH)
-    ax_c.axvline(30, **THRESH)
+    ax_c.axvline(-30, **GUIDE)
+    ax_c.axvline(30, **GUIDE)
     ax_c.set_xscale('symlog', linthresh=25)
     ax_c.set_xlim(-2500, 2500)
     ax_c.set_ylim(-0.42, 1.06)
@@ -1122,14 +1122,16 @@ def render_lr_training(audit_dir, out_dir):
     ax_c.grid(which='minor', visible=False)
     ax_c.tick_params(axis='x', which='minor', bottom=False)
     ax_c.set_xlabel('injected shift (ms, symlog)', labelpad=1.5)
-    ax_c.set_ylabel('raw score $s_0$', labelpad=1.5)
+    ax_c.set_ylabel('alignment score', labelpad=1.5)
     _style_ax(ax_c)
-    _badge(ax_c, f"±30 ms threshold\nraw AUROC = {raw_auc:.3f}", loc='tr', fontsize=FS_BADGE)
+    for xline, txt in ((-30, '−30 ms'), (30, '30 ms')):
+        ax_c.text(xline, 0.025, txt, transform=ax_c.get_xaxis_transform(),
+                  ha='center', va='bottom', fontsize=FS_BADGE, color=PAL['muted'])
 
     _place_titles(fig, [
         ([ax_a], '(a) Training corpus (62.9 h)', ax_a, 3.5, {}),
         ([ax_b], '(b) Training convergence', ax_b, 3.5, {}),
-        ([ax_c], '(c) Held-out raw score', ax_c, 3.5, {}),
+        ([ax_c], '(c) Held-out alignment score', ax_c, 3.5, {}),
     ])
     _save_pdf(fig, out_dir / 'fig_lr_training.pdf')
 
@@ -1176,7 +1178,16 @@ def render_lr_heldout(audit_dir, out_dir):
     keep = fpr > 0
     ax_b.plot(fpr[keep], tpr[keep], color=PAL['left'], lw=1.15)
     op_fpr, op_tpr = float(row['fpr']), float(row['tpr'])
-    ax_b.plot(op_fpr, op_tpr, 'o', ms=3.5, mfc='white', mec=PAL['right'], mew=1.05, zorder=5)
+    ax_b.plot(op_fpr, op_tpr, 'o', ms=4.0, mfc='white', mec=PAL['right'], mew=1.15, zorder=5)
+    ax_b.annotate(
+        f"Operating point\nP(desync) ≥ 0.5\nTPR {op_tpr:.1%}, FPR {op_fpr:.1%}",
+        xy=(op_fpr, op_tpr), xytext=(0.0015, 0.78),
+        ha='left', va='top', fontsize=FS_LEGEND, color=PAL['ink'],
+        linespacing=1.2,
+        arrowprops=dict(arrowstyle='-|>', color=PAL['muted'], lw=0.6,
+                        shrinkA=2.0, shrinkB=2.5),
+        zorder=8,
+    )
     ax_b.set_xscale('log')
     ax_b.set_xlim(1e-4, 1)
     ax_b.set_ylim(0, 1.03)
@@ -1185,8 +1196,6 @@ def render_lr_heldout(audit_dir, out_dir):
     ax_b.set_xlabel('false-positive rate (log)', labelpad=1.5)
     ax_b.set_ylabel('true-positive rate', labelpad=1.5)
     _style_ax(ax_b)
-    _badge(ax_b, f"P ≥ 0.5 operating pt:\nTPR {op_tpr:.1%}, FPR {op_fpr:.1%}",
-           loc='bl', fontsize=5.0)
 
     ax_c = fig.add_subplot(gs[0, 2])
     ax_c.plot([0, 1], [0, 1], **GUIDE)
@@ -1308,7 +1317,6 @@ def render_lr_audit(audit_dir, out_dir):
         else:
             ax_bot.tick_params(labelleft=False)
         _style_ax(ax_bot)
-        title_items.append(([ax_bot], f"({'def'[i]}) Correction distribution", ax_bot, 3.5, {}))
         s30 = float(np.mean(np.abs(vals) >= 30))
         s100 = float(np.mean(np.abs(vals) >= 100))
         beyond = int(np.sum(np.abs(vals) > limit))
@@ -1319,7 +1327,7 @@ def render_lr_audit(audit_dir, out_dir):
                loc='tr', fontsize=FS_BADGE)
 
     for ax in hist_axes:
-        ax.set_ylim(0.7, max(1.0, hist_max * 10.0))
+        ax.set_ylim(0.7, max(1.0, hist_max * 25.0))
 
     sm = ScalarMappable(norm=Normalize(0, 1000), cmap=CORR_CMAP)
     sm.set_array([])

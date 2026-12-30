@@ -142,6 +142,12 @@ def extract(spec, audit_dir):
                                             rate=rate, drift=drift, duration=duration,
                                             ncc_after=pair_ncc,
                                             segmented=len(pair_segments) > 1))
+            dm = (entry.get('decision_metrics') or {}).get(foot) or {}
+            reaccepted_times = [
+                float(c['candidate_time_s'])
+                for c in (dm.get('selection_comparisons') or [])
+                if c.get('stage') == 'reaccept' and common.finite(c.get('candidate_time_s')) is not None
+            ]
             for bp in pair.get('breakpoints') or []:
                 step = common.finite(bp.get('step_ms'))
                 if step is None:
@@ -149,10 +155,14 @@ def extract(spec, audit_dir):
                 location = bp.get('location')
                 if isinstance(location, dict):
                     location = location.get('status')
+                t_s = bp.get('time_s')
+                reaccepted = (t_s is not None and any(
+                    abs(float(t_s) - ct) <= 0.5 / fps for ct in reaccepted_times))
                 out['breakpoints'].append(dict(take=take, side=side, step=step,
                                                location=location,
-                                               time_s=bp.get('time_s'),
-                                               frame=bp.get('frame')))
+                                               time_s=t_s,
+                                               frame=bp.get('frame'),
+                                               reaccepted=reaccepted))
     return out
 
 
